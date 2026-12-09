@@ -139,7 +139,33 @@ final class SharitPanels {
     popAbove = false;
     open = true;
     gen = "";
+    if (sheetWindow == null) {
+      sheetCreate();
+    }
+    /* `popopen\t<id>\t<x>\t<y>\t<set>\t<confirm>`: an operator's dialog has a confirm label. */
+    boolean dialog = f.length > 5 && !f[5].isEmpty();
+    if (dialogFooter != null) {
+      dialogFooter.setVisibility(dialog ? View.VISIBLE : View.GONE);
+      if (dialog) {
+        dialogConfirm.setText(f[5]);
+        /* Centred, as Blender centres its dialogs. */
+        popX = (activity.getWindow().getDecorView().getWidth() - dp(330)) / 2;
+      }
+    }
     sheetShow();
+  }
+
+  private LinearLayout dialogFooter;
+  private TextView dialogConfirm;
+
+  private TextView footerButton(String text, boolean accent) {
+    TextView b = new TextView(activity);
+    b.setText(text);
+    b.setGravity(Gravity.CENTER);
+    b.setTextColor(0xFFF2F2F2);
+    b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+    b.setBackground(rounded(accent ? 0xFF4772B3 : 0xFF3A3A40, 12));
+    return b;
   }
 
   /** A card Java opens itself (Adjust Last Operation), with Blender's panel set `set`. */
@@ -183,7 +209,13 @@ final class SharitPanels {
     int w = dp(330);
     rows.measure(View.MeasureSpec.makeMeasureSpec(w - dp(16), View.MeasureSpec.EXACTLY),
         View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-    int h = Math.min(rows.getMeasuredHeight() + dp(16), anchor.getHeight() - dp(24));
+    int footer = 0;
+    if (dialogFooter != null && dialogFooter.getVisibility() == View.VISIBLE) {
+      dialogFooter.measure(View.MeasureSpec.makeMeasureSpec(w - dp(16), View.MeasureSpec.EXACTLY),
+          View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+      footer = dialogFooter.getMeasuredHeight();
+    }
+    int h = Math.min(rows.getMeasuredHeight() + footer + dp(16), anchor.getHeight() - dp(24));
     h = Math.max(h, dp(80));
     int x = Math.max(dp(8), Math.min(popX, anchor.getWidth() - w - dp(8)));
     int y = Math.max(dp(8), Math.min(popAbove ? popY - h : popY, anchor.getHeight() - h - dp(8)));
@@ -304,6 +336,38 @@ final class SharitPanels {
     scroll.addView(rows);
     sheet.addView(scroll,
         new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+    if (popover) {
+      /* An operator's settings dialog (the iPad's settings sheet): Cancel and Blender's confirm
+       * button under the rows; hidden for a header popover. */
+      dialogFooter = new LinearLayout(activity);
+      dialogFooter.setOrientation(LinearLayout.HORIZONTAL);
+      dialogFooter.setPadding(0, dp(8), 0, 0);
+      TextView cancel = footerButton("Cancel", false);
+      cancel.setOnClickListener(v -> {
+        if (sheetWindow != null) {
+          sheetWindow.dismiss(); /* (Blender's cancel, as a tap outside.) */
+        }
+      });
+      dialogConfirm = footerButton("OK", true);
+      dialogConfirm.setOnClickListener(v -> {
+        int id = popId;
+        quiet = true;
+        sheetWindow.dismiss();
+        quiet = false;
+        open = false;
+        sender.send("m\tdlgok\t" + id);
+      });
+      LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+      blp.setMargins(dp(4), 0, dp(4), 0);
+      dialogFooter.addView(cancel, blp);
+      LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+      clp.setMargins(dp(4), 0, dp(4), 0);
+      dialogFooter.addView(dialogConfirm, clp);
+      dialogFooter.setVisibility(View.GONE);
+      sheet.addView(dialogFooter, new LinearLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
 
     sheetWindow = new PopupWindow(sheet, dp(340), ViewGroup.LayoutParams.MATCH_PARENT, popover);
     sheetWindow.setTouchable(true);

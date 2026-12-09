@@ -19,6 +19,7 @@
  */
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,7 @@
 #include "BLI_vector.hh"
 
 #include "RNA_access.hh"
+#include "RNA_prototypes.hh"
 
 #include "UI_interface.hh"
 #include "WM_api.hh"
@@ -50,6 +52,7 @@
 
 #include "sharit_door.hh"
 #include "sharit_internal.hh"
+#include "sharit_panel_desc.hh"
 
 extern "C" void GHOST_android_sharit_ui(const char *message);
 
@@ -58,6 +61,7 @@ namespace blender::ed::sharit::android {
 std::string icon_png_id(int icon);
 const char *popover_native_set(const char *panel);
 void popover_host_set(const std::string &set);
+void popover_node_set(const PointerRNA &ptr);
 
 namespace {
 
@@ -71,6 +75,8 @@ struct NativeMenu {
   bool popover = false;
   /** One of Blender's searches shown as the native list (`SharitSearch.java`). */
   bool search = false;
+  /** An operator's settings dialog: its confirm button's index (-1: none). */
+  int confirm = -1;
 };
 
 std::vector<NativeMenu> g_menus;
@@ -264,6 +270,157 @@ void close_through_blender(NativeMenu &m, const int retval)
 }
 
 /* -------------------------------------------------------------------- */
+/* Operators' settings dialogs (the iPad's `supported_settings` / `present_settings`): the
+ * dialog's settings as rows of a panel set made for it, in the native popover with Cancel and
+ * Blender's own confirm button. */
+
+/** A dialog that stays open whose settings all sit on one operator's properties, with its
+ * confirm and Cancel buttons and nothing else. `r_ptr`: those properties. */
+bool supported_settings(const ui::Block &block, PointerRNA *r_ptr)
+{
+  if ((block.flag & (ui::BLOCK_PIE_MENU | ui::BLOCK_POPOVER | ui::BLOCK_SEARCH_MENU |
+                     ui::BLOCK_MOVEMOUSE_QUIT)) ||
+      ui::block_is_pie_menu(&block) || ui::block_is_menu(&block) ||
+      !(block.flag & ui::BLOCK_KEEP_OPEN))
+  {
+    return false;
+  }
+  PointerRNA ptr = {};
+  int settings = 0, pushes = 0;
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    if (but->rnaprop != nullptr) {
+      if (but->rnapoin.data == nullptr || but->rnapoin.type == nullptr ||
+          !RNA_struct_is_a(but->rnapoin.type, &RNA_OperatorProperties) ||
+          (ptr.data != nullptr && ptr.data != but->rnapoin.data))
+      {
+        return false;
+      }
+      ptr = but->rnapoin;
+      settings++;
+      continue;
+    }
+    switch (but->type) {
+      case ui::ButtonType::Label:
+      case ui::ButtonType::Sepr:
+      case ui::ButtonType::SeprLine:
+      case ui::ButtonType::SeprSpacer:
+      case ui::ButtonType::Image:
+      case ui::ButtonType::Decorator:
+        break;
+      case ui::ButtonType::But:
+        if (but->str.empty() || but->optype != nullptr) {
+          return false;
+        }
+        pushes++;
+        break;
+      default:
+        return false;
+    }
+  }
+  if (settings < 1 || pushes < 1 || pushes > 2) {
+    return false;
+  }
+  *r_ptr = ptr;
+  return true;
+}
+
+std::string json_text(const std::string &text)
+{
+  std::string out;
+  for (const char c : text) {
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    }
+    else if (c == '\n') {
+      out += "\\n";
+    }
+    else if (static_cast<unsigned char>(c) >= 0x20) {
+      out += c;
+    }
+  }
+  return out;
+}
+
+/** The dialog's panel set (registered under a name made from what it holds), its title, its
+ * confirm button's index and label. */
+std::string settings_set(const ui::Block &block,
+                         std::string &r_title,
+                         int &r_confirm,
+                         std::string &r_confirm_label)
+{
+  std::string rows, pending_label;
+  std::set<std::string> listed;
+  r_confirm = -1;
+  r_confirm_label = "OK";
+  const auto add_row = [&](const std::string &row) {
+    rows += (rows.empty() ? "" : ",\n        ") + row;
+  };
+  const auto flush_label = [&]() {
+    if (!pending_label.empty()) {
+      add_row("{\"label\": \"" + json_text(pending_label) + "\"}");
+      pending_label.clear();
+    }
+  };
+  for (size_t i = 0; i < size_t(block.buttons_ptrs.size()); i++) {
+    const ui::Button &but = *block.buttons_ptrs[int64_t(i)];
+    if (but.rnaprop != nullptr) {
+      const std::string identifier = RNA_property_identifier(but.rnaprop);
+      PointerRNA owner = but.rnapoin;
+      const std::string name = RNA_property_ui_name(but.rnaprop, &owner);
+      std::string label = pending_label;
+      while (!label.empty() && (label.back() == ':' || label.back() == ' ')) {
+        label.pop_back();
+      }
+      if (label == name) {
+        pending_label.clear(); /* (It only names this setting.) */
+      }
+      flush_label();
+      if (listed.insert(identifier).second) {
+        std::string text = but.str.substr(0, but.str.find(UI_SEP_CHAR));
+        while (!text.empty() && (text.back() == ':' || text.back() == ' ')) {
+          text.pop_back();
+        }
+        add_row("{\"prop\": \"" + json_text(identifier) + "\"" +
+                ((text.empty() || text == name || but.type == ui::ButtonType::Row) ?
+                     "" :
+                     ", \"text\": \"" + json_text(text) + "\"") +
+                "}");
+      }
+    }
+    else if (but.type == ui::ButtonType::Label && !but.str.empty()) {
+      if (r_title.empty() && rows.empty() && pending_label.empty()) {
+        r_title = but.str;
+      }
+      else {
+        flush_label();
+        pending_label = but.str;
+      }
+    }
+    else if (but.type == ui::ButtonType::But) {
+      const bool is_default = (but.flag & ui::BUT_ACTIVE_DEFAULT) != 0;
+      if (but.str != "Cancel" && (r_confirm == -1 || is_default)) {
+        r_confirm = int(i);
+        r_confirm_label = but.str;
+      }
+    }
+  }
+  flush_label();
+  if (!r_title.empty()) {
+    rows = "{\"label\": \"" + json_text(r_title) + "\"}" + (rows.empty() ? "" : ",\n        ") +
+           rows;
+  }
+  const std::string set = "{\n  \"root\": \"node\", \"needs\": \"\",\n  \"sections\": [\n    {\n"
+                          "      \"id\": \"SHARIT_PT_operator_dialog\", \"hide_header\": true,\n"
+                          "      \"rows\": [\n        " +
+                          rows + "\n      ]\n    }\n  ]\n}\n";
+  const std::string name = "sharit_operator_dialog_" +
+                           std::to_string(std::hash<std::string>{}(set));
+  panel_set_register(name, set);
+  return name;
+}
+
+/* -------------------------------------------------------------------- */
 /* Pies (the iPad's `supported_pie` / `present_pie`): Blender's pie, unseen, as a native ring of
  * capsules in Blender's eight directions; a pick runs Blender's button. */
 
@@ -445,6 +602,7 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     m.region = handle->region;
     m.popover = true;
     g_menus.push_back(m);
+    popover_node_set(PointerRNA());
     popover_host_set(set);
     const rcti &r = handle->region->winrct;
     const int height = WM_window_native_pixel_y(win);
@@ -487,6 +645,40 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     const int grid = sbut->preview_rows > 0 ? std::max(int(sbut->preview_cols), 1) : 0;
     const std::string out = "search\t" + std::to_string(m.id) + "\t" + clean(title) + "\t" +
                             std::to_string(grid);
+    GHOST_android_sharit_ui(out.c_str());
+    return true;
+  }
+  PointerRNA settings_ptr = {};
+  if (supported_settings(*block, &settings_ptr)) {
+    wmWindow *win = CTX_wm_window(C);
+    if (win == nullptr) {
+      return false;
+    }
+    for (NativeMenu &old : g_menus) {
+      if (old.popover) {
+        close_through_blender(old, ui::RETURN_CANCEL);
+      }
+    }
+    std::string title, confirm_label;
+    int confirm = -1;
+    const std::string set = settings_set(*block, title, confirm, confirm_label);
+    NativeMenu m;
+    m.id = g_next_id++;
+    m.win = win;
+    m.region = handle->region;
+    m.popover = true;
+    m.confirm = confirm;
+    g_menus.push_back(m);
+    popover_node_set(settings_ptr);
+    popover_host_set(set);
+    /* Centred under the top of the window, where Blender centres its dialogs. */
+    const int width = WM_window_native_pixel_x(win);
+    region_hide(win, handle->region);
+    const std::string out = "popopen\t" + std::to_string(m.id) + "\t" +
+                            std::to_string(std::max(0, width / 2 - 480)) + "\t" +
+                            std::to_string(WM_window_native_pixel_y(win) / 5) + "\t" + set + "\t" +
+                            clean(confirm_label);
+    trace("dialog: native settings (\"%s\", %s)", title.c_str(), set.c_str());
     GHOST_android_sharit_ui(out.c_str());
     return true;
   }
@@ -640,6 +832,22 @@ bool popups_command(bContext *C, const std::string &command)
     if (NativeMenu *pm = parent ? find(parent) : nullptr) {
       close_through_blender(*pm, ui::RETURN_CANCEL);
     }
+    return true;
+  }
+  if (f[0] == "dlgok") {
+    /* The dialog's own confirm button, run as a click on it runs it. */
+    ARegion *region = m->region;
+    ui::Block *block = region->runtime->uiblocks.first();
+    if (block == nullptr || m->confirm < 0 || m->confirm >= block->buttons_ptrs.size()) {
+      close_through_blender(*m, ui::RETURN_CANCEL);
+      return true;
+    }
+    ui::Button *but = block->buttons_ptrs[m->confirm].get();
+    const door::Scope scope(C, door::Where::given(m->win, h->ctx_area, h->ctx_region, region));
+    if (ui::Button *old = ui::region_find_active_but(region)) {
+      ui::button_active_free(C, old);
+    }
+    ui::button_execute(C, region, but);
     return true;
   }
   if (f[0] == "spick" && f.size() >= 3) {

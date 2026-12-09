@@ -1379,7 +1379,13 @@ class Builder {
 enum Host { HOST_PROPERTIES = 0, HOST_HEADER = 1, HOST_POPOVER = 2, HOST_NUM };
 /** The native popover's panel set (`popover_overlays`...), shown by #HOST_POPOVER. */
 static std::string g_popover_set;
+/** The rows' `node` root for an operator's dialog (its properties); none for a header popover. */
+static PointerRNA g_popover_node = {};
 void popover_host_set(const std::string &set);
+void popover_node_set(const PointerRNA &ptr)
+{
+  g_popover_node = ptr;
+}
 
 struct HostState {
   bool shown = false;
@@ -1605,7 +1611,10 @@ static void build(bContext *C, Built &out, const Host host)
     for (const std::string &w : desc->warnings) {
       trace("panels %s: %s", set, w.c_str());
     }
-    const Roots roots = roots_from_context(C);
+    Roots roots = roots_from_context(C);
+    if (host == HOST_POPOVER && g_popover_node.data) {
+      roots.node = g_popover_node;
+    }
     builder.build(*desc, roots);
   }
   out.gen = std::hash<std::string>()(std::string(set ? set : "") + out.structure);
@@ -2221,6 +2230,9 @@ static void redo_tick(bContext *C)
 void popover_host_set(const std::string &set)
 {
   g_popover_set = set;
+  if (set.empty()) {
+    g_popover_node = {};
+  }
   HostState &h = g_hosts[HOST_POPOVER];
   h.shown = !set.empty();
   h.sent.clear();
