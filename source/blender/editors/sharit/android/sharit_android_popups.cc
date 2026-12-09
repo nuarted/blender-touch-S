@@ -1,0 +1,470 @@
+/* SPDX-FileCopyrightText: 2026 Blender Authors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+/** \file
+ * \ingroup editors
+ *
+ * -=S=- Touch on Android: Blender's menus shown as native menus (as `sharit_popups.mm` on the
+ * iPad). Blender builds and keeps its menu, its region hidden; the Java menu (`SharitMenus.java`)
+ * shows its buttons and a pick runs Blender's button as a click on it would. A submenu is asked
+ * of Blender through its button and comes through here again as the menu's child.
+ *
+ * Blender -> Java: `menu\t<id>\t<parent>\t<title>\t<x>\t<y>` and one line per item:
+ *   `<index>\t<kind>\t<flags>\t<icon png>\t<label>\t<shortcut>`
+ * kind: i item, t toggle, s submenu, h heading, - separator; flags: d disabled, c checked.
+ * `menu_close\t<id>` when Blender's menu is gone.
+ *
+ * Java -> Blender: `m\tpick\t<id>\t<index>`, `m\tcancel\t<id>`.
+ */
+
+#include <string>
+#include <vector>
+
+#include "DNA_screen_types.h"
+#include "DNA_userdef_types.h"
+#include "DNA_windowmanager_types.h"
+
+#include "BKE_context.hh"
+#include "BKE_screen.hh"
+#include "DNA_screen_types.h"
+#include "BKE_wm_runtime.hh"
+
+#include "BLI_listbase.hh"
+#include "BLI_rect.hh"
+#include "BLI_time.hh"
+
+#include "RNA_access.hh"
+
+#include "UI_interface.hh"
+#include "WM_api.hh"
+#include "WM_types.hh"
+
+#include "ED_screen.hh"
+#include "ED_sharit_android.hh"
+#include "ED_sharit_frame.hh"
+
+#include "../../interface/interface_intern.hh"
+
+#include "sharit_door.hh"
+#include "sharit_internal.hh"
+
+extern "C" void GHOST_android_sharit_ui(const char *message);
+
+namespace blender::ed::sharit::android {
+
+std::string icon_png_id(int icon);
+const char *popover_native_set(const char *panel);
+void popover_host_set(const std::string &set);
+
+namespace {
+
+struct NativeMenu {
+  int id = 0;
+  int parent = 0;
+  wmWindow *win = nullptr;
+  /** Blender's popup region (compared, read only once found among the screen's regions). */
+  ARegion *region = nullptr;
+  /** A panel's popover shown as the native popover (its rows: #HOST_POPOVER). */
+  bool popover = false;
+};
+
+std::vector<NativeMenu> g_menus;
+int g_next_id = 1;
+/** A submenu asked of Blender from a native menu: the parent's id and the item's label. */
+int g_opening_parent = 0;
+std::string g_opening_title;
+
+enum class Kind { Item, Toggle, Submenu, Heading, Separator, Skip };
+
+Kind kind_of(const ui::Button &but)
+{
+  switch (but.type) {
+    case ui::ButtonType::Sepr:
+    case ui::ButtonType::SeprLine:
+      return Kind::Separator;
+    case ui::ButtonType::Label:
+      return but.str.empty() ? Kind::Skip : Kind::Heading;
+    case ui::ButtonType::But:
+    case ui::ButtonType::ButMenu:
+      return Kind::Item;
+    case ui::ButtonType::Toggle:
+    case ui::ButtonType::ToggleN:
+    case ui::ButtonType::IconToggle:
+    case ui::ButtonType::IconToggleN:
+    case ui::ButtonType::Checkbox:
+    case ui::ButtonType::CheckboxN:
+    case ui::ButtonType::ButToggle:
+    case ui::ButtonType::Row:
+      return but.rnaprop ? Kind::Toggle : Kind::Item;
+    case ui::ButtonType::Pulldown:
+    case ui::ButtonType::Block:
+    case ui::ButtonType::Menu:
+      return Kind::Submenu;
+    default:
+      return Kind::Skip;
+  }
+}
+
+std::string item_name(const ui::Button &but)
+{
+  if (but.type == ui::ButtonType::Row && but.rnaprop &&
+      RNA_property_type(but.rnaprop) == PROP_ENUM)
+  {
+    PointerRNA ptr = but.rnapoin;
+    const char *name = nullptr;
+    if (RNA_property_enum_name_gettexted(nullptr, &ptr, but.rnaprop, int(but.hardmax), &name) &&
+        name)
+    {
+      return name;
+    }
+  }
+  if (but.optype) {
+    return WM_operatortype_name(but.optype, but.opptr);
+  }
+  return "";
+}
+
+bool supported(const ui::Block &block)
+{
+  if ((block.flag & (ui::BLOCK_PIE_MENU | ui::BLOCK_POPOVER | ui::BLOCK_SEARCH_MENU)) ||
+      ui::block_is_pie_menu(&block) || !ui::block_is_menu(&block))
+  {
+    return false;
+  }
+  bool any = false;
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    const Kind k = kind_of(*but);
+    if (k == Kind::Skip && but->type != ui::ButtonType::Label &&
+        but->type != ui::ButtonType::SeprSpacer)
+    {
+      trace("menu: Blender's own (button type %d \"%s\")", int(but->type), but->str.c_str());
+      return false;
+    }
+    if (ELEM(k, Kind::Item, Kind::Toggle, Kind::Submenu)) {
+      if (but->str.empty() && item_name(*but).empty()) {
+        return false;
+      }
+      any = true;
+    }
+  }
+  return any;
+}
+
+std::string clean(std::string s)
+{
+  for (char &c : s) {
+    if (c == '\t' || c == '\n') {
+      c = ' ';
+    }
+  }
+  return s;
+}
+
+std::string line_for(const ui::Button &but, const size_t index, const Kind k)
+{
+  std::string label = but.str;
+  std::string shortcut;
+  const size_t sep = but.drawstr.find(UI_SEP_CHAR);
+  if (sep != std::string::npos) {
+    shortcut = but.drawstr.substr(sep + 1);
+  }
+  const size_t label_sep = label.find(UI_SEP_CHAR);
+  if (label_sep != std::string::npos) {
+    if (shortcut.empty()) {
+      shortcut = label.substr(label_sep + 1);
+    }
+    label.erase(label_sep);
+  }
+  if (label.empty()) {
+    label = item_name(but);
+  }
+  std::string flags;
+  if (but.flag & ui::BUT_DISABLED) {
+    flags += 'd';
+  }
+  if (k == Kind::Toggle) {
+    PointerRNA ptr = but.rnapoin;
+    bool on = false;
+    if (but.type == ui::ButtonType::Row) {
+      on = RNA_property_type(but.rnaprop) == PROP_ENUM ?
+               RNA_property_enum_get(&ptr, but.rnaprop) == int(but.hardmax) :
+               false;
+    }
+    else if (RNA_property_type(but.rnaprop) == PROP_BOOLEAN) {
+      on = RNA_property_array_check(but.rnaprop) ?
+               RNA_property_boolean_get_index(&ptr, but.rnaprop, std::max(but.rnaindex, 0)) :
+               RNA_property_boolean_get(&ptr, but.rnaprop);
+      if (ELEM(but.type,
+               ui::ButtonType::ToggleN,
+               ui::ButtonType::IconToggleN,
+               ui::ButtonType::CheckboxN))
+      {
+        on = !on;
+      }
+    }
+    if (on) {
+      flags += 'c';
+    }
+  }
+  const char kind = k == Kind::Toggle ? 't' : k == Kind::Submenu ? 's' : 'i';
+  return std::to_string(index) + "\t" + kind + "\t" + flags + "\t" +
+         (but.icon ? icon_png_id(int(but.icon)) : std::string()) + "\t" + clean(label) + "\t" +
+         clean(shortcut);
+}
+
+/** Blender's handle of the menu's popup while it is open; null once it closed. */
+ui::PopupBlockHandle *handle_of(const NativeMenu &m)
+{
+  if (m.win == nullptr) {
+    return nullptr;
+  }
+  bScreen *screen = WM_window_get_active_screen(m.win);
+  if (screen == nullptr) {
+    return nullptr;
+  }
+  for (ARegion &region : screen->regionbase) {
+    if (&region == m.region) {
+      ui::PopupBlockHandle *h = static_cast<ui::PopupBlockHandle *>(region.regiondata);
+      return (h != nullptr && h->region == &region) ? h : nullptr;
+    }
+  }
+  return nullptr;
+}
+
+NativeMenu *find(const int id)
+{
+  for (NativeMenu &m : g_menus) {
+    if (m.id == id) {
+      return &m;
+    }
+  }
+  return nullptr;
+}
+
+void region_hide(wmWindow *win, ARegion *region)
+{
+  region->flag |= RGN_FLAG_HIDDEN;
+  region->runtime->visible = false;
+  if (bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr) {
+    screen->do_draw = true;
+  }
+}
+
+void close_through_blender(NativeMenu &m, const int retval)
+{
+  if (ui::PopupBlockHandle *h = handle_of(m)) {
+    h->menuretval = retval;
+    WM_event_add_mousemove(m.win);
+  }
+}
+
+}  // namespace
+
+bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *block)
+{
+  if (U.interface_style.style != USER_INTERFACE_STYLE_TOUCH || !frame_active() ||
+      handle == nullptr || block == nullptr || handle->region == nullptr)
+  {
+    return false;
+  }
+  for (const NativeMenu &m : g_menus) {
+    if (m.region == handle->region) {
+      return true; /* A refresh of a menu shown already. */
+    }
+  }
+  if (block->flag & ui::BLOCK_POPOVER) {
+    const PanelType *pt = ui::popover_panel_type_get(handle);
+    const char *set = pt ? popover_native_set(pt->idname) : nullptr;
+    wmWindow *win = CTX_wm_window(C);
+    if (set == nullptr || win == nullptr) {
+      return false;
+    }
+    /* One native popover at a time: an older one is closed. */
+    for (NativeMenu &old : g_menus) {
+      if (old.popover) {
+        close_through_blender(old, ui::RETURN_CANCEL);
+      }
+    }
+    NativeMenu m;
+    m.id = g_next_id++;
+    m.win = win;
+    m.region = handle->region;
+    m.popover = true;
+    g_menus.push_back(m);
+    popover_host_set(set);
+    const rcti &r = handle->region->winrct;
+    const int height = WM_window_native_pixel_y(win);
+    region_hide(win, handle->region);
+    const std::string out = "popopen\t" + std::to_string(m.id) + "\t" + std::to_string(r.xmin) +
+                            "\t" + std::to_string(height - r.ymax) + "\t" + set;
+    GHOST_android_sharit_ui(out.c_str());
+    return true;
+  }
+  if (!supported(*block)) {
+    return false;
+  }
+  wmWindow *win = CTX_wm_window(C);
+  if (win == nullptr) {
+    return false;
+  }
+  NativeMenu m;
+  m.id = g_next_id++;
+  m.parent = g_opening_parent;
+  m.win = win;
+  m.region = handle->region;
+  const std::string title = g_opening_parent ? g_opening_title : std::string();
+  g_opening_parent = 0;
+  g_opening_title.clear();
+  g_menus.push_back(m);
+
+  const rcti &r = handle->region->winrct;
+  const int height = WM_window_native_pixel_y(win);
+  std::string out = "menu\t" + std::to_string(m.id) + "\t" + std::to_string(m.parent) + "\t" +
+                    clean(title) + "\t" + std::to_string(r.xmin) + "\t" +
+                    std::to_string(height - r.ymax);
+  for (size_t i = 0; i < size_t(block->buttons_ptrs.size()); i++) {
+    const ui::Button &but = *block->buttons_ptrs[int64_t(i)];
+    const Kind k = kind_of(but);
+    if (k == Kind::Skip) {
+      continue;
+    }
+    if (k == Kind::Separator) {
+      out += "\n" + std::to_string(i) + "\t-\t\t\t\t";
+      continue;
+    }
+    if (k == Kind::Heading) {
+      out += "\n" + std::to_string(i) + "\th\t\t\t" + clean(but.str) + "\t";
+      continue;
+    }
+    out += "\n" + line_for(but, i, k);
+  }
+  region_hide(win, handle->region);
+  GHOST_android_sharit_ui(out.c_str());
+  return true;
+}
+
+bool popup_event_held(ui::PopupBlockHandle *menu, const wmEvent *event)
+{
+  if (menu == nullptr || menu->menuretval != 0) {
+    return false; /* (Closing: Blender's handler takes the move that closes it.) */
+  }
+  bool native = false;
+  for (const NativeMenu &m : g_menus) {
+    native = native || m.region == menu->region;
+    /* A submenu closing (picked or cancelled): its root menu's handler takes the move. */
+    if (const ui::PopupBlockHandle *h = handle_of(m)) {
+      if (h->menuretval != 0) {
+        return false;
+      }
+    }
+  }
+  /* The pointer is the native menu's: a touch elsewhere would hover or pick Blender's hidden
+   * buttons (a submenu opening by itself). Keys, timers and Return go through. */
+  return native && (ISMOUSE_MOTION(event->type) || ISMOUSE_BUTTON(event->type) ||
+                    ISMOUSE_WHEEL(event->type) || event->type == MOUSEPAN ||
+                    event->type == MOUSEZOOM || event->type == MOUSEROTATE ||
+                    /* A submenu button under the pointer opens itself on a timer. */
+                    event->type == TIMER);
+}
+
+void popups_tick(bContext * /*C*/)
+{
+  for (auto it = g_menus.begin(); it != g_menus.end();) {
+    if (handle_of(*it) == nullptr) {
+      if (it->popover) {
+        popover_host_set("");
+      }
+      GHOST_android_sharit_ui(("menu_close\t" + std::to_string(it->id)).c_str());
+      it = g_menus.erase(it);
+      continue;
+    }
+    /* (A refresh may show the region again: it stays hidden.) */
+    if (!(it->region->flag & RGN_FLAG_HIDDEN)) {
+      region_hide(it->win, it->region);
+    }
+    ++it;
+  }
+}
+
+bool popups_command(bContext *C, const std::string &command)
+{
+  if (command.size() < 2 || command[0] != 'm' || command[1] != '\t') {
+    return false;
+  }
+  std::vector<std::string> f;
+  size_t start = 2;
+  while (true) {
+    const size_t tab = command.find('\t', start);
+    f.push_back(command.substr(start, tab == std::string::npos ? std::string::npos : tab - start));
+    if (tab == std::string::npos) {
+      break;
+    }
+    start = tab + 1;
+  }
+  if (f.size() < 2) {
+    return true;
+  }
+  NativeMenu *m = find(std::atoi(f[1].c_str()));
+  if (m == nullptr) {
+    return true;
+  }
+  ui::PopupBlockHandle *h = handle_of(*m);
+  if (h == nullptr) {
+    return true;
+  }
+  if (f[0] == "cancel") {
+    const int parent = m->parent;
+    close_through_blender(*m, ui::RETURN_CANCEL);
+    if (NativeMenu *pm = parent ? find(parent) : nullptr) {
+      close_through_blender(*pm, ui::RETURN_CANCEL);
+    }
+    return true;
+  }
+  if (f[0] != "pick" || f.size() < 3) {
+    return true;
+  }
+  ARegion *region = m->region;
+  ui::Block *block = region->runtime->uiblocks.first();
+  const int64_t index = std::atoll(f[2].c_str());
+  if (block == nullptr || index < 0 || index >= block->buttons_ptrs.size()) {
+    close_through_blender(*m, ui::RETURN_CANCEL);
+    return true;
+  }
+  ui::Button *but = block->buttons_ptrs[index].get();
+  if (but->flag & ui::BUT_DISABLED) {
+    return true;
+  }
+  const door::Scope scope(C, door::Where::given(m->win, h->ctx_area, h->ctx_region, region));
+  ui::Button *old = ui::region_find_active_but(region);
+  if (old != nullptr && old != but) {
+    ui::button_active_free(C, old);
+  }
+  if (kind_of(*but) == Kind::Submenu) {
+    /* Blender opens the submenu from this (hidden) menu's button: made active, then Return. */
+    g_opening_parent = m->id;
+    g_opening_title = but->str.substr(0, but->str.find(UI_SEP_CHAR));
+    if (ui::region_find_active_but(region) != but) {
+      ui::button_activate_over(C, region, but);
+    }
+    wmEvent event = *m->win->runtime->eventstate;
+    event.type = EVT_RETKEY;
+    event.val = KM_PRESS;
+    event.flag = eWM_EventFlag(0);
+    event.modifier = wmEventModifierFlag(0);
+    event.custom = 0;
+    event.customdata = nullptr;
+    event.customdata_free = false;
+    event.utf8_buf[0] = '\0';
+    WM_event_add(m->win, &event);
+    return true;
+  }
+  if (but->optype != nullptr && but->opcontext == wm::OpCallContext::ExecRegionWin) {
+    but->opcontext = wm::OpCallContext::InvokeRegionWin;
+  }
+  ui::button_execute(C, region, but);
+  close_through_blender(*m, ui::RETURN_OK);
+  return true;
+}
+
+}  // namespace blender::ed::sharit::android

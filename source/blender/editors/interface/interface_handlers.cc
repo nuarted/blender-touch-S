@@ -74,6 +74,9 @@
 #include "BPY_extern_run.hh"
 
 #include "buttons/interface_textbox.hh"
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_android.hh"
+#endif
 #include "interface_intern.hh"
 
 #include "RNA_access.hh"
@@ -13721,6 +13724,11 @@ static int popup_handler(bContext *C, const wmEvent *event, void *userdata)
 #ifdef WITH_APPLE_CROSSPLATFORM
   if (ed::sharit::popup_event_held(C, menu, event)) {
     return WM_UI_HANDLER_BREAK; /* SHARiT Classic Touch: the pointer is the native menu's. */
+  }
+#endif
+#ifdef WITH_GHOST_ANDROID
+  if (ed::sharit::android::popup_event_held(menu, event)) {
+    return WM_UI_HANDLER_BREAK; /* -=S=- on Android: the pointer is the native menu's. */
   }
 #endif
   /* we block all events, this is modal interaction,

@@ -34,6 +34,9 @@
 #include "ED_screen.hh"
 
 #include "interface_intern.hh"
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_android.hh"
+#endif
 #include "interface_regions_intern.hh"
 
 #ifdef WITH_APPLE_CROSSPLATFORM
@@ -1050,6 +1053,10 @@ PopupBlockHandle *popup_block_create(bContext *C,
   /* SHARiT Classic Touch: shown with native controls; this popup stays Blender's underneath
    * (its region hidden, its handler and return path as they are). */
   ed::sharit::popup_block_native(C, handle, block);
+#endif
+#ifdef WITH_GHOST_ANDROID
+  /* -=S=- on Android: the menu as a native list (`sharit/android/sharit_android_popups.cc`). */
+  ed::sharit::android::popup_block_native(C, handle, block);
 #endif
 
   /* Wait with tooltips until the mouse is moved, button handling will re-enable them on the first
