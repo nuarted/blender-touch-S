@@ -72,6 +72,7 @@ final class SharitTouchUi {
   private final SharitOutliner outliner;
   private final SharitMenus menus;
   private final SharitSearch search;
+  private final SharitPie pie;
   private final SharitPanels popover;
 
   SharitTouchUi(Activity activity, Sender sender) {
@@ -80,6 +81,7 @@ final class SharitTouchUi {
     this.panels = new SharitPanels(activity, sender);
     this.menus = new SharitMenus(activity, sender);
     this.search = new SharitSearch(activity, sender);
+    this.pie = new SharitPie(activity, sender);
     this.layout = new SharitLayout(activity, sender, panels, menus);
     this.panels.menus = menus;
     this.outliner = new SharitOutliner(activity, sender);
@@ -125,11 +127,15 @@ final class SharitTouchUi {
     else if (message.startsWith("searchrows\t")) {
       search.rows(message);
     }
+    else if (message.startsWith("pie\t")) {
+      pie.open(message);
+    }
     else if (message.startsWith("search\t")) {
       search.open(message);
     }
     else if (message.startsWith("menu_close\t")) {
       search.closed(Integer.parseInt(message.substring(11).trim()));
+      pie.closed(Integer.parseInt(message.substring(11).trim()));
       menus.handle(message);
       popover.popoverClosed(Integer.parseInt(message.substring(11).trim()));
     }

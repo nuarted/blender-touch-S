@@ -18,6 +18,7 @@
  * Java -> Blender: `m\tpick\t<id>\t<index>`, `m\tcancel\t<id>`.
  */
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -263,6 +264,64 @@ void close_through_blender(NativeMenu &m, const int retval)
 }
 
 /* -------------------------------------------------------------------- */
+/* Pies (the iPad's `supported_pie` / `present_pie`): Blender's pie, unseen, as a native ring of
+ * capsules in Blender's eight directions; a pick runs Blender's button. */
+
+int pie_slot(const ui::RadialDirection dir)
+{
+  switch (dir) {
+    case ui::UI_RADIAL_W:
+      return 0;
+    case ui::UI_RADIAL_E:
+      return 1;
+    case ui::UI_RADIAL_S:
+      return 2;
+    case ui::UI_RADIAL_N:
+      return 3;
+    case ui::UI_RADIAL_NW:
+      return 4;
+    case ui::UI_RADIAL_NE:
+      return 5;
+    case ui::UI_RADIAL_SW:
+      return 6;
+    case ui::UI_RADIAL_SE:
+      return 7;
+    default:
+      return -1;
+  }
+}
+
+/** The pie's button per direction (-1: none), when every item sits in a direction of its own. */
+bool supported_pie(const ui::Block &block, int r_buttons[8])
+{
+  std::fill_n(r_buttons, 8, -1);
+  if (!ui::block_is_pie_menu(&block) || block.pie_data == nullptr ||
+      (block.flag & (ui::BLOCK_POPOVER | ui::BLOCK_SEARCH_MENU)))
+  {
+    return false;
+  }
+  int count = 0;
+  for (size_t i = 0; i < size_t(block.buttons_ptrs.size()); i++) {
+    const ui::Button &but = *block.buttons_ptrs[int64_t(i)];
+    const Kind k = kind_of(but);
+    const int slot = pie_slot(but.pie_dir);
+    if (k == Kind::Separator || but.type == ui::ButtonType::Label) {
+      if (slot >= 0 && k == Kind::Heading) {
+        return false;
+      }
+      continue;
+    }
+    if (slot < 0 || (k != Kind::Item && k != Kind::Toggle) || r_buttons[slot] != -1) {
+      trace("pie: Blender's own (button type %d \"%s\")", int(but.type), but.str.c_str());
+      return false;
+    }
+    r_buttons[slot] = int(i);
+    count++;
+  }
+  return count > 0;
+}
+
+/* -------------------------------------------------------------------- */
 /* Searches (the iPad's `sharit_search_list.mm` and `search_tick`): Blender keeps searching, its
  * own text entry takes the keyboard; the list shows the box's rows, a pick is "that row active,
  * then Return". */
@@ -428,6 +487,35 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     const int grid = sbut->preview_rows > 0 ? std::max(int(sbut->preview_cols), 1) : 0;
     const std::string out = "search\t" + std::to_string(m.id) + "\t" + clean(title) + "\t" +
                             std::to_string(grid);
+    GHOST_android_sharit_ui(out.c_str());
+    return true;
+  }
+  int pie_buttons[8];
+  if (supported_pie(*block, pie_buttons)) {
+    wmWindow *win = CTX_wm_window(C);
+    if (win == nullptr) {
+      return false;
+    }
+    NativeMenu m;
+    m.id = g_next_id++;
+    m.win = win;
+    m.region = handle->region;
+    g_menus.push_back(m);
+    const int height = WM_window_native_pixel_y(win);
+    const int *xy = win->runtime->eventstate->xy;
+    const char *title = block->pie_data->title;
+    std::string out = "pie\t" + std::to_string(m.id) + "\t" + clean(title ? title : "") + "\t" +
+                      std::to_string(xy[0]) + "\t" + std::to_string(height - xy[1]);
+    for (int slot = 0; slot < 8; slot++) {
+      if (pie_buttons[slot] < 0) {
+        continue;
+      }
+      const ui::Button &but = *block->buttons_ptrs[pie_buttons[slot]];
+      /* `<slot>\t` + the menu line (`<index>\t<kind>\t<flags>\t<icon>\t<label>\t<shortcut>`). */
+      out += "\n" + std::to_string(slot) + "\t" +
+             line_for(but, size_t(pie_buttons[slot]), kind_of(but));
+    }
+    region_hide(win, handle->region);
     GHOST_android_sharit_ui(out.c_str());
     return true;
   }
