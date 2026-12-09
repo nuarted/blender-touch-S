@@ -6,6 +6,7 @@
  * \ingroup edobj
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include <cctype>
 #include <cfloat>
 #include <cmath>

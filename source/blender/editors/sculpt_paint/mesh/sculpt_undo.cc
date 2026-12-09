@@ -22,6 +22,7 @@
  * versions that allow a custom name; try to avoid using them. These can break the redo panel since
  * it requires the undo push to have the same name as the calling operator.
  */
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include "sculpt_undo.hh"
 
 #include <algorithm>
@@ -95,9 +96,7 @@
 #  include "sculpt_undo_bounds.hh"
 #endif
 
-#ifdef WITH_APPLE_CROSSPLATFORM
 #include "BLI_sharit_dev_switch.hh"
-#endif
 
 namespace blender {
 

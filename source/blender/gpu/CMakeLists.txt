@@ -513,6 +513,9 @@ endif()
 
 if(WITH_METAL_BACKEND)
   list(APPEND SRC ${METAL_SRC})
+else()
+  # -=S=- MSAA helpers without Metal (Android): single-sampled stand-ins.
+  list(APPEND SRC intern/gpu_sharit_msaa_fallback.cc)
 endif()
 
 

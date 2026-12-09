@@ -15,6 +15,7 @@
  * without a rebuild with `Documents/sharit_panels/<name>.json`.
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include <cstdio>
 #include <utility>
 

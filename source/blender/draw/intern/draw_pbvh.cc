@@ -9,6 +9,7 @@
  * Embeds GPU meshes inside of bke::pbvh::Tree nodes, used by mesh sculpt mode.
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include "BLI_string.hh"
 #include "MEM_guardedalloc.h"
 #include "BLI_enumerable_thread_specific.hh"

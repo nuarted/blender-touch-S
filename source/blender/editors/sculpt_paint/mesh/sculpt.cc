@@ -7,6 +7,7 @@
  * Implements the Sculpt Mode Brushes.
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include <array>
 #include <atomic>
 #include <bit>

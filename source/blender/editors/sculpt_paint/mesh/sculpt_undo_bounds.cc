@@ -8,6 +8,7 @@
  * SHARiT: see `sculpt_undo_bounds.hh`.
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include <limits>
 #include <string>
 

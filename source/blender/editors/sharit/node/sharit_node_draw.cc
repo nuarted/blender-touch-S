@@ -19,6 +19,7 @@
  * (Blender's other shapes come in P3 with the rows).
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include <algorithm>
 #include <array>
 #include <cmath>

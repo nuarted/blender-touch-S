@@ -6,6 +6,7 @@
  * \ingroup edsculpt
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include "editors/sculpt_paint/paint_cursor.hh"
 
 #include "DNA_mesh_types.h"

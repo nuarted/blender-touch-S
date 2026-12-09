@@ -12,6 +12,7 @@
  * color-managed output work unchanged.
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include "BLI_map.hh"
 #include "BLI_math_color.hh"
 #include "BLI_math_color_c.hh"
@@ -83,9 +84,7 @@
 #include "sharit_sculpt_defines.hh"
 #include "sharit_sculpt_engine.h" /* Own include. */
 
-#ifdef WITH_APPLE_CROSSPLATFORM
 #include "BLI_sharit_dev_switch.hh"
-#endif
 
 namespace blender::draw::sharit_sculpt {
 

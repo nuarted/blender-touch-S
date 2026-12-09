@@ -5,6 +5,7 @@
 /** \file
  * \ingroup edsculpt
  */
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include "sculpt_smooth.hh"
 
 #include "BLI_enumerable_thread_specific.hh"
@@ -34,9 +35,7 @@
 
 namespace blender::ed::sculpt_paint::smooth {
 
-#ifdef WITH_APPLE_CROSSPLATFORM
 #include "BLI_sharit_dev_switch.hh"
-#endif
 
 /** Grid vertices inside a grid take their four neighbors directly (#BKE_subdiv_ccg_neighbor_coords_get
  * gives the same ones in the same order); development switch `sculpt_grid_lookup_all_` looks every

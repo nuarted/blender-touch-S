@@ -6,6 +6,7 @@
  * \ingroup bke
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include "BKE_attribute.hh"
 #include "BKE_subdiv_eval.hh"
 

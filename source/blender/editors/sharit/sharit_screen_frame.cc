@@ -9,6 +9,7 @@
  * does is written to a file.
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include "BKE_global.hh"
 #include "BKE_main.hh"
 #include "BKE_screen.hh"

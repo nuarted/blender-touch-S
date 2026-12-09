@@ -8,6 +8,7 @@
  * SHARiT's own frame, F3: see `sharit_frame_damage.hh`.
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

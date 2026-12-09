@@ -6,6 +6,7 @@
  * \ingroup draw
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include "draw_sculpt.hh"
 #include "sharit_view_motion.hh"
 

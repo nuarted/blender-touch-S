@@ -6,6 +6,7 @@
  * \ingroup bke
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include <algorithm>
 #include <cfloat>
 #include <atomic>
@@ -59,9 +60,7 @@
 
 #include "pbvh_intern.hh"
 
-#ifdef WITH_APPLE_CROSSPLATFORM
 #include "BLI_sharit_dev_switch.hh"
-#endif
 
 namespace blender {
 

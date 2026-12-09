@@ -6,6 +6,7 @@
  * \ingroup edsculpt
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include "BLI_enumerable_thread_specific.hh"
 #include "BLI_math_geom_c.hh"
 #include "BLI_math_matrix.hh"

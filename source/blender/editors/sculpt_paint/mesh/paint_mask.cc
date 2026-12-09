@@ -5,6 +5,7 @@
 /** \file
  * \ingroup edsculpt
  */
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include "paint_mask.hh"
 
 #include <cstdlib>

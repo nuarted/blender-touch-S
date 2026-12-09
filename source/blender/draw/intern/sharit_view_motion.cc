@@ -6,6 +6,7 @@
  * \ingroup draw
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include <atomic>
 #include <algorithm>
 #include <cmath>
@@ -27,9 +28,7 @@
 
 #include "sharit_view_motion.hh"
 
-#ifdef WITH_APPLE_CROSSPLATFORM
 #  include "BLI_sharit_dev_switch.hh"
-#endif
 
 namespace blender::draw {
 

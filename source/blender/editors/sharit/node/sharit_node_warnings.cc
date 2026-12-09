@@ -12,6 +12,7 @@
  * messages in a glass popover (a finger has no hover for a tooltip).
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include <string>
 
 #include <cstdio>

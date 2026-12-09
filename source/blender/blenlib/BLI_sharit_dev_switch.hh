@@ -25,7 +25,7 @@
 #  include <stdbool.h>
 #endif
 
-#ifdef WITH_SHARIT_IPAD
+#if defined(WITH_SHARIT_IPAD) || !defined(WITH_APPLE_CROSSPLATFORM)
 #  define SHARIT_DEV_SWITCH(prefix) false
 #else
 #  ifdef __cplusplus

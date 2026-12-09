@@ -8,6 +8,7 @@
  * SHARiT (plan step F6): see `sculpt_filter_mesh_sharit.hh`.
  */
 
+#include "BLI_sharit_dev_switch.hh" /* Android: unguarded; false off iOS. */
 #include "BLI_enumerable_thread_specific.hh"
 #include "BLI_index_mask.hh"
 #include "BLI_math_base.hh"
