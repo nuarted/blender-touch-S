@@ -82,6 +82,11 @@ struct NativeMenu {
    * its next pass, which the pointer's move lets through; the dialog closes itself). */
   int executed_ticks = 0;
   bool pass_seen = false;
+  /** What Blender made the popup from: a new popup may get a closed one's region address. */
+  const void *create_func = nullptr;
+  const void *create_arg = nullptr;
+  /** Closed through Blender (a pick or cancel): its region is no longer this menu's. */
+  bool closing = false;
 };
 
 std::vector<NativeMenu> g_menus;
@@ -268,6 +273,7 @@ void region_hide(wmWindow *win, ARegion *region)
 
 void close_through_blender(NativeMenu &m, const int retval)
 {
+  m.closing = true;
   if (ui::PopupBlockHandle *h = handle_of(m)) {
     h->menuretval = retval;
     WM_event_add_mousemove(m.win);
@@ -681,6 +687,15 @@ void search_tick(NativeMenu &m)
 
 }  // namespace
 
+const void *create_func_of(const ui::PopupBlockHandle *handle)
+{
+  const ui::PopupBlockCreate &v = handle->popup_create_vars;
+  return v.create_func ? reinterpret_cast<const void *>(v.create_func) :
+                         reinterpret_cast<const void *>(v.handle_create_func);
+}
+
+bool popup_block_native_impl(bContext *C, ui::PopupBlockHandle *handle, ui::Block *block);
+
 bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *block)
 {
   if (U.interface_style.style != USER_INTERFACE_STYLE_TOUCH || !frame_active() ||
@@ -688,11 +703,37 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
   {
     return false;
   }
-  for (const NativeMenu &m : g_menus) {
-    if (m.region == handle->region) {
+  const void *func = create_func_of(handle);
+  const void *arg = handle->popup_create_vars.arg;
+  for (auto it = g_menus.begin(); it != g_menus.end(); ++it) {
+    if (it->region != handle->region) {
+      continue;
+    }
+    if (!it->closing && it->create_func == func && it->create_arg == arg) {
       return true; /* A refresh of a menu shown already. */
     }
+    /* A closed menu's region address, reused by a new popup: the old one is gone. */
+    if (it->popover) {
+      popover_host_set("");
+    }
+    GHOST_android_sharit_ui(("menu_close\t" + std::to_string(it->id)).c_str());
+    g_menus.erase(it);
+    break;
   }
+  const bool shown = popup_block_native_impl(C, handle, block);
+  for (NativeMenu &m : g_menus) {
+    if (m.region == handle->region && m.create_func == nullptr) {
+      m.create_func = func;
+      m.create_arg = arg;
+    }
+  }
+  return shown;
+}
+
+bool popup_block_native_impl(bContext *C, ui::PopupBlockHandle *handle, ui::Block *block)
+{
+  trace("popup: pie %d flag %x buttons %d", int(ui::block_is_pie_menu(block)), unsigned(block->flag),
+        int(block->buttons_ptrs.size()));
   if (block->flag & ui::BLOCK_POPOVER) {
     const PanelType *pt = ui::popover_panel_type_get(handle);
     const char *set = pt ? popover_native_set(pt->idname) : nullptr;
@@ -831,7 +872,11 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
       out += "\n" + std::to_string(slot) + "\t" +
              line_for(but, size_t(pie_buttons[slot]), kind_of(but));
     }
+    /* The native ring takes the gesture: the key's release must not apply or cancel Blender's
+     * pie (a release counts as a drag when Blender moved the pie in from the screen's edge). */
+    block->pie_data->flags |= ui::PIE_CLICK_STYLE;
     region_hide(win, handle->region);
+    trace("pie: native (%s)", out.c_str());
     GHOST_android_sharit_ui(out.c_str());
     return true;
   }
@@ -910,7 +955,10 @@ bool popup_event_held(ui::PopupBlockHandle *menu, const wmEvent *event)
                     ISMOUSE_WHEEL(event->type) || event->type == MOUSEPAN ||
                     event->type == MOUSEZOOM || event->type == MOUSEROTATE ||
                     /* A submenu button under the pointer opens itself on a timer. */
-                    event->type == TIMER);
+                    event->type == TIMER ||
+                    /* The native window took the focus: Blender's window is not left (a pie
+                     * cancels itself on it). */
+                    event->type == WINDEACTIVATE);
 }
 
 void popups_tick(bContext * /*C*/)

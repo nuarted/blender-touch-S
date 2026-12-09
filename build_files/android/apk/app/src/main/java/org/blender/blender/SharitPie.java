@@ -239,6 +239,7 @@ final class SharitPie {
   }
 
   void open(String message) {
+    android.util.Log.d("sharit", "pie open: " + message.replace('\n', '|'));
     String[] lines = message.split("\n");
     String[] head = lines[0].split("\t", -1);
     if (head.length < 5) {
