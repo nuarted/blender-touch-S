@@ -23,7 +23,8 @@ set(WITH_PYTHON ON CACHE BOOL "" FORCE)
 set(WITH_PYTHON_NUMPY OFF CACHE BOOL "" FORCE)
 set(WITH_FREESTYLE OFF CACHE BOOL "" FORCE)
 set(WITH_AUDASPACE OFF CACHE BOOL "" FORCE)
-set(WITH_OPENSUBDIV OFF CACHE BOOL "" FORCE)
+# -=S=- sculpt code (subdiv_ccg normals) needs OpenSubdiv: kept on in lite too.
+set(WITH_OPENSUBDIV ON CACHE BOOL "" FORCE)
 set(WITH_POTRACE OFF CACHE BOOL "" FORCE)
 set(WITH_TBB OFF CACHE BOOL "" FORCE)
 # These all want TBB or Cycles, which this config drops, or are simply more than
