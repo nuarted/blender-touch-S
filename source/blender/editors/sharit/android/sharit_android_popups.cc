@@ -33,6 +33,7 @@
 #include "BLI_listbase.hh"
 #include "BLI_rect.hh"
 #include "BLI_time.hh"
+#include "BLI_vector.hh"
 
 #include "RNA_access.hh"
 
@@ -67,6 +68,8 @@ struct NativeMenu {
   ARegion *region = nullptr;
   /** A panel's popover shown as the native popover (its rows: #HOST_POPOVER). */
   bool popover = false;
+  /** One of Blender's searches shown as the native list (`SharitSearch.java`). */
+  bool search = false;
 };
 
 std::vector<NativeMenu> g_menus;
@@ -259,6 +262,97 @@ void close_through_blender(NativeMenu &m, const int retval)
   }
 }
 
+/* -------------------------------------------------------------------- */
+/* Searches (the iPad's `sharit_search_list.mm` and `search_tick`): Blender keeps searching, its
+ * own text entry takes the keyboard; the list shows the box's rows, a pick is "that row active,
+ * then Return". */
+
+/** The search's button, when the popup is a search the native list shows: the search flag, one
+ * search field and nothing else but text. */
+const ui::ButtonSearch *search_button(const ui::Block &block)
+{
+  if (!(block.flag & ui::BLOCK_SEARCH_MENU) || ui::block_is_pie_menu(&block)) {
+    return nullptr;
+  }
+  const ui::ButtonSearch *found = nullptr;
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    switch (but->type) {
+      case ui::ButtonType::SearchMenu:
+        if (found != nullptr) {
+          return nullptr;
+        }
+        found = static_cast<const ui::ButtonSearch *>(but.get());
+        break;
+      case ui::ButtonType::Label:
+      case ui::ButtonType::Sepr:
+      case ui::ButtonType::SeprLine:
+      case ui::ButtonType::SeprSpacer:
+        break;
+      default:
+        return nullptr;
+    }
+  }
+  return (found != nullptr && found->items_update_fn != nullptr) ? found : nullptr;
+}
+
+std::string g_search_stamp;
+
+/** One of the box's names as a row: the shortcut after Blender's separator and the menu path
+ * before the last arrow go to the secondary text. `name\tdetail\ticon\tenabled`. */
+std::string search_row(const std::string &raw, const int icon, const int64_t but_flags)
+{
+  std::string name = raw, detail;
+  const size_t sep = name.rfind(UI_SEP_CHAR);
+  if (sep != std::string::npos) {
+    detail = name.substr(sep + 1);
+    name = name.substr(0, sep);
+  }
+  const std::string arrow = " " UI_MENU_ARROW_SEP " ";
+  const size_t last = name.rfind(arrow);
+  if (last != std::string::npos) {
+    std::string path = name.substr(0, last);
+    for (size_t at = path.find(arrow); at != std::string::npos; at = path.find(arrow, at + 3)) {
+      path.replace(at, arrow.size(), " \xE2\x80\xBA ");
+    }
+    detail = detail.empty() ? path : path + "  " + detail;
+    name = name.substr(last + arrow.size());
+  }
+  const bool enabled = (but_flags & (ui::BUT_DISABLED | ui::BUT_INACTIVE)) == 0;
+  return clean(name) + "\t" + clean(detail) + "\t" + (icon ? icon_png_id(icon) : std::string()) +
+         "\t" + (enabled ? "1" : "0");
+}
+
+/** Each tick while a search shows natively: Blender's box stays unseen, the list gets what the
+ * box holds when that changed. */
+void search_tick(NativeMenu &m)
+{
+  const ui::Block *block = m.region->runtime->uiblocks.first();
+  const ui::ButtonSearch *but = block ? search_button(*block) : nullptr;
+  ARegion *box = ui::region_searchbox_region_get(m.region);
+  const std::string query = (but && but->editstr) ? but->editstr : "";
+  Vector<std::string> names;
+  Vector<int> icons;
+  Vector<int64_t> flags;
+  int active = -1;
+  bool more = false;
+  if (box != nullptr) {
+    if (!(box->flag & RGN_FLAG_HIDDEN) || box->runtime->visible) {
+      region_hide(m.win, box);
+    }
+    ui::searchbox_native_items(box, names, icons, flags, &active, &more);
+  }
+  std::string out = "searchrows\t" + std::to_string(m.id) + "\t" + clean(query) + "\t" +
+                    std::to_string(active) + "\t" + (more ? "1" : "0");
+  for (int64_t i = 0; i < names.size(); i++) {
+    out += "\n" + search_row(names[i], icons[i], flags[i]);
+  }
+  if (out == g_search_stamp) {
+    return;
+  }
+  g_search_stamp = out;
+  GHOST_android_sharit_ui(out.c_str());
+}
+
 }  // namespace
 
 bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *block)
@@ -298,6 +392,42 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     region_hide(win, handle->region);
     const std::string out = "popopen\t" + std::to_string(m.id) + "\t" + std::to_string(r.xmin) +
                             "\t" + std::to_string(height - r.ymax) + "\t" + set;
+    GHOST_android_sharit_ui(out.c_str());
+    return true;
+  }
+  if (const ui::ButtonSearch *sbut = search_button(*block)) {
+    wmWindow *win = CTX_wm_window(C);
+    if (win == nullptr) {
+      return false;
+    }
+    for (NativeMenu &old : g_menus) {
+      if (old.search) {
+        close_through_blender(old, ui::RETURN_CANCEL);
+      }
+    }
+    std::string title;
+    for (const std::unique_ptr<ui::Button> &b : block->buttons_ptrs) {
+      if (b->type == ui::ButtonType::Label && !b->str.empty() && title.empty()) {
+        title = b->str;
+      }
+    }
+    if (title.empty() && sbut->optype != nullptr) {
+      title = WM_operatortype_name(sbut->optype, sbut->opptr);
+    }
+    if (title.empty()) {
+      title = "Search";
+    }
+    NativeMenu m;
+    m.id = g_next_id++;
+    m.win = win;
+    m.region = handle->region;
+    m.search = true;
+    g_menus.push_back(m);
+    g_search_stamp.clear();
+    region_hide(win, handle->region);
+    const int grid = sbut->preview_rows > 0 ? std::max(int(sbut->preview_cols), 1) : 0;
+    const std::string out = "search\t" + std::to_string(m.id) + "\t" + clean(title) + "\t" +
+                            std::to_string(grid);
     GHOST_android_sharit_ui(out.c_str());
     return true;
   }
@@ -383,6 +513,9 @@ void popups_tick(bContext * /*C*/)
     if (!(it->region->flag & RGN_FLAG_HIDDEN)) {
       region_hide(it->win, it->region);
     }
+    if (it->search) {
+      search_tick(*it);
+    }
     ++it;
   }
 }
@@ -419,6 +552,26 @@ bool popups_command(bContext *C, const std::string &command)
     if (NativeMenu *pm = parent ? find(parent) : nullptr) {
       close_through_blender(*pm, ui::RETURN_CANCEL);
     }
+    return true;
+  }
+  if (f[0] == "spick" && f.size() >= 3) {
+    /* The row made active in Blender's box, then Return to its text entry: its own apply. */
+    ARegion *box = ui::region_searchbox_region_get(m->region);
+    if (box == nullptr || !ui::searchbox_native_set_active(box, std::atoi(f[2].c_str()))) {
+      close_through_blender(*m, ui::RETURN_CANCEL);
+      return true;
+    }
+    wmEvent event = *m->win->runtime->eventstate;
+    event.type = EVT_RETKEY;
+    event.val = KM_PRESS;
+    event.flag = eWM_EventFlag(0);
+    event.modifier = wmEventModifierFlag(0);
+    event.keymodifier = EVENT_NONE;
+    event.custom = 0;
+    event.customdata = nullptr;
+    event.customdata_free = false;
+    event.utf8_buf[0] = '\0';
+    WM_event_add(m->win, &event);
     return true;
   }
   if (f[0] != "pick" || f.size() < 3) {

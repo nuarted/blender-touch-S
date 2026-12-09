@@ -367,7 +367,7 @@ build_minizipng() {
   cmake_install "$src" minizipng \
     -DMZ_FETCH_LIBS=OFF -DMZ_LIBCOMP=OFF -DMZ_PKCRYPT=OFF -DMZ_WZAES=OFF \
     -DMZ_OPENSSL=OFF -DMZ_SIGNING=OFF -DMZ_LZMA=OFF -DMZ_ZSTD=OFF \
-    -DMZ_BZIP2=OFF -DMZ_ICONV=OFF
+    -DMZ_BZIP2=OFF -DMZ_ICONV=OFF -DMZ_PPMD=OFF
 }
 
 build_opencolorio() {
