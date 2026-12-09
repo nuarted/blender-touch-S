@@ -37,6 +37,8 @@
 #include "DNA_userdef_types.h"
 #include "DNA_windowmanager_types.h"
 
+#include "ED_sharit_frame.hh"
+
 #include "BKE_context.hh"
 #include "BKE_screen.hh"
 
@@ -89,6 +91,12 @@ struct ModifierWheel {
 };
 
 ModifierWheel g_wheel;
+
+/** -=S=- Classic Touch has its own puck (the Java one): the wheel stays away while it shows. */
+static bool wheel_shown(const ModifierWheel &wheel)
+{
+  return wheel.enabled && !blender::ed::sharit::frame_active();
+}
 
 }  // namespace
 
@@ -171,7 +179,7 @@ static rctf wheel_button_rect(const ModifierWheel &wheel, const WheelButton butt
 
 static WheelButton wheel_hit_test(const ModifierWheel &wheel, const int xy[2])
 {
-  if (!wheel.enabled || wheel.shown[0] < 0.0f) {
+  if (!wheel_shown(wheel) || wheel.shown[0] < 0.0f) {
     return WheelButton::None;
   }
   for (const WheelButton button : {WheelButton::Handle,
@@ -296,7 +304,7 @@ bool wm_modifier_wheel_ghost_event(wmWindowManager *wm,
                                    const uint64_t time)
 {
   ModifierWheel &wheel = g_wheel;
-  if (!wheel.enabled || wheel.win != win) {
+  if (!wheel_shown(wheel) || wheel.win != win) {
     return false;
   }
   /* The keyboard may have opened or closed since the last draw. */
@@ -430,7 +438,7 @@ void wm_modifier_wheel_popup(bContext *C, wmWindow *win)
 {
   const ModifierWheel &wheel = g_wheel;
   bScreen *screen = WM_window_get_active_screen(win);
-  if (!wheel.enabled || wheel.win != win || !screen) {
+  if (!wheel_shown(wheel) || wheel.win != win || !screen) {
     return;
   }
 
@@ -537,7 +545,7 @@ static void wheel_draw_button(const ModifierWheel &wheel,
 void wm_modifier_wheel_draw(wmWindow *win)
 {
   ModifierWheel &wheel = g_wheel;
-  if (!wheel.enabled || wheel.win != win) {
+  if (!wheel_shown(wheel) || wheel.win != win) {
     return;
   }
   wheel_clamp(wheel, win);
