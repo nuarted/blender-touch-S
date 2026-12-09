@@ -247,7 +247,7 @@ static RunningJob running_job_find(bContext *C)
   return {owner, icon, std::move(cancel_fn), op_name, op_description};
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- */
 /**
  * SHARiT (Touch, where the status bar's area is not drawn): the same job for a native progress
  * capsule. Run with the main window and one of its areas in the context, as the status bar's own

@@ -1250,7 +1250,7 @@ bool searchbox_event(
  */
 bool searchbox_apply(Button *but, ARegion *region);
 void searchbox_free(bContext *C, ARegion *region);
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- */
 /** SHARiT (Touch): a search box's items for a native list, and the active one set from it. */
 int searchbox_native_items(const ARegion *region,
                            Vector<std::string> &r_names,
@@ -1260,7 +1260,7 @@ int searchbox_native_items(const ARegion *region,
                            bool *r_more);
 bool searchbox_native_set_active(ARegion *region, int index);
 #endif
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- */
 /** SHARiT (Touch): the job the status bar would show now (`interface_template_running_jobs.cc`),
  * for a native progress capsule: its name ("Canceling..." once stopped), its progress from 0 to
  * 1, whether it still runs and whether it can be cancelled; false: no job. And its cancel, as the

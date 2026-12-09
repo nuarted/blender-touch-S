@@ -415,7 +415,7 @@ bool searchbox_inside(ARegion *region, const int xy[2])
   return BLI_rcti_isect_pt(&data->bbox, xy[0] - region->winrct.xmin, xy[1] - region->winrct.ymin);
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- */
 /* SHARiT (Touch): what a search box holds now, for a native list (the items' struct is private
  * to this file), and the item a native list's pick makes active, as the pointer over a row does;
  * Return then applies it through #searchbox_apply as always. */
