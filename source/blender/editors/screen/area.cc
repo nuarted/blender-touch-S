@@ -37,6 +37,7 @@
 
 #include "ED_asset_shelf.hh"
 #include "ED_buttons.hh"
+#include "ED_sharit_frame.hh" /* -=S=- frame (Android too) */
 #ifdef WITH_APPLE_CROSSPLATFORM
 #  include "ED_sharit_frame.hh"
 #endif
@@ -1012,7 +1013,7 @@ void ED_area_status_text(ScrArea *area, const char *str)
     }
   }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
   /* SHARiT (Touch): no visible header (the frame hides it; a native one shows the editor's
    * header): the text is kept for the native header to show. */
   ed::sharit::frame_area_status_text_set(area, ar ? nullptr : str);
@@ -1203,7 +1204,7 @@ static void area_azone_init(const wmWindow *win, const bScreen *screen, ScrArea 
   if (ED_area_is_global(area)) {
     return;
   }
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
   if (ed::sharit::frame_active()) {
     return; /* SHARiT Classic Touch: no corners; the frame and the dock arrange editors. */
   }
@@ -1567,7 +1568,7 @@ static void region_azones_add_edge(ScrArea *area,
 static void region_azones_add(const bScreen *screen, ScrArea *area, ARegion *region)
 {
   const bool is_fullscreen = screen->state == SCREENFULL;
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
   if (ed::sharit::frame_region_hidden(area, region)) {
     return; /* SHARiT Classic Touch: native controls replace it; no tab to reopen it. */
   }
@@ -1643,7 +1644,7 @@ static void region_overlap_fix(ScrArea *area, ARegion *region)
     if (region_is_hidden(region_iter)) {
       continue;
     }
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
     if (ed::sharit::frame_region_hidden(area, region_iter)) {
       /* SHARiT Classic Touch: a region the native controls replace takes no room; its empty
        * rectangle on the room's edge isn't one the next region overlaps. */
@@ -1701,7 +1702,7 @@ static void region_overlap_fix(ScrArea *area, ARegion *region)
     if (region_is_hidden(region_iter)) {
       continue;
     }
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
     if (ed::sharit::frame_region_hidden(area, region_iter)) {
       continue; /* SHARiT Classic Touch: as above. */
     }
@@ -1732,7 +1733,7 @@ bool ED_region_is_overlap(const int spacetype, const int regiontype)
     return true;
   }
   if ((U.uiflag2 & USER_REGION_OVERLAP) == 0) {
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
     /* SHARiT (editors, 12-08) In Touch a 3D view runs on under the native controls (the top row,
      * the tool column, the dock), so a side region laid out beside the view rather than over it
      * stood at the view's edge, under the dock: Blender's sidebar (an add-on's tabs, Editors >
@@ -1811,7 +1812,7 @@ static void region_rect_recursive(
   }
 
   int alignment = RGN_ALIGN_ENUM_FROM_MASK(region->alignment);
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
   /* SHARiT Classic Touch: regions its native controls replace take no room. */
   const bool sharit_hidden = ed::sharit::frame_region_hidden(area, region);
   const bool is_hidden = region_is_hidden(region) || sharit_hidden;
@@ -2293,7 +2294,7 @@ static void area_calc_totrct(const bScreen *screen, ScrArea *area, const rcti *w
   /* for speedup */
   area->winx = BLI_rcti_size_x(&area->totrct) + 1;
   area->winy = BLI_rcti_size_y(&area->totrct) + 1;
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
   /* SHARiT Classic Touch: the frame's run-time rectangle (nothing saved changes). */
   ed::sharit::frame_area_rect(screen, area, window_rect);
 #endif
@@ -4943,7 +4944,7 @@ static void region_visible_rect_calc(ARegion *region, rcti *rect)
       }
     }
   }
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
   /* SHARiT Classic Touch: inside the native controls over the main 3D view. */
   ed::sharit::frame_visible_rect(region, rect);
 #endif

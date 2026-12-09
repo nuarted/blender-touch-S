@@ -54,6 +54,7 @@
 
 #include "DEG_depsgraph_query.hh"
 
+#include "ED_sharit_frame.hh" /* -=S=- frame (Android too) */
 #ifdef WITH_APPLE_CROSSPLATFORM
 #  include "ED_sharit_frame.hh"
 #endif
@@ -1092,7 +1093,7 @@ void ED_screen_set_active_region(bContext *C, wmWindow *win, const int xy[2])
   ARegion *region_prev = screen->active_region;
 
   ED_screen_areas_iter (win, screen, area_iter) {
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
     if (ed::sharit::frame_area_covered(area_iter, xy)) {
       continue; /* SHARiT Classic Touch: under the floating dock. */
     }

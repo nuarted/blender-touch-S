@@ -6,6 +6,7 @@
  * \ingroup edscr
  */
 
+#include "ED_sharit_frame.hh" /* -=S=- frame (Android too) */
 #ifdef WITH_APPLE_CROSSPLATFORM
 #  include "ED_sharit_frame.hh"
 #endif
@@ -385,7 +386,7 @@ void ED_screen_draw_edges(wmWindow *win)
   if (screen->state != SCREENNORMAL) {
     return;
   }
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
   if (ed::sharit::frame_active()) {
     /* SHARiT Classic Touch: no edges; the window no editor covers (beside the dock) is filled. */
     ed::sharit::frame_draw_gaps(win);
@@ -393,7 +394,9 @@ void ED_screen_draw_edges(wmWindow *win)
      * (#ED_screen_ios_edges_request_redraw, a pointer reaching or leaving an edge) is answered
      * by this one draw. Before, only the edges' own drawing below cleared the flag: once a hover
      * had set it, the window drew every turn and the loop never idled (12-04). */
+#  ifdef WITH_APPLE_CROSSPLATFORM
     g_edges_animating = false;
+#  endif
     return;
   }
 #endif

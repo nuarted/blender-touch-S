@@ -19,6 +19,7 @@
 #include "DNA_screen_types.h"
 #include "DNA_windowmanager_types.h"
 
+#include "ED_sharit_frame.hh" /* -=S=- frame (Android too) */
 #ifdef WITH_APPLE_CROSSPLATFORM
 #  include "ED_sharit_frame.hh"
 #endif
@@ -286,7 +287,7 @@ ScrEdge *screen_geom_find_active_scredge(const wmWindow *win,
   if (U.app_flag & USER_APP_LOCK_EDGE_RESIZE) {
     return nullptr;
   }
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
   if (ed::sharit::frame_active()) {
     return nullptr; /* SHARiT Classic Touch: edges of hidden editors are not grabbed. */
   }

@@ -82,6 +82,7 @@
 #include "WM_types.hh"
 
 #include "wm.hh"
+#include "ED_sharit_frame.hh" /* -=S=- frame (Android too) */
 #if (WITH_APPLE_CROSSPLATFORM)
 #  include "ED_sharit_frame.hh"
 #endif
@@ -3935,7 +3936,7 @@ static ScrArea *area_event_inside(bContext *C, const int xy[2])
 
   if (screen) {
     ED_screen_areas_iter (win, screen, area) {
-#if (WITH_APPLE_CROSSPLATFORM)
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
       if (ed::sharit::frame_area_covered(area, xy)) {
         continue; /* SHARiT Classic Touch: under the floating dock. */
       }
@@ -4481,7 +4482,7 @@ void wm_event_do_handlers(bContext *C)
             ED_area_azones_update(area, event->xy);
           }
 
-#if (WITH_APPLE_CROSSPLATFORM)
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
           /* SHARiT Classic Touch: the dock floats over the 3D view; an event over the dock is the
            * dock's alone. */
           if (!wm_event_always_pass(event) && ed::sharit::frame_area_covered(area, event->xy)) {

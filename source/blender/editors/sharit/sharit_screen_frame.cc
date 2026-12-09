@@ -2356,7 +2356,11 @@ static void check_gesture_result(bContext *C, FILE *f)
       }
     }
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
   const bool moving = ED_screen_ios_moving_area() != nullptr;
+#else
+  const bool moving = false;
+#endif
   if (win) {
     const int to[2] = {g_gesture_xy[0] + 200, g_gesture_xy[1] - 120};
     finger_event(win, LEFTMOUSE, KM_RELEASE, to, WM_IOS_TOUCH_FINGER | WM_IOS_TOUCH_DRAG);
