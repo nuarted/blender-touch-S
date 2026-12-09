@@ -43,6 +43,9 @@
 #include "BLO_read_write.hh"
 
 #include "outliner_intern.hh"
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_android.hh"
+#endif
 #include "tree/tree_display.hh"
 
 namespace blender {
@@ -98,6 +101,13 @@ static void outliner_main_region_draw(const bContext *C, ARegion *region)
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* SHARiT's native Outliner, when switched on: Blender builds the tree, SHARiT draws it. */
   if (ed::sharit::outliner_region_draw(C, region)) {
+    ui::theme::frame_buffer_clear(TH_BACK);
+    return;
+  }
+#endif
+#ifdef WITH_GHOST_ANDROID
+  /* -=S=- on Android: the native Outliner (`sharit/android/sharit_android_outliner.cc`). */
+  if (ed::sharit::android::outliner_region_draw(C, region)) {
     ui::theme::frame_buffer_clear(TH_BACK);
     return;
   }
