@@ -1319,7 +1319,7 @@ PopupBlockHandle *popup_menu_create(bContext *C,
 
 using PopoverCreateFunc = std::function<void(bContext *, Layout *, PanelType *)>;
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- */
 /** SHARiT (Touch): the panel a popover shows, or null (`interface_region_popover.cc`). */
 const PanelType *popover_panel_type_get(const PopupBlockHandle *handle);
 #endif
