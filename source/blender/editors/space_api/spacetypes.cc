@@ -23,6 +23,10 @@
 #include "UI_view2d.hh"
 
 #include "ED_anim_api.hh"
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_android.hh"
+#  include "WM_api.hh"
+#endif
 #include "ED_armature.hh"
 #include "ED_asset.hh"
 #include "ED_clip.hh"
@@ -62,6 +66,10 @@ namespace blender {
 
 void ED_spacetypes_init()
 {
+#ifdef WITH_GHOST_ANDROID
+  /* -=S=- Touch on Android: the native controls' turn in the main loop. */
+  WM_android_sharit_tick_fn = ed::sharit::android::tick;
+#endif
   using namespace blender::ed;
   /* UI unit is a variable, may be used in some space type initialization. */
   U.widget_unit = 20;

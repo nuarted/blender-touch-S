@@ -51,6 +51,9 @@
 
 #include "ED_sharit_frame.hh"
 #include "ED_sharit_running_tool.hh"
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_android.hh"
+#endif
 #include "ED_transform.hh"
 
 namespace blender::ed::sharit::running_tool {
@@ -287,7 +290,12 @@ static bool left_press_confirms(const wmWindow *win,
 
 static bool bar_is_there()
 {
+#ifdef WITH_GHOST_ANDROID
+  /* Android: no Touch frame (yet); the bar is offered whenever it is switched on. */
+  return android::touch_bar_enabled();
+#else
   return U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && frame_active();
+#endif
 }
 
 static Kind kind_of(const wmWindow *win, const wmOperator *op, const Vector<Line> &lines)

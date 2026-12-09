@@ -2796,4 +2796,9 @@ bool WM_xr_actionmap_binding_remove(XrActionMapItem *ami, XrActionMapBinding *am
 XrActionMapBinding *WM_xr_actionmap_binding_find(XrActionMapItem *ami, const char *name);
 #endif /* WITH_XR_OPENXR */
 
+#ifdef WITH_GHOST_ANDROID
+/** -=S=- Touch on Android: called every main loop turn when set (`ED_spacetypes_init`). */
+extern void (*WM_android_sharit_tick_fn)(bContext *C);
+#endif
+
 }  // namespace blender

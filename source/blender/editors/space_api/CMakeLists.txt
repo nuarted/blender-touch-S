@@ -51,6 +51,10 @@ if(WITH_APPLE_CROSSPLATFORM)
   list(APPEND LIB
     bf_editor_sharit
   )
+elseif(WITH_GHOST_ANDROID)
+  list(APPEND LIB
+    bf_editor_sharit_android
+  )
 endif()
 
 blender_add_lib(bf_editor_space_api "${SRC}" "${INC}" "${INC_SYS}" "${LIB}")

@@ -640,10 +640,21 @@ void WM_main_entry(bContext *C)
 void wm_sharit_gallery_tick();
 #endif
 
+#ifdef WITH_GHOST_ANDROID
+void (*WM_android_sharit_tick_fn)(bContext *C) = nullptr;
+#endif
+
 void WM_main_loop_body(bContext *C)
 {
   /* Get events from ghost, handle window events, add to window queues. */
   wm_window_events_process(C);
+
+#ifdef WITH_GHOST_ANDROID
+  /* -=S=- Touch on Android: the Java controls' commands, and what they show. */
+  if (WM_android_sharit_tick_fn) {
+    WM_android_sharit_tick_fn(C);
+  }
+#endif
 
 #ifdef WITH_APPLE_CROSSPLATFORM
   WM_ios_native_ui_main_loop_tick(C);

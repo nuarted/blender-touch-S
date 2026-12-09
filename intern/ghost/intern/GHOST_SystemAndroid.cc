@@ -1224,6 +1224,39 @@ extern "C" bool GHOST_android_open_url(const char *url)
   return android_call_activity_bool_string(g_android_app, "openUrl", url);
 }
 
+/* -=S=- Touch on Android: a message for the Java controls (BlenderActivity.sharitUi), from
+ * Blender's thread. Declared where it is used (`sharit_android.cc`), as GHOST_android_open_url. */
+extern "C" void GHOST_android_sharit_ui(const char *message)
+{
+  android_app *app = g_android_app;
+  if (!app || !app->activity || !app->activity->clazz || !message) {
+    return;
+  }
+  JNIEnv *env = android_jni_env(app);
+  if (!env) {
+    return;
+  }
+  jobject activity = app->activity->clazz;
+  static jmethodID mid = nullptr;
+  if (!mid) {
+    mid = env->GetMethodID(env->GetObjectClass(activity), "sharitUi", "(Ljava/lang/String;)V");
+    if (!mid) {
+      env->ExceptionClear();
+      return;
+    }
+  }
+  jstring arg = env->NewStringUTF(message);
+  if (!arg) {
+    env->ExceptionClear();
+    return;
+  }
+  env->CallVoidMethod(activity, mid, arg);
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+  }
+  env->DeleteLocalRef(arg);
+}
+
 GHOST_TSuccess GHOST_SystemAndroid::popupOnScreenKeyboard(GHOST_IWindow * /*window*/)
 {
   return android_call_activity_void(app_, "showKeyboard");

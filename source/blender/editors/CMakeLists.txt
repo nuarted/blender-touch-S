@@ -73,6 +73,9 @@ if(WITH_BLENDER)
     # SHARiT's native File and Asset Browser editors (own library, own files).
     add_subdirectory(sharit/file_browser)
     add_subdirectory(sharit/spreadsheet)
+  elseif(WITH_GHOST_ANDROID)
+    # -=S=- Touch on Android: the iPad's platform-neutral touch code and the Java bridge.
+    add_subdirectory(sharit/android)
   endif()
 endif()
 

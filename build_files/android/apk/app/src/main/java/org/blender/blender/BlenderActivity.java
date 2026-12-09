@@ -76,6 +76,9 @@ public class BlenderActivity extends NativeActivity {
   private static final String PYTHON_BIN_LIB = "libpython3_13_bin.so";
 
   private InputView inputView;
+  /* -=S=- Touch: the native controls over Blender (SharitTouchUi.java). */
+  private SharitTouchUi sharitUi;
+  private native void nativeSharitCommand(String command);
 
   private native void nativeOnCommitText(String text);
   private native void nativeOnKey(
@@ -96,6 +99,7 @@ public class BlenderActivity extends NativeActivity {
     enterImmersive();
     requestAllFilesAccess();
 
+    sharitUi = new SharitTouchUi(this, this::nativeSharitCommand);
     inputView = new InputView(this);
     addContentView(inputView, new ViewGroup.LayoutParams(1, 1));
     /* Delivered on this (the UI) thread, like showKeyboard()'s work. */
@@ -705,6 +709,14 @@ public class BlenderActivity extends NativeActivity {
     ((InputManager)getSystemService(Context.INPUT_SERVICE))
         .unregisterInputDeviceListener(keyboardListener);
     super.onDestroy();
+  }
+
+  /* Called from native on Blender's thread (GHOST_android_sharit_ui): what the -=S=- Touch
+   * controls show. */
+  public void sharitUi(String message) {
+    if (sharitUi != null) {
+      sharitUi.post(message);
+    }
   }
 
   /* Called from native (popupOnScreenKeyboard). */
