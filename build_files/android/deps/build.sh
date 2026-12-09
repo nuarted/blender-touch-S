@@ -103,10 +103,17 @@ dep_version() {
 # Download $2 to $DL_DIR/$1 if missing.
 fetch() {
   local file="$1" url="$2"
-  if [ ! -f "$DL_DIR/$file" ]; then
-    echo "[deps] fetching $file"
-    curl -sL --max-time 300 -o "$DL_DIR/$file" "$url"
-  fi
+  # Retried, and an empty or error-page download is fetched again (a mirror's 502 left a
+  # 166-byte HTML page as a .tar.gz; a dropped connection, an empty file).
+  local i
+  for i in 1 2 3 4 5; do
+    if [ -f "$DL_DIR/$file" ] && [ "$(stat -c %s "$DL_DIR/$file")" -gt 4096 ]; then
+      return 0
+    fi
+    echo "[deps] fetching $file (try $i)"
+    curl -sL --max-time 900 -o "$DL_DIR/$file" "$url" || true
+    sleep 3
+  done
 }
 
 # Extract a tarball into $WORK_DIR and echo the resulting source dir.
