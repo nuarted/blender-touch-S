@@ -6,6 +6,7 @@
  * \ingroup GHOST
  */
 
+#include <atomic>
 #include "GHOST_SystemAndroid.hh"
 #include "GHOST_WindowAndroid.hh"
 
@@ -328,10 +329,35 @@ int32_t GHOST_SystemAndroid::handleInputEvent(AInputEvent *event)
   }
 }
 
+/* -=S=- Touch: pointers down on Blender's window (fingers, stylus or mouse buttons), for the
+ * puck's latched keys, which let go when the touch that used them ends (`sharit_android.cc`). */
+static std::atomic<int> g_touch_count{0};
+
+extern "C" int GHOST_android_touch_count()
+{
+  return g_touch_count.load();
+}
+
 int32_t GHOST_SystemAndroid::handleMotionEvent(AInputEvent *event)
 {
   const int32_t action = AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK;
   const size_t count = AMotionEvent_getPointerCount(event);
+  switch (action) {
+    case AMOTION_EVENT_ACTION_DOWN:
+    case AMOTION_EVENT_ACTION_POINTER_DOWN:
+    case AMOTION_EVENT_ACTION_MOVE:
+      g_touch_count = int(count);
+      break;
+    case AMOTION_EVENT_ACTION_POINTER_UP:
+      g_touch_count = int(count) - 1;
+      break;
+    case AMOTION_EVENT_ACTION_UP:
+    case AMOTION_EVENT_ACTION_CANCEL:
+      g_touch_count = 0;
+      break;
+    default:
+      break;
+  }
 
   const int32_t tool_type = count > 0 ? AMotionEvent_getToolType(event, 0) :
                                         AMOTION_EVENT_TOOL_TYPE_UNKNOWN;
