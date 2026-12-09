@@ -62,7 +62,12 @@ cmake -S . -B "$BUILD" -G Ninja \
   -DBLENDER_ANDROID_CONFIG="$CONFIG"
 # The glTF add-on dlopens the meshopt bridge at run time, so it is not a
 # dependency of the blender target and would never be built otherwise.
-ninja -C "$BUILD" blender bf_intern_meshopt_bridge bf_intern_draco_bridge
+# The Draco bridge exists only where the profile builds Draco (full; lite has WITH_DRACO off).
+BRIDGES="bf_intern_meshopt_bridge"
+if ninja -C "$BUILD" -t targets all 2>/dev/null | grep -q "^bf_intern_draco_bridge:"; then
+  BRIDGES="$BRIDGES bf_intern_draco_bridge"
+fi
+ninja -C "$BUILD" blender $BRIDGES
 
 echo "=== [$CONFIG] package APK ==="
 BLENDER_ANDROID_CONFIG="$CONFIG" BUILD="$BUILD" bash "$SCRIPT_DIR/apk/package.sh"
