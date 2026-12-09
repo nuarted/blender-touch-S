@@ -26,6 +26,11 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 inline namespace clay_cc {
 struct LocalData {
@@ -33,6 +38,8 @@ struct LocalData {
   Vector<float> factors;
   Vector<float> distances;
   Vector<float3> translations;
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts). */
+  Vector<int> node_verts;
 };
 
 BLI_NOINLINE static void calc_closest_to_plane(const float4 &test_plane,
@@ -112,19 +119,47 @@ static void calc_grids(const Depsgraph &depsgraph,
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
 
   const Span<int> grids = node.grids();
+  auto calc_translations = [&](const Span<float3> positions,
+                               const Span<float> factors,
+                               const MutableSpan<float3> translations) {
+    calc_closest_to_plane(test_plane, positions, translations);
+    scale_translations(translations, strength);
+    scale_translations(translations, factors);
+    clip_and_lock_translations(sd, ss, positions, translations);
+  };
+
+  /* Only the vertices the dab can reach, when nothing needs the whole node. */
+  if (sparse_grid_verts(ss, brush, node, tls.node_verts)) {
+    const Span<int> node_verts = tls.node_verts;
+    Array<float3> dense;
+    if (bke::pbvh::sculpt_debug_verify()) {
+      /* The full computation, not applied, to check the sparse one against. */
+      const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+      calc_factors_common_grids(
+          depsgraph, brush, object, positions, node, tls.factors, tls.distances);
+      dense.reinitialize(positions.size());
+      calc_translations(positions, tls.factors, dense);
+    }
+    const MutableSpan positions = gather_grids_positions_sparse(
+        subdiv_ccg, grids, node_verts, tls.positions);
+    calc_factors_common_grids_sparse(
+        brush, object, positions, grids, node_verts, tls.factors, tls.distances);
+    tls.translations.resize(positions.size());
+    calc_translations(positions, tls.factors, tls.translations);
+    if (!dense.is_empty()) {
+      verify_sparse_translations("clay", dense, node_verts, tls.translations);
+    }
+    apply_translations_sparse(tls.translations, grids, node_verts, subdiv_ccg);
+    return;
+  }
+
   const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
 
   calc_factors_common_grids(depsgraph, brush, object, positions, node, tls.factors, tls.distances);
 
   tls.translations.resize(positions.size());
-  const MutableSpan<float3> translations = tls.translations;
-
-  calc_closest_to_plane(test_plane, positions, translations);
-  scale_translations(translations, strength);
-  scale_translations(translations, tls.factors);
-
-  clip_and_lock_translations(sd, ss, positions, translations);
-  apply_translations(translations, grids, subdiv_ccg);
+  calc_translations(positions, tls.factors, tls.translations);
+  apply_translations(tls.translations, grids, subdiv_ccg);
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,
@@ -166,6 +201,39 @@ void do_clay_brush(const Depsgraph &depsgraph,
   bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
   const Brush &brush = *BKE_paint_brush_for_read(&sd.paint);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: a dense mesh's dab in one GPU submission: the area sample, the test plane and the
+   * brush (#gpu_sculpt::mesh_plane_fused_dab). The brush's nodes don't depend on the plane. */
+  if (pbvh.type() == bke::pbvh::Type::Mesh) {
+    /* As below. */
+    float fused_displace = fabsf(fabsf(ss.cache->initial_radius) * brush_plane_offset_get(brush, ss));
+    if (ss.cache->bstrength < 0.0f) {
+      fused_displace = -fused_displace;
+    }
+    gpu_sculpt::MeshFusedResult result;
+    if (gpu_sculpt::mesh_plane_fused_dab(depsgraph,
+                                         sd,
+                                         object,
+                                         brush,
+                                         gpu_sculpt::MeshFusedKind::Clay,
+                                         node_mask,
+                                         node_mask,
+                                         fused_displace,
+                                         fabsf(ss.cache->bstrength),
+                                         0.0f,
+                                         0.0f,
+                                         result))
+    {
+      /* As #calc_brush_plane leaves them. */
+      ss.cache->sculpt_normal = result.area_no;
+      ss.cache->last_center = result.area_co;
+      pbvh.tag_positions_changed(node_mask);
+      pbvh.flush_bounds_to_parents();
+      return;
+    }
+  }
+#endif
+
   float3 area_no;
   float3 area_co;
   calc_brush_plane(depsgraph, brush, object, node_mask, area_no, area_co);
@@ -193,6 +261,14 @@ void do_clay_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::mesh_clay_brush(
+              depsgraph, sd, object, brush, test_plane, bstrength, node_mask))
+      {
+        break;
+      }
+#endif
       const Mesh &mesh = *id_cast<Mesh *>(object.data);
       const MeshAttributeData attribute_data(mesh);
       const PositionDeformData position_data(depsgraph, object);
@@ -216,6 +292,12 @@ void do_clay_brush(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::grids_clay_brush(sd, object, brush, test_plane, bstrength, node_mask)) {
+        break;
+      }
+#endif
       SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
       MutableSpan<float3> positions = subdiv_ccg.positions;
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();

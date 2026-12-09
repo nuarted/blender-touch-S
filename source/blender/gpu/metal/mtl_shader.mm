@@ -38,7 +38,15 @@
 #include "mtl_shader.hh"
 #include "mtl_shader_generate.hh"
 #include "mtl_shader_interface.hh"
+
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS
+#  include <QuartzCore/QuartzCore.h>
+
+#  include "mtl_ios_shader_stats.hh"
+#endif
 #include "mtl_shader_log.hh"
+#include "mtl_sharit_msaa.hh"
 #include "mtl_texture.hh"
 #include "mtl_vertex_buffer.hh"
 
@@ -219,18 +227,21 @@ static ::MTLCompileOptions *get_compile_options(const bool use_subpass_input,
   options.fastMathEnabled = YES;
   /* TODO(fclem): Only use this on shaders that matters. */
   options.preserveInvariance = YES;
+#ifndef WITH_APPLE_CROSSPLATFORM
   /* Raster order groups for tile data in struct require Metal 2.3.
    * Retaining Metal 2.2. for old shaders to maintain backwards
    * compatibility for existing features. */
-  if (use_subpass_input) {
+  if (use_subpass_input)
+#endif
+  {
     options.languageVersion = MTLLanguageVersion2_3;
   }
   /* Inline ray queries requires Metal 3.0. */
   if (use_ray_query) {
     options.languageVersion = MTLLanguageVersion3_0;
   }
-#if defined(MAC_OS_VERSION_14_0)
-  if (@available(macOS 14.0, *)) {
+#if defined(MAC_OS_VERSION_14_0) || defined(WITH_APPLE_CROSSPLATFORM)
+  if (@available(macOS 14.0, ios 17.0, *)) {
     /* Texture atomics requires Metal 3.1. */
     if (use_texture_atomic) {
       options.languageVersion = MTLLanguageVersion3_1;
@@ -314,10 +325,17 @@ id<MTLLibrary> MTLShader::create_shader_library(const shader::ShaderCreateInfo &
         flag_is_set(info.builtins_combined(), BuiltinBits::RAY_QUERY));
 
     NSError *error = nullptr;
+#if TARGET_OS_IOS
+    const double compile_start = CACurrentMediaTime();
+#endif
     id<MTLLibrary> library = [context_->device
         newLibraryWithSource:[NSString stringWithUTF8String:processed_source.c_str()]
                      options:options
                        error:&error];
+#if TARGET_OS_IOS
+    ios_shader_stats::record(ios_shader_stats::Step::Library,
+                             CACurrentMediaTime() - compile_start);
+#endif
     library.label = [NSString stringWithUTF8String:this->name];
 
     [options release];
@@ -719,6 +737,8 @@ MTLRenderPipelineStateInstance *MTLShader::bake_current_pipeline_state(
       (stencil_attachment.used) ?
           gpu_texture_format_to_metal(stencil_attachment.texture->format_get()) :
           MTLPixelFormatInvalid;
+  pipeline_descriptor.sharit_sample_count = uint8_t(
+      mtl_sharit_msaa_framebuffer_samples(framebuffer));
 
   /* Resolve Context Pipeline State (required by PSO). */
   pipeline_descriptor.color_write_mask = ctx->pipeline_state.color_write_mask;
@@ -877,10 +897,18 @@ MTLRenderPipelineStateInstance *MTLShader::bake_graphic_pipeline_state(
     std::string function_name = entry_point_name_get(ShaderStage::VERTEX);
     NSError *error = nullptr;
 
+#if TARGET_OS_IOS
+    desc.vertexFunction = ios_shader_stats::new_function(
+        shader_library_vert_,
+        [NSString stringWithUTF8String:function_name.c_str()],
+        values,
+        &error);
+#else
     desc.vertexFunction = [shader_library_vert_
         newFunctionWithName:[NSString stringWithUTF8String:function_name.c_str()]
              constantValues:values
                       error:&error];
+#endif
     if (error) {
       has_error |= (
           [[error localizedDescription] rangeOfString:@"Compilation succeeded"].location ==
@@ -895,10 +923,18 @@ MTLRenderPipelineStateInstance *MTLShader::bake_graphic_pipeline_state(
     std::string function_name = entry_point_name_get(ShaderStage::FRAGMENT);
     NSError *error = nullptr;
 
+#if TARGET_OS_IOS
+    desc.fragmentFunction = ios_shader_stats::new_function(
+        shader_library_frag_,
+        [NSString stringWithUTF8String:function_name.c_str()],
+        values,
+        &error);
+#else
     desc.fragmentFunction = [shader_library_frag_
         newFunctionWithName:[NSString stringWithUTF8String:function_name.c_str()]
              constantValues:values
                       error:&error];
+#endif
     if (error) {
       has_error |= (
           [[error localizedDescription] rangeOfString:@"Compilation succeeded"].location ==
@@ -958,6 +994,9 @@ MTLRenderPipelineStateInstance *MTLShader::bake_graphic_pipeline_state(
   }
   desc.depthAttachmentPixelFormat = pipeline_descriptor.depth_attachment_format;
   desc.stencilAttachmentPixelFormat = pipeline_descriptor.stencil_attachment_format;
+  if (pipeline_descriptor.sharit_sample_count > 1) {
+    desc.rasterSampleCount = pipeline_descriptor.sharit_sample_count;
+  }
 
   /* Bind-point range validation.
    * We need to ensure that the PSO will have valid bind-point ranges, or is using the
@@ -974,11 +1013,18 @@ MTLRenderPipelineStateInstance *MTLShader::bake_graphic_pipeline_state(
     NSError *error = nullptr;
 
     /* Compile PSO */
+#if TARGET_OS_IOS
+    const double pso_start = CACurrentMediaTime();
+#endif
     id<MTLRenderPipelineState> pso = [ctx->device
         newRenderPipelineStateWithDescriptor:desc
                                      options:MTLPipelineOptionBufferTypeInfo
                                   reflection:&reflection_data
                                        error:&error];
+#if TARGET_OS_IOS
+    ios_shader_stats::record(ios_shader_stats::Step::RenderPipeline,
+                             CACurrentMediaTime() - pso_start);
+#endif
     if (error) {
       CLOG_ERROR(&LOG,
                  "Failed to create PSO for shader: %s error %s",
@@ -1050,10 +1096,15 @@ MTLComputePipelineStateInstance *MTLShader::bake_compute_pipeline_state(
   NSError *error = nullptr;
 
   /* Compile compute function. */
+#if TARGET_OS_IOS
+  id<MTLFunction> compute_function = ios_shader_stats::new_function(
+      shader_library_comp_, [NSString stringWithUTF8String:function_name.c_str()], values, &error);
+#else
   id<MTLFunction> compute_function = [shader_library_comp_
       newFunctionWithName:[NSString stringWithUTF8String:function_name.c_str()]
            constantValues:values
                     error:&error];
+#endif
   compute_function.label = [NSString stringWithUTF8String:this->name];
 
   [values release];
@@ -1076,11 +1127,18 @@ MTLComputePipelineStateInstance *MTLShader::bake_compute_pipeline_state(
   desc.label = [NSString stringWithUTF8String:this->name];
   desc.computeFunction = compute_function;
 
+#if TARGET_OS_IOS
+  const double pso_start = CACurrentMediaTime();
+#endif
   id<MTLComputePipelineState> pso = [ctx->device
       newComputePipelineStateWithDescriptor:desc
                                     options:MTLPipelineOptionNone
                                  reflection:nullptr
                                       error:&error];
+#if TARGET_OS_IOS
+  ios_shader_stats::record(ios_shader_stats::Step::ComputePipeline,
+                           CACurrentMediaTime() - pso_start);
+#endif
 
   /* If PSO has compiled but max theoretical threads-per-threadgroup is lower than required
    * dispatch size, recompile with increased limit. NOTE: This will result in a performance drop,

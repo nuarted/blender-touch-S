@@ -132,6 +132,13 @@
 
 #include "DRW_engine.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+extern "C" void GHOST_iosLaunchMark(const char *stage);
+#  define IOS_LAUNCH_MARK(stage) GHOST_iosLaunchMark(stage)
+#else
+#  define IOS_LAUNCH_MARK(stage)
+#endif
+
 namespace blender {
 
 CLG_LOGREF_DECLARE_GLOBAL(WM_LOG_OPERATORS, "operator");
@@ -370,6 +377,7 @@ void WM_init(bContext *C, int argc, const char **argv)
     WM_ANDROID_BOOT_LOG("GPU UI resources ready");
   }
 
+  IOS_LAUNCH_MARK("GPU and interface ready");
   bke::subdiv::init();
 
   ED_spacemacros_init();
@@ -377,6 +385,7 @@ void WM_init(bContext *C, int argc, const char **argv)
 #ifdef WITH_PYTHON
   WM_ANDROID_BOOT_LOG("starting Python");
   BPY_python_start(C, argc, argv);
+  IOS_LAUNCH_MARK("Python started");
   BPY_python_reset(C);
   WM_ANDROID_BOOT_LOG("Python ready");
 #else
@@ -415,6 +424,7 @@ void WM_init(bContext *C, int argc, const char **argv)
   /* Load add-ons after key-maps have been initialized (but before the blend file has been read),
    * important to guarantee default key-maps have been declared & before post-read handlers run. */
   wm_init_scripts_extensions_once(C);
+  IOS_LAUNCH_MARK("add-ons and extensions loaded");
 
   WM_keyconfig_update_postpone_end();
   WM_keyconfig_update_on_startup(G_MAIN->wm.first());

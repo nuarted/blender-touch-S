@@ -308,7 +308,7 @@ id<MTLRenderCommandEncoder> MTLBatch::bind()
     id<MTLBuffer> mtl_buffer = mtlvbo->get_metal_buffer();
 
     BLI_assert(mtl_buffer != nil);
-    rps.bind_vertex_buffer(mtl_buffer, 0, binding_slot[i]);
+    rps.bind_vertex_buffer(mtl_buffer, mtlvbo->vbo_offset_, binding_slot[i]);
   }
 
   /* Return Render Command Encoder used with setup. */

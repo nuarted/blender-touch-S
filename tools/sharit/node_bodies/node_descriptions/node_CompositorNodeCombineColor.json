@@ -1,0 +1,23 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (CMP_NODE_COMBINE_COLOR)",
+  "sections": [
+    {
+      "id": "CompositorNodeCombineColor_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "mode",
+          "text": "-"
+        },
+        {
+          "prop": "ycc_mode",
+          "text": "-",
+          "when": "mode == 'YCC'"
+        }
+      ]
+    }
+  ]
+}

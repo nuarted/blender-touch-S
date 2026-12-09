@@ -32,6 +32,11 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 
 inline namespace snake_hook_cc {
@@ -41,6 +46,8 @@ struct LocalData {
   Vector<float> factors;
   Vector<float> distances;
   Vector<float3> translations;
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts). */
+  Vector<int> node_verts;
 };
 
 struct SculptProjectVector {
@@ -238,7 +245,12 @@ static void calc_grids(const Depsgraph &depsgraph,
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
 
   const Span<int> grids = node.grids();
-  const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+  /* Only the vertices the dab can reach (#sparse_grid_verts), when nothing needs the whole
+   * node: those out of reach get nothing. */
+  const bool sparse = !do_elastic && sparse_grid_verts(ss, brush, node, tls.node_verts);
+  const MutableSpan<float3> positions = sparse ? gather_grids_positions_sparse(
+                                                    subdiv_ccg, grids, tls.node_verts, tls.positions) :
+                                                gather_grids_positions(subdiv_ccg, grids, tls.positions);
 
   tls.factors.resize(positions.size());
   const MutableSpan<float> factors = tls.factors;
@@ -247,9 +259,14 @@ static void calc_grids(const Depsgraph &depsgraph,
     factors.fill(1.0f);
   }
   else {
-    fill_factor_from_hide_and_mask(subdiv_ccg, grids, factors);
+    if (sparse) {
+      fill_factor_from_hide_and_mask_sparse(subdiv_ccg, grids, tls.node_verts, factors);
+    }
+    else {
+      fill_factor_from_hide_and_mask(subdiv_ccg, grids, factors);
+    }
     filter_region_clip_factors(ss, positions, factors);
-    if (brush.flag & BRUSH_FRONTFACE) {
+    if (!sparse && (brush.flag & BRUSH_FRONTFACE)) {
       calc_front_face(cache.view_normal_symm, subdiv_ccg, grids, factors);
     }
 
@@ -260,8 +277,10 @@ static void calc_grids(const Depsgraph &depsgraph,
     apply_hardness_to_distances(cache, distances);
     calc_brush_strength_factors(cache, brush, distances, factors);
 
-    auto_mask::calc_grids_factors(
-        depsgraph, object, cache.automasking.get(), node, grids, factors);
+    if (!sparse) {
+      auto_mask::calc_grids_factors(
+          depsgraph, object, cache.automasking.get(), node, grids, factors);
+    }
     calc_brush_texture_factors(PaintMode::Sculpt, ss, brush, positions, factors);
     scale_factors(factors, cache.bstrength);
   }
@@ -285,7 +304,12 @@ static void calc_grids(const Depsgraph &depsgraph,
   }
 
   clip_and_lock_translations(sd, ss, positions, translations);
-  apply_translations(translations, grids, subdiv_ccg);
+  if (sparse) {
+    apply_translations_sparse(translations, grids, tls.node_verts, subdiv_ccg);
+  }
+  else {
+    apply_translations(translations, grids, subdiv_ccg);
+  }
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,
@@ -374,6 +398,15 @@ void do_snake_hook_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab (not the elastic mode, nor the tube shape's
+       * projection). */
+      if (eBrushFalloffShape(brush.falloff_shape) != PAINT_FALLOFF_SHAPE_TUBE &&
+          gpu_sculpt::mesh_snake_hook_brush(depsgraph, sd, object, brush, grab_delta, node_mask))
+      {
+        break;
+      }
+#endif
       Mesh &mesh = *id_cast<Mesh *>(object.data);
       const MeshAttributeData attribute_data(mesh);
       const PositionDeformData position_data(depsgraph, object);
@@ -397,6 +430,12 @@ void do_snake_hook_brush(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::grids_snake_hook_brush(sd, object, brush, grab_delta, node_mask)) {
+        break;
+      }
+#endif
       SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
       MutableSpan<float3> positions = subdiv_ccg.positions;
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();

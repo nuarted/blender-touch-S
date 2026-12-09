@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/function/nodes/node_fn_float_to_int.cc",
+  "sections": [
+    {
+      "id": "FunctionNodeFloatToInt_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "rounding_mode",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

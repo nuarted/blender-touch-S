@@ -1,0 +1,35 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_track_position.cc",
+  "sections": [
+    {
+      "id": "CompositorNodeTrackPos_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "clip",
+          "text": "-"
+        },
+        {
+          "prop": "tracking_object",
+          "text": "-",
+          "icon": "OBJECT_DATA",
+          "search": "clip.tracking.objects",
+          "when": "clip"
+        },
+        {
+          "prop": "track_name",
+          "text": "-",
+          "icon": "ANIM_DATA",
+          "when": "clip"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "Track is a search over the tracks of the tracking object named by tracking_object (lookup by name); shown here as a plain text field",
+    "clip template_ID has Open only (clip.open), no New"
+  ]
+}

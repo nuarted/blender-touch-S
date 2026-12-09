@@ -227,13 +227,32 @@ struct GHOST_TabletData {
   float Pressure;           /* range 0.0 (not touching) to 1.0 (full pressure) */
   float Xtilt;              /* range -1.0 (left) to +1.0 (right) */
   float Ytilt;              /* range -1.0 (away from user) to +1.0 (toward user) */
+  /** iOS: what produced the event, #GHOST_TIOSTouchFlags (0 elsewhere). */
+  uint8_t IOSTouch;
+};
+
+/** #GHOST_TabletData.IOSTouch: how an iOS event was made, for touch-friendly interaction. */
+enum GHOST_TIOSTouchFlags {
+  /** A finger on the screen (or a trackpad click, which iOS delivers as a touch). */
+  GHOST_kIOSTouchFinger = (1 << 0),
+  /** The press of a finger drag (sent where the finger touched down). */
+  GHOST_kIOSTouchDrag = (1 << 1),
+  /** The finger was held still before it moved ("touch and hold, then drag"). */
+  GHOST_kIOSTouchHeld = (1 << 2),
+  /** A hovering pointer: Apple Pencil hover or a trackpad/mouse pointer. */
+  GHOST_kIOSTouchHover = (1 << 3),
+  /** A finger just touched down here (the cursor moves to it before any click). */
+  GHOST_kIOSTouchContact = (1 << 4),
+  /** A finger drag that started mostly up or down (else mostly sideways). */
+  GHOST_kIOSTouchVertical = (1 << 5),
 };
 
 static const GHOST_TabletData GHOST_TABLET_DATA_NONE = {
     GHOST_kTabletModeNone, /* No cursor in range */
     1.0f,                  /* Pressure */
     0.0f,                  /* Xtilt */
-    0.0f};                 /* Ytilt */
+    0.0f,                  /* Ytilt */
+    0};                    /* IOSTouch */
 
 enum GHOST_TVisibility { GHOST_kNotVisible = 0, GHOST_kPartiallyVisible, GHOST_kFullyVisible };
 
@@ -341,6 +360,17 @@ enum GHOST_TEventType {
    * \note #GHOST_GetEventData returns #GHOST_TEventTrackpadData.
    */
   GHOST_kEventTrackpad,
+  /**
+   * Touch event.
+   *
+   * \note #GHOST_GetEventData returns #GHOST_TEventTouchData.
+   */
+  GHOST_kEventTouch,
+
+  /** Multi touch event. */
+  GHOST_kEventTwoFingerTap,
+  GHOST_kEventThreeFingerTap,
+  GHOST_kEventFourFingerTap,
 
 #ifdef WITH_INPUT_NDOF
   /**
@@ -598,6 +628,10 @@ enum GHOST_TKey {
   GHOST_kKeyF23,
   GHOST_kKeyF24,
 
+#if (WITH_APPLE_CROSSPLATFORM)
+  GHOST_kKeyTextEdit,
+#endif
+
   /* Multimedia keypad buttons. */
   GHOST_kKeyMediaPlay,
   GHOST_kKeyMediaStop,
@@ -686,6 +720,184 @@ struct GHOST_TEventTrackpadData {
   int32_t deltaY;
   /** The delta is inverted from the device due to system preferences. */
   char isDirectionInverted;
+  /** Number of fingers triggering trackpad or touch event. */
+  uint numFingers;
+  /** SHARiT (iOS): Blender reads this one event with Alt held (a running transform navigates
+   * with Alt, the keyconfig's "Transform Navigation with Alt"); the window's held modifiers are
+   * not touched. */
+  char holdAlt;
+};
+
+enum GHOST_TTouchEventSubTypes {
+  GHOST_kTouchEventUnknown = 0,
+  GHOST_kTouchEventEdgeSwipeInLeft,
+  GHOST_kTouchEventEdgeSwipeOutLeft,
+  GHOST_kTouchEventEdgeSwipeInRight,
+  GHOST_kTouchEventEdgeSwipeOutRight,
+  /** A finger double tap over a view that uses touch navigation (frames the view). */
+  GHOST_kTouchEventDoubleTap,
+};
+
+/**
+ * What a finger touch does at a window position, answered by the window manager
+ * (see #GHOST_ISystem::setTouchRegionFlagsCallback). Zero: the finger acts as the mouse.
+ */
+enum GHOST_TTouchRegionFlags {
+  /** A 3D View's main region: one finger orbits, two fingers pan, pinch zooms. */
+  GHOST_kTouchRegionNavigate3D = (1 << 0),
+  /** A flat (2D) view's main region: one finger's drag does nothing, two fingers pan and zoom. */
+  GHOST_kTouchRegionNavigate2D = (1 << 1),
+  /** A finger tap selects (a click). Without it a tap only moves the cursor. */
+  GHOST_kTouchRegionTapSelect = (1 << 2),
+  /** A finger long press opens the context menu (a right click). */
+  GHOST_kTouchRegionContextMenu = (1 << 3),
+  /** Classic: a scrollable region's empty space (a finger flick there keeps scrolling). */
+  GHOST_kTouchRegionScroll = (1 << 4),
+};
+
+/**
+ * SHARiT's input table (F4), see `source/blender/windowmanager/intern/wm_ios_input_table.cc`.
+ * The window's gesture handlers name the pointer and the gesture and are told what to send
+ * (#GHOST_ISystem::setIOSInputActionCallback).
+ */
+enum GHOST_TIOSPointer {
+  GHOST_kIOSPointerFinger = 0,
+  GHOST_kIOSPointerPencil,
+};
+
+/** Keep the order: the table's text names them by it. */
+enum GHOST_TIOSGesture {
+  /** A finger landed (before any tap or drag is known). */
+  GHOST_kIOSGestureTouchDown = 0,
+  GHOST_kIOSGestureTap,
+  /** A second tap close by in time and place. #GHOST_kIOSInputNone: it is a tap. */
+  GHOST_kIOSGestureDoubleTap,
+  /** Held still (the long press). #GHOST_kIOSInputNone: the hold is not a gesture there. */
+  GHOST_kIOSGestureHold,
+  /** A one-finger or Pencil drag. */
+  GHOST_kIOSGestureDrag,
+  /** A finger drag lifted while moving fast. */
+  GHOST_kIOSGestureFlick,
+  GHOST_kIOSGestureTwoFingerDrag,
+  GHOST_kIOSGesturePinch,
+  GHOST_kIOSGestureTwoFingerTap,
+  GHOST_kIOSGestureThreeFingerTap,
+  GHOST_kIOSGestureFourFingerTap,
+  GHOST_kIOSGestureEdgeSwipeLeft,
+  GHOST_kIOSGestureEdgeSwipeRight,
+  /** A hovering Apple Pencil, or a mouse or trackpad pointer moving. */
+  GHOST_kIOSGestureHover,
+  /** The double tap on the Apple Pencil's barrel. */
+  GHOST_kIOSGestureBarrelDoubleTap,
+  /** The Apple Pencil squeezed (Apple Pencil Pro). */
+  GHOST_kIOSGestureBarrelSqueeze,
+};
+
+/** What a gesture becomes: the events the window sends. Keep the order (as above). */
+enum GHOST_TIOSInputAction {
+  GHOST_kIOSInputNone = 0,
+  /** The cursor moves there; nothing is pressed. */
+  GHOST_kIOSInputCursorMove,
+  /** Left button down and up. */
+  GHOST_kIOSInputLeftClick,
+  /** Left button down, cursor moves, left button up. */
+  GHOST_kIOSInputLeftDrag,
+  /** As #GHOST_kIOSInputLeftDrag, and a trackpad scroll with every move. */
+  GHOST_kIOSInputLeftDragAndPan,
+  /** Trackpad scrolls from one finger, kept at the point the drag started. */
+  GHOST_kIOSInputPanOneFinger,
+  /** Trackpad scrolls marked as two fingers. */
+  GHOST_kIOSInputPanTwoFingers,
+  /** Trackpad magnify. */
+  GHOST_kIOSInputZoom,
+  /** Trackpad scrolls that go on after the lift, slowing down. */
+  GHOST_kIOSInputPanMomentum,
+  /** #GHOST_kTouchEventDoubleTap. */
+  GHOST_kIOSInputDoubleTap,
+  /** #GHOST_kEventTwoFingerTap, #GHOST_kEventThreeFingerTap, #GHOST_kEventFourFingerTap. */
+  GHOST_kIOSInputTwoFingerTap,
+  GHOST_kIOSInputThreeFingerTap,
+  GHOST_kIOSInputFourFingerTap,
+  /** #GHOST_kTouchEventEdgeSwipeInLeft, #GHOST_kTouchEventEdgeSwipeInRight. */
+  GHOST_kIOSInputEdgeSwipeLeft,
+  GHOST_kIOSInputEdgeSwipeRight,
+  /** Right button down and up. */
+  GHOST_kIOSInputRightClick,
+  /** Right button down only. */
+  GHOST_kIOSInputRightPress,
+  /** Left button down at once and up on lift; if the finger never moved, then a right click. */
+  GHOST_kIOSInputLeftHoldThenRightClick,
+  /** The cursor moves by as much as the touch does, from where the cursor is; nothing is
+   * pressed (a running tool's value follows the drag, wherever it starts). */
+  GHOST_kIOSInputRelativeMove,
+  /** The cursor follows the touch; nothing is pressed. */
+  GHOST_kIOSInputCursorDrag,
+  /** Esc down and up. */
+  GHOST_kIOSInputCancelKey,
+  /** The pie system's (the SHARiT style and Touch), not an event of Blender's: the tool picked
+   * before the current one. The window calls `GHOST_iosPencilDoubleTap`. */
+  GHOST_kIOSInputPiePrevious,
+  /** The pie system's: the pie, opened where the Pencil hovers. The window calls
+   * `GHOST_iosPencilSqueeze` with each phase of the squeeze. */
+  GHOST_kIOSInputPie,
+  /** As #GHOST_kIOSInputPanTwoFingers and #GHOST_kIOSInputZoom, each event read with Alt held
+   * (#GHOST_TEventTrackpadData::holdAlt): a running transform's navigation. */
+  GHOST_kIOSInputPanTwoFingersAlt,
+  GHOST_kIOSInputZoomAlt,
+};
+
+/** Game controller buttons, bits of #GHOST_GamepadState::buttons. */
+enum GHOST_TGamepadButton {
+  GHOST_kGamepadButtonUp = (1 << 0),
+  GHOST_kGamepadButtonDown = (1 << 1),
+  GHOST_kGamepadButtonLeft = (1 << 2),
+  GHOST_kGamepadButtonRight = (1 << 3),
+  GHOST_kGamepadButtonA = (1 << 4),
+  GHOST_kGamepadButtonB = (1 << 5),
+  GHOST_kGamepadButtonX = (1 << 6),
+  GHOST_kGamepadButtonY = (1 << 7),
+  GHOST_kGamepadButtonLeftShoulder = (1 << 8),
+  GHOST_kGamepadButtonRightShoulder = (1 << 9),
+  GHOST_kGamepadButtonLeftStick = (1 << 10),
+  GHOST_kGamepadButtonRightStick = (1 << 11),
+  /** Options / Select / "-" (Switch). */
+  GHOST_kGamepadButtonSelect = (1 << 12),
+  /** Menu / Start / "+" (Switch). */
+  GHOST_kGamepadButtonStart = (1 << 13),
+  GHOST_kGamepadButtonHome = (1 << 14),
+};
+
+/** A snapshot of the first connected game controller (see #GHOST_ISystem::getGamepadState). */
+struct GHOST_GamepadState {
+  bool connected = false;
+  char name[64] = {0};
+  /** Sticks: -1..1, up and right are positive. Triggers: 0..1. */
+  float left_x = 0.0f, left_y = 0.0f;
+  float right_x = 0.0f, right_y = 0.0f;
+  float left_trigger = 0.0f, right_trigger = 0.0f;
+  /** #GHOST_TGamepadButton bits. */
+  uint32_t buttons = 0;
+  /** SHARiT: a Switch 2 Joy-Con's battery, as last sampled while the Gamepad panel showed: its
+   * "Power Info" byte (bit 0 external power, bit 1 charging, bits 2-5 the level 0-9; -1: not
+   * read yet), and whether its input did not come back after a sample (reconnect it). */
+  int16_t power_info = -1;
+  bool battery_lost = false;
+  /** -=S=- (12-07): a controller iPadOS knows, its own battery (`GCController.battery`): the
+   * level 0..1 (-1: it reports none) and its state (-1 unknown, 0 on battery, 1 charging,
+   * 2 full). */
+  float battery_level = -1.0f;
+  int8_t battery_state = -1;
+};
+
+struct GHOST_TEventTouchData {
+  /** The event subtype */
+  GHOST_TTouchEventSubTypes subtype;
+  /** The x-location of the touch event */
+  int32_t x;
+  /** The y-location of the touch event */
+  int32_t y;
+  /** Number of fingers triggering touch or touch event. */
+  uint numFingers;
 };
 
 enum GHOST_TDragnDropTypes {
@@ -1446,4 +1658,46 @@ enum GHOST_NDOF_ButtonT {
   GHOST_NDOF_BUTTON_NP_F4 = 232,
 
   GHOST_NDOF_BUTTON_USER = 0x10000
+
 };
+
+#if (WITH_APPLE_CROSSPLATFORM)
+
+/** How to setup an onscreen keyboard */
+struct GHOST_KeyboardProperties {
+
+  /* Initial starting state of text box. */
+  enum text_field_state {
+    move_cursor_to_start,
+    move_cursor_to_end,
+    select_all_text,
+    select_text_range
+  };
+  text_field_state inital_text_state;
+  int text_select_range[2];
+
+  /* Type of keyboard to display. */
+  enum keyboard_type_desc {
+    ascii_keyboard_type,
+    decimal_numpad_keyboard_type,
+    numpad_keyboard_type
+  };
+  keyboard_type_desc keyboard_type;
+
+  /* Size is in points. */
+  float font_size;
+  /* Format is RGBA. */
+  float font_color[4];
+
+  /* On-screen location of text box. */
+  float text_box_origin[2];
+  float text_box_size[2];
+
+  /* Any tips to display next to keyboard input. */
+  const char *tip_text;
+
+  /* Initial string. */
+  const char *text_string;
+};
+
+#endif

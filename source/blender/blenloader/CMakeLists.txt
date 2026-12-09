@@ -95,6 +95,12 @@ if(WITH_ALEMBIC)
   add_definitions(-DWITH_ALEMBIC)
 endif()
 
+# -=S=-: saving a file iPadOS lent on its own (`writefile_sharit_ios.mm`).
+if(APPLE_TARGET_IOS)
+  list(APPEND SRC intern/writefile_sharit_ios.mm)
+  set_source_files_properties(intern/writefile_sharit_ios.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+endif()
+
 blender_add_lib(bf_blenloader "${SRC}" "${INC}" "${INC_SYS}" "${LIB}")
 add_library(bf::blenloader ALIAS bf_blenloader)
 

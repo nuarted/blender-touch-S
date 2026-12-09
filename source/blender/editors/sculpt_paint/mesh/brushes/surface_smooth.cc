@@ -28,6 +28,16 @@
 #include "editors/sculpt_paint/mesh/sculpt_intern.hh"
 #include "editors/sculpt_paint/mesh/sculpt_smooth.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "BLI_string.hh"
+
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#endif
+
 #include "bmesh.hh"
 
 namespace blender::ed::sculpt_paint::brushes {
@@ -194,7 +204,10 @@ BLI_NOINLINE static void do_surface_smooth_brush_grids(
     const Brush &brush,
     const IndexMask &node_mask,
     Object &object,
-    const MutableSpan<float3> all_laplacian_disp)
+    const MutableSpan<float3> all_laplacian_disp,
+    /* SHARiT: each Laplacian step's neighbors from the positions before it (the GPU's order; the
+     * self-check's reference). */
+    const bool from_snapshot = false)
 {
   const SculptSession &ss = *object.runtime->sculpt_session;
   bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
@@ -242,6 +255,10 @@ BLI_NOINLINE static void do_surface_smooth_brush_grids(
       exec_mode::grain_size(1));
 
   for ([[maybe_unused]] const int iteration : IndexRange(brush.surface_smooth_iterations)) {
+    Array<float3> snapshot;
+    if (from_snapshot) {
+      snapshot = Array<float3>(subdiv_ccg.positions.as_span());
+    }
     node_mask.foreach_index(
         [&](const int i, const int pos) {
           LocalData &tls = all_tls.local();
@@ -252,8 +269,11 @@ BLI_NOINLINE static void do_surface_smooth_brush_grids(
 
           tls.average_positions.resize(positions.size());
           const MutableSpan<float3> average_positions = tls.average_positions;
-          smooth::average_data_grids(
-              subdiv_ccg, subdiv_ccg.positions.as_span(), grids, average_positions);
+          smooth::average_data_grids(subdiv_ccg,
+                                     from_snapshot ? snapshot.as_span() :
+                                                     subdiv_ccg.positions.as_span(),
+                                     grids,
+                                     average_positions);
 
           tls.laplacian_disp.resize(positions.size());
           const MutableSpan<float3> laplacian_disp = tls.laplacian_disp;
@@ -430,10 +450,64 @@ void do_surface_smooth_brush(const Depsgraph &depsgraph,
 
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh:
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab (the node bounds are made then). */
+      if (gpu_sculpt::mesh_surface_smooth_brush(
+              depsgraph, sd, object, brush, ss.cache->surface_smooth_laplacian_disp, node_mask))
+      {
+        pbvh.tag_positions_changed(node_mask);
+        pbvh.flush_bounds_to_parents();
+        return;
+      }
+#endif
       do_surface_smooth_brush_mesh(
           depsgraph, sd, brush, node_mask, object, ss.cache->surface_smooth_laplacian_disp);
       break;
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (brushes): on the GPU when it can take the dab. With `sculpt_verify_` on, the CPU
+       * also runs from the same positions and displacements, each Laplacian step's neighbors from
+       * before it (as the GPU reads them), and the two are compared (the CPU's kept). */
+      {
+        SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
+        MutableSpan<float3> laplacian = ss.cache->surface_smooth_laplacian_disp;
+        const bool verify = bke::pbvh::sculpt_debug_verify();
+        Array<float3> before_positions, before_laplacian;
+        if (verify) {
+          before_positions = Array<float3>(subdiv_ccg.positions.as_span());
+          before_laplacian = Array<float3>(laplacian.as_span());
+        }
+        if (gpu_sculpt::grids_surface_smooth_brush(sd, object, brush, laplacian, node_mask)) {
+          if (verify) {
+            const Array<float3> gpu_positions(subdiv_ccg.positions.as_span());
+            const Array<float3> gpu_laplacian(laplacian.as_span());
+            subdiv_ccg.positions.as_mutable_span().copy_from(before_positions);
+            laplacian.copy_from(before_laplacian);
+            do_surface_smooth_brush_grids(
+                depsgraph, sd, brush, node_mask, object, laplacian, true);
+            int64_t differ = 0;
+            float max_diff = 0.0f;
+            for (const int64_t v : gpu_positions.index_range()) {
+              const float d = std::max(math::reduce_max(math::abs(gpu_positions[v] -
+                                                                  subdiv_ccg.positions[v])),
+                                       math::reduce_max(math::abs(gpu_laplacian[v] - laplacian[v])));
+              if (gpu_positions[v] != subdiv_ccg.positions[v] || gpu_laplacian[v] != laplacian[v]) {
+                differ++;
+                max_diff = std::max(max_diff, d);
+              }
+            }
+            char line[160];
+            SNPRINTF(line,
+                     "surface smooth gpu vs cpu: %lld of %lld vertices differ, max %g",
+                     (long long)differ,
+                     (long long)gpu_positions.size(),
+                     double(max_diff));
+            bke::pbvh::sculpt_debug_log(line);
+          }
+          break;
+        }
+      }
+#endif
       do_surface_smooth_brush_grids(
           depsgraph, sd, brush, node_mask, object, ss.cache->surface_smooth_laplacian_disp);
       break;

@@ -1282,6 +1282,71 @@ double BKE_sound_sync_scene(Scene *scene)
   return NAN_FLT;
 }
 
+static int sound_bench_status(const AUD_Handle &handle)
+{
+  if (!handle) {
+    return 0;
+  }
+  switch (handle->getStatus()) {
+    case aud::STATUS_PLAYING:
+      return 1;
+    case aud::STATUS_PAUSED:
+      return 2;
+    case aud::STATUS_STOPPED:
+      return 3;
+    default:
+      return 0;
+  }
+}
+
+bool BKE_sound_bench_state(Scene *scene, double seconds, SoundBenchState *r_state)
+{
+  *r_state = SoundBenchState();
+  sound_verify_evaluated_id(&scene->id);
+  r_state->device_open = g_state.sound_device != nullptr;
+  bke::SceneAudioRuntime &audio = scene->runtime->audio;
+  if (g_state.sound_device) {
+    g_state.sound_device->lock();
+    r_state->playback = sound_bench_status(audio.playback_handle);
+    r_state->scrub = sound_bench_status(audio.sound_scrub_handle);
+    if (audio.playback_handle) {
+      r_state->position = audio.playback_handle->getPosition();
+    }
+    g_state.sound_device->unlock();
+  }
+  aud::Sequence *sequence = dynamic_cast<aud::Sequence *>(audio.sound_scene.get());
+  if (sequence == nullptr || seconds <= 0.0) {
+    return sequence != nullptr;
+  }
+  /* A reader of its own, as the mixdown makes one: the playing handles are not touched. */
+  try {
+    const aud::Specs specs = sequence->getSpecs();
+    const int channels = std::min(int(specs.channels), 8);
+    if (channels <= 0 || specs.rate <= 0) {
+      return false;
+    }
+    std::shared_ptr<aud::IReader> reader = sequence->createQualityReader(
+        aud::ResampleQuality::MEDIUM);
+    reader->seek(int(FRA2TIME(scene->r.cfra) * specs.rate));
+    int length = int(seconds * specs.rate);
+    aud::Buffer buffer(length * int(specs.channels) * int(sizeof(aud::sample_t)));
+    bool eos = false;
+    reader->read(length, eos, buffer.getBuffer());
+    const float *samples = buffer.getBuffer();
+    r_state->channels = channels;
+    for (int i = 0; i < length; i++) {
+      for (int c = 0; c < channels; c++) {
+        r_state->peak[c] = std::max(r_state->peak[c],
+                                    std::abs(samples[i * specs.channels + c]));
+      }
+    }
+  }
+  catch (aud::Exception &) {
+    return false;
+  }
+  return true;
+}
+
 static int sound_read(
     AUD_Sound sound, float *buffer, int length, int samples_per_second, const bool *interrupt)
 {
@@ -1963,6 +2028,11 @@ void BKE_sound_move_scene_sound_defaults(Scene * /*scene*/, Strip * /*strip*/) {
 void BKE_sound_play_scene(Scene * /*scene*/) {}
 void BKE_sound_stop_scene(Scene * /*scene*/) {}
 void BKE_sound_seek_scene(Main * /*bmain*/, Scene * /*scene*/) {}
+bool BKE_sound_bench_state(Scene * /*scene*/, double /*seconds*/, SoundBenchState *r_state)
+{
+  *r_state = SoundBenchState();
+  return false;
+}
 double BKE_sound_sync_scene(Scene * /*scene*/)
 {
   return NAN_FLT;

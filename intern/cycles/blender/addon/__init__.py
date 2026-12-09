@@ -130,6 +130,18 @@ classes = (
 cli_commands = []
 
 
+def _metal_prewarm():
+    # iOS: compile the Metal kernels in the background a few seconds after launch, so the first
+    # render doesn't wait minutes for them (after a new install or an update). Cached kernels make
+    # this cheap on later launches.
+    try:
+        import _cycles
+        _cycles.metal_prewarm()
+    except Exception as ex:
+        print("Cycles: Metal kernel prewarm failed:", ex)
+    return None
+
+
 def register():
     from bpy.utils import register_class
     from . import ui
@@ -157,9 +169,16 @@ def register():
 
     cli_commands.append(bpy.utils.register_cli_command("maketx", maketx_command))
 
+    # SHARiT's Python reports sys.platform "darwin"; the machine name tells an iPad or iPhone.
+    import platform
+    if platform.machine().startswith(("iPad", "iPhone")) and not bpy.app.background:
+        bpy.app.timers.register(_metal_prewarm, first_interval=5.0, persistent=True)
+
 
 def unregister():
     from bpy.utils import unregister_class
+    if bpy.app.timers.is_registered(_metal_prewarm):
+        bpy.app.timers.unregister(_metal_prewarm)
     from . import ui
     from . import operators
     from . import properties

@@ -423,6 +423,14 @@ def repos_to_notify():
 
 _downloaders: list[_RemoteAssetListingDownloader] = []
 
+# -=S=-: the iPad app can't run the remote asset libraries' downloader: it is a process of its own
+# (`_bpy_internal/http/downloader.py`, `multiprocessing` spawn, which the app sandbox refuses) and
+# needs `cattrs`, which the app's Python doesn't have. Online Essentials is on by default, so
+# Allow Online Access alone reached it: at start-up (`register`) and whenever an asset browser
+# loads a remote library, where it raised. A module constant: the asset system keeps the text
+# itself (`RemoteLibraryLoadingStatus::set_failure` keeps a reference, not a copy).
+_REMOTE_ASSET_LIBRARIES_UNAVAILABLE = "Online asset libraries are not available on iPad yet."
+
 
 # Called directly from C++ code.
 def remote_asset_library_sync(
@@ -450,6 +458,16 @@ def remote_asset_library_sync(
     # Refuse to download if online access is turned off.
     if not bpy.app.online_access:
         print("  skipping {!r}, online access is not allowed,".format(asset_library_url))
+        return
+
+    # -=S=-: the iPad app (see `_REMOTE_ASSET_LIBRARIES_UNAVAILABLE`): marked failed at once, with
+    # the reason, before anything is locked or loading (the asset browser shows its "Asset Library
+    # Download Failed" box with this text).
+    from .bl_extension_utils import COMMANDS_IN_PROCESS
+    if COMMANDS_IN_PROCESS:
+        bpy.types.WindowManager.asset_library_status_begin_loading(asset_library_url)
+        bpy.types.WindowManager.asset_library_status_failed_loading(
+            asset_library_url, message=_REMOTE_ASSET_LIBRARIES_UNAVAILABLE)
         return
 
     try:

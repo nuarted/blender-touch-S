@@ -35,3 +35,16 @@ ADDITIONAL_INFO(draw_globals)
 GPU_SHADER_CREATE_END()
 
 CREATE_INFO_VARIANT(overlay_sculpt_mask_clipped, overlay_sculpt_mask, drw_clipped)
+
+/* iPad, dense meshes: face set colors per triangle (`SculptBatch::face_set_tri_colors`), packed
+ * RGBA8, read at `fset_tri_offset + gl_PrimitiveID`. */
+GPU_SHADER_CREATE_INFO(overlay_sculpt_mask_tris)
+DO_STATIC_COMPILATION()
+DEFINE("FACE_SETS_PER_TRIANGLE")
+PUSH_CONSTANT(int, fset_tri_offset)
+STORAGE_BUF(0, read, uint, fset_tri_colors[])
+BUILTINS(BuiltinBits::PRIMITIVE_ID)
+ADDITIONAL_INFO(overlay_sculpt_mask)
+GPU_SHADER_CREATE_END()
+
+CREATE_INFO_VARIANT(overlay_sculpt_mask_tris_clipped, overlay_sculpt_mask_tris, drw_clipped)

@@ -55,6 +55,10 @@
 
 #include "graph_intern.hh" /* own include */
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_action.hh"
+#endif
+
 namespace blender {
 
 /* ******************** default callbacks for ipo space ***************** */
@@ -222,8 +226,21 @@ static void draw_normalization_borders(Scene *scene, View2D *v2d)
   immUnbindProgram();
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT: set while #graph_main_region_draw_sharit runs (the native canvas draws the region). */
+static bool g_sharit_canvas = false;
+#endif
+
 static void graph_main_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the native Graph Editor for Touch (style 1; `editors/sharit/sharit_action_editor.mm`)
+   * draws the region itself when it covers it (through #graph_main_region_draw_sharit);
+   * otherwise Blender draws as always. */
+  if (!g_sharit_canvas && ed::sharit::graph_region_draw(C, region)) {
+    return;
+  }
+#endif
   /* draw entirely, view changes should be handled here */
   SpaceGraph *sipo = CTX_wm_space_graph(C);
   Scene *scene = CTX_data_scene(C);
@@ -354,6 +371,11 @@ static void graph_main_region_draw(const bContext *C, ARegion *region)
     BLF_draw_default(x, y, 0.0f, name.c_str(), name.length());
   }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (g_sharit_canvas) {
+    return; /* (SHARiT: interface, the canvas's native ruler.) */
+  }
+#endif
   /* time-scrubbing */
   int base = round_db_to_int(scene->frames_per_second());
   if (sipo->mode == SIPO_MODE_DRIVERS) {
@@ -364,6 +386,12 @@ static void graph_main_region_draw(const bContext *C, ARegion *region)
 
 static void graph_main_region_draw_overlay(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the native canvas drew the overlay's content (#graph_main_region_draw_sharit). */
+  if (!g_sharit_canvas && ed::sharit::graph_region_overlay_covered(C, region)) {
+    return;
+  }
+#endif
   /* draw entirely, view changes should be handled here */
   const SpaceGraph *sipo = CTX_wm_space_graph(C);
   const bool minimized = (region->winy < UI_ANIM_MINY);
@@ -372,6 +400,9 @@ static void graph_main_region_draw_overlay(const bContext *C, ARegion *region)
   View2D *v2d = &region->v2d;
 
   /* Driver Editor's X axis is not time. */
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (!g_sharit_canvas) /* (SHARiT: the scrub box is interface.) */
+#endif
   if (sipo->mode != SIPO_MODE_DRIVERS) {
     /* scrubbing region */
     ED_time_scrub_draw_current_frame(region, scene, sipo->flag & SIPO_DRAWTIME, !minimized);
@@ -382,6 +413,9 @@ static void graph_main_region_draw_overlay(const bContext *C, ARegion *region)
     const rcti scroller_mask = ED_time_scrub_clamp_scroller_mask(v2d->mask);
     /* FIXME: args for scrollers depend on the type of data being shown. */
     region->v2d.scroll |= V2D_SCROLL_BOTTOM;
+#ifdef WITH_APPLE_CROSSPLATFORM
+    if (!g_sharit_canvas) /* (SHARiT: the scrollers are interface.) */
+#endif
     ui::view2d_scrollers_draw(v2d, &scroller_mask);
 
     /* scale numbers */
@@ -396,6 +430,16 @@ static void graph_main_region_draw_overlay(const bContext *C, ARegion *region)
     region->v2d.scroll &= ~V2D_SCROLL_BOTTOM;
   }
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+void graph_main_region_draw_sharit(const bContext *C, ARegion *region)
+{
+  g_sharit_canvas = true;
+  graph_main_region_draw(C, region);
+  graph_main_region_draw_overlay(C, region);
+  g_sharit_canvas = false;
+}
+#endif
 
 static void graph_channel_region_init(wmWindowManager *wm, ARegion *region)
 {
@@ -428,8 +472,21 @@ static void set_v2d_height(View2D *v2d, const size_t item_count)
   ui::view2d_curRect_clamp_y(v2d);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+void graph_channel_region_v2d_height_sharit(View2D *v2d, const size_t item_count)
+{
+  set_v2d_height(v2d, item_count);
+}
+#endif
+
 static void graph_channel_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the native channel list (Touch) draws the region when it covers it. */
+  if (ed::sharit::graph_channels_region_draw(C, region)) {
+    return;
+  }
+#endif
   bAnimContext ac;
   if (!ANIM_animdata_get_context(C, &ac)) {
     return;

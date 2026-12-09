@@ -60,6 +60,8 @@ struct LocalData {
   Vector<float> factors;
   Vector<float> distances;
   Vector<float3> translations;
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts). */
+  Vector<int> node_verts;
 };
 
 static inline float absolute_min_distance(const float d1, const float d2)
@@ -271,9 +273,21 @@ static void calc_grids(const Depsgraph &depsgraph,
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
 
   const Span<int> grids = node.grids();
-  const MutableSpan<float3> positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+  /* Only the vertices the dab can reach (#sparse_grid_verts), when nothing needs the whole
+   * node: those out of reach get nothing. */
+  const bool sparse = sparse_grid_verts(ss, brush, node, tls.node_verts);
+  const MutableSpan<float3> positions = sparse ? gather_grids_positions_sparse(
+                                                    subdiv_ccg, grids, tls.node_verts, tls.positions) :
+                                                gather_grids_positions(subdiv_ccg, grids, tls.positions);
 
-  calc_factors_common_grids(depsgraph, brush, object, positions, node, tls.factors, tls.distances);
+  if (sparse) {
+    calc_factors_common_grids_sparse(
+        brush, object, positions, grids, tls.node_verts, tls.factors, tls.distances);
+  }
+  else {
+    calc_factors_common_grids(
+        depsgraph, brush, object, positions, node, tls.factors, tls.distances);
+  }
 
   tls.ray_origins.resize(positions.size());
   tls.hit_distances.resize(positions.size());
@@ -293,7 +307,12 @@ static void calc_grids(const Depsgraph &depsgraph,
   scale_translations(translations, ss.cache->bstrength);
 
   clip_and_lock_translations(sd, ss, positions, translations);
-  apply_translations(translations, grids, subdiv_ccg);
+  if (sparse) {
+    apply_translations_sparse(translations, grids, tls.node_verts, subdiv_ccg);
+  }
+  else {
+    apply_translations(translations, grids, subdiv_ccg);
+  }
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,

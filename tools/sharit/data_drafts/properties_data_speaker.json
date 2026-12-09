@@ -1,0 +1,77 @@
+{
+  "root": "object",
+  "needs": "object.data",
+  "sections": [
+    {
+      "id": "DATA_PT_context_speaker",
+      "hide_header": true,
+      "when": "object.type == 'SPEAKER' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"id_picker": "data", "text": "-"}
+      ]
+    },
+    {
+      "id": "DATA_PT_speaker",
+      "title": "Sound",
+      "data": "object.data",
+      "when": "object.type == 'SPEAKER' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"id_picker": "sound", "open": "sound.open_mono"},
+        {"prop": "muted"},
+        {"prop": "volume", "slider": true, "active": "not muted"},
+        {"prop": "pitch", "active": "not muted"}
+      ]
+    },
+    {
+      "id": "DATA_PT_distance",
+      "title": "Distance",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'SPEAKER' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "volume_min", "slider": true, "text": "Volume Min", "active": "not muted"},
+        {"prop": "volume_max", "slider": true, "text": "Max", "active": "not muted"},
+        {"prop": "attenuation", "active": "not muted"},
+        {"separator": true},
+        {"prop": "distance_max", "text": "Max Distance", "active": "not muted"},
+        {"prop": "distance_reference", "text": "Distance Reference", "active": "not muted"}
+      ]
+    },
+    {
+      "id": "DATA_PT_cone",
+      "title": "Cone",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'SPEAKER' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "cone_angle_outer", "text": "Angle Outer", "active": "not muted"},
+        {"prop": "cone_angle_inner", "text": "Inner", "active": "not muted"},
+        {"separator": true},
+        {"prop": "cone_volume_outer", "slider": true, "active": "not muted"}
+      ]
+    },
+    {
+      "id": "DATA_PT_speaker_animation",
+      "title": "Animation",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'SPEAKER' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "animation_data.action", "when": "animation_data"},
+        {"prop": "animation_data.action_slot", "text": "Slot", "when": "animation_data and animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "not animation_data"}
+      ]
+    },
+    {
+      "id": "DATA_PT_custom_props_speaker",
+      "title": "Custom Properties",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'SPEAKER' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"operator": "wm.properties_add", "text": "New", "icon": "ADD", "props": {"data_path": "object.data"}},
+        {"auto": "custom"}
+      ]
+    }
+  ]
+}

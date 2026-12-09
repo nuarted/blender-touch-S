@@ -30,6 +30,10 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender {
 
 namespace ed::sculpt_paint::brushes {
@@ -227,6 +231,14 @@ void do_enhance_details_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab (the node bounds are made there too). */
+      if (gpu_sculpt::mesh_enhance_details_brush(
+              depsgraph, sd, object, brush, strength, translations, node_mask))
+      {
+        break;
+      }
+#endif
       const Mesh &mesh = *id_cast<Mesh *>(object.data);
       const MeshAttributeData attribute_data(mesh);
       const PositionDeformData position_data(depsgraph, object);

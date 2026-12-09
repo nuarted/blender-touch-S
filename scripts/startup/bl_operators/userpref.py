@@ -896,7 +896,10 @@ class PREFERENCES_OT_addon_remove(Operator):
 
         addon_utils.modules_refresh()
 
-        context.area.tag_redraw()
+        # -=S=-: run with no area in its context (a script, or -=S=-'s native Add-ons page), this
+        # raised after the files were already removed.
+        if context.area is not None:
+            context.area.tag_redraw()
         return {'FINISHED'}
 
     # lame confirmation check
@@ -905,8 +908,24 @@ class PREFERENCES_OT_addon_remove(Operator):
         path, _isdir = PREFERENCES_OT_addon_remove.path_from_addon(self.module)
         self.layout.label(text=iface_("Path: {!r}").format(path), translate=False)
 
-    def invoke(self, context, _event):
+    def invoke(self, context, event):
         wm = context.window_manager
+        # -=S=-: Blender's dialog (a popup in its window) opens under the native Preferences sheet,
+        # so Uninstall there seemed to do nothing. A confirmation without properties is asked
+        # natively in the app (`WM_operator_confirm_ex`: an alert, destructive by its warning icon).
+        import importlib.util
+        if importlib.util.find_spec("_sharit_frame") is not None:
+            import addon_utils
+            mod = addon_utils.addons_fake_modules.get(self.module)
+            name = addon_utils.module_bl_info(mod)["name"] if mod is not None else self.module
+            return wm.invoke_confirm(
+                self, event,
+                title=iface_("Uninstall \u201c{:s}\u201d?").format(name),
+                message=iface_("Its files are removed from this device."),
+                confirm_text=iface_("Uninstall"),
+                icon='WARNING',
+                translate=False,
+            )
         return wm.invoke_props_dialog(self, width=600)
 
 

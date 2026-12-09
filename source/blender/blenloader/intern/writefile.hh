@@ -21,6 +21,17 @@
 
 namespace blender {
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+struct ReportList;
+/* -=S=-: a file iPadOS lent on its own, saved in place (`writefile_sharit_ios.mm`). */
+/** The file exists and its folder can't be written to: only the file itself was lent. */
+bool blo_lent_file_save_is(const char *filepath);
+/** Where its new contents are written first: in the app's temporary folder. */
+void blo_lent_file_temp_path(const char *filepath, char *r_tempname, size_t tempname_maxncpy);
+/** The new contents put in place (a coordinated replace); false, reported, on failure. */
+bool blo_lent_file_put_in_place(const char *tempname, const char *filepath, ReportList *reports);
+#endif
+
 class WriteWrap;
 
 struct WriteDataStableAddressIDs {

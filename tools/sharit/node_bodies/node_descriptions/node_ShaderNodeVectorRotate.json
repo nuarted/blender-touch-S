@@ -1,0 +1,20 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_vector_rotate.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeVectorRotate_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "rotation_type"
+        },
+        {
+          "prop": "invert"
+        }
+      ]
+    }
+  ]
+}

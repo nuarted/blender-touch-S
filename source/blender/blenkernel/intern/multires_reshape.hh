@@ -273,6 +273,16 @@ void multires_reshape_evaluate_base_mesh_limit_at_grid(
     float3 &r_P,
     float3x3 &r_tangent_matrix);
 
+/**
+ * #multires_reshape_evaluate_base_mesh_limit_at_grid for many grid coordinates at once: their
+ * limit points are evaluated together (on the GPU for large batches where possible).
+ */
+void multires_reshape_evaluate_base_mesh_limit_at_grids(
+    const MultiresReshapeContext *reshape_context,
+    Span<GridCoord> grid_coords,
+    MutableSpan<float3> r_P,
+    MutableSpan<float3x3> r_tangent_matrix);
+
 /** \} */
 
 /* -------------------------------------------------------------------- */

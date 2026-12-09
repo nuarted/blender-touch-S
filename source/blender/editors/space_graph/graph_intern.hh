@@ -254,4 +254,15 @@ bool graphop_selected_fcurve_poll(bContext *C);
 void graphedit_keymap(wmKeyConfig *keyconf);
 void graphedit_operatortypes();
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: the main region's drawing and its overlay's, as Blender draws them, into the target bound
+ * by the caller (the native canvas, `editors/sharit/sharit_action_editor.mm`), without what is
+ * interface there: the time scrub, the current frame's scrub box, the scrollers.
+ */
+void graph_main_region_draw_sharit(const bContext *C, ARegion *region);
+/** SHARiT: the channels region's View2D height by Blender's own `set_v2d_height` (the native list). */
+void graph_channel_region_v2d_height_sharit(View2D *v2d, size_t item_count);
+#endif
+
 }  // namespace blender

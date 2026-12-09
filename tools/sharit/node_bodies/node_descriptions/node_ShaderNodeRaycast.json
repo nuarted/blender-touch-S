@@ -1,0 +1,51 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_raycast.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeRaycast_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "only_local"
+        }
+      ]
+    },
+    {
+      "id": "ShaderNodeRaycast_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "only_local"
+        }
+      ],
+      "children": [
+        {
+          "id": "sample_attribute_items",
+          "title": "Sample Attributes",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "list": "sample_attribute_items",
+              "text": "-",
+              "active": "active_index",
+              "add": "node.sample_attribute_items_item_add",
+              "remove": "node.sample_attribute_items_item_remove",
+              "move": "node.sample_attribute_items_item_move",
+              "move_prop": "direction"
+            },
+            {
+              "prop": "active_item.data_type",
+              "when": "active_item"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -122,6 +122,25 @@ struct TooltipData {
 
 BLI_STATIC_ASSERT(int(TIP_LC_MAX) == int(TIP_LC_ALERT) + 1, "invalid lc-max");
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+std::string tooltip_text_get(FunctionRef<void(TooltipData &data)> build)
+{
+  TooltipData data{};
+  build(data);
+  std::string text;
+  for (const TooltipField &field : data.fields) {
+    if (field.text.empty() && field.text_suffix.empty()) {
+      continue;
+    }
+    if (!text.empty()) {
+      text += '\n';
+    }
+    text += field.text + field.text_suffix;
+  }
+  return text;
+}
+#endif
+
 void tooltip_text_field_add(TooltipData &data,
                             std::string text,
                             std::string suffix,

@@ -1,0 +1,26 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_map_range.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeMapRange_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        },
+        {
+          "prop": "interpolation_type",
+          "text": "-"
+        },
+        {
+          "prop": "clamp",
+          "when": "interpolation_type not in {'SMOOTHSTEP', 'SMOOTHERSTEP'}"
+        }
+      ]
+    }
+  ]
+}

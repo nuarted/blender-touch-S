@@ -374,6 +374,7 @@ void MTLStorageBuf::async_flush_to_host()
    * sync blit and signal event are unnecessary; read() falls back to GPU_finish() when
    * gpu_write_fence_ is nil. Skipping the signal event also avoids a crash in AGXMetalG17X
    * (M5 family) where encodeSignalEvent: aborts inside the driver. */
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   id<MTLBuffer> storage_buf_mtl = this->metal_buffer_->get_metal_buffer();
   if (storage_buf_mtl.storageMode != MTLStorageModeManaged) {
     return;
@@ -388,6 +389,10 @@ void MTLStorageBuf::async_flush_to_host()
 
   ctx->main_command_buffer.encode_signal_event(gpu_write_fence_, ++host_read_signal_value_);
   ctx->flush();
+#else
+  /* No managed storage mode on this platform: all buffers are host-visible (see above). */
+  (void)ctx;
+#endif
 }
 
 void MTLStorageBuf::read(void *data)
@@ -425,9 +430,11 @@ void MTLStorageBuf::read(void *data)
                         toBuffer:staging_buf_mtl
                destinationOffset:0
                             size:size_in_bytes_];
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
     if (staging_buf_mtl.storageMode == MTLStorageModeManaged) {
       [blit_encoder synchronizeResource:staging_buf_mtl];
     }
+#endif
 
     /* Device-only reads will always stall the GPU pipe. */
     GPU_finish();
@@ -454,6 +461,7 @@ void MTLStorageBuf::read(void *data)
       GPU_finish();
     }
 
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
     /* Managed buffers need to be explicitly flushed back to host. */
     if (metal_buffer_->get_resource_options() & MTLResourceStorageModeManaged) {
       /* Fetch active context. */
@@ -468,10 +476,19 @@ void MTLStorageBuf::read(void *data)
       /* Wait for the blit to finish. */
       GPU_finish();
     }
+#endif
 
     /* Read data. NOTE: Unless explicitly synchronized with GPU work, results may not be ready. */
     memcpy(data, metal_buffer_->get_host_ptr(), size_in_bytes_);
   }
+}
+
+size_t MTLStorageBuf::get_metal_buffer_offset()
+{
+  if (storage_source_ == MTL_STORAGE_BUF_TYPE_VERTBUF && vertex_buffer_ != nullptr) {
+    return size_t(vertex_buffer_->vbo_offset_);
+  }
+  return 0;
 }
 
 id<MTLBuffer> MTLStorageBuf::get_metal_buffer()

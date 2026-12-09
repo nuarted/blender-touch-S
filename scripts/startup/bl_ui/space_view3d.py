@@ -7136,6 +7136,15 @@ class VIEW3D_PT_gizmo_display(Panel):
         colsub.prop(view, "show_gizmo_modifier", text="Active Modifier")
         colsub.prop(view, "show_gizmo_context", text="Active Object")
 
+        # -=S=- (editors, 12-06): Touch's puck, shown or hidden here (the user: "turn it off and
+        # not use it if I don't need it, because I'm going to be using the Joy-Con").
+        prefs_view = context.preferences.view
+        if getattr(prefs_view, "interface_style", None) == 'TOUCH':
+            layout.separator()
+            col = layout.column()
+            col.label(text="Touch")
+            col.prop(prefs_view, "show_touch_puck", text="Puck")
+
         layout.separator()
 
         col = layout.column()

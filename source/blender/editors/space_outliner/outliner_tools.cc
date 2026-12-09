@@ -4068,6 +4068,17 @@ static wmOperatorStatus do_outliner_operation_event(bContext *C,
   return OPERATOR_CANCELLED;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT: the right click's menu for an element, for the native Outliner's hold (sharit_outliner.mm). */
+wmOperatorStatus outliner_operation_menu_for_element(bContext *C,
+                                                     ARegion *region,
+                                                     SpaceOutliner *space_outliner,
+                                                     TreeElement *te)
+{
+  return do_outliner_operation_event(C, region, space_outliner, te);
+}
+#endif
+
 static wmOperatorStatus outliner_operation_invoke(bContext *C,
                                                   wmOperator * /*op*/,
                                                   const wmEvent *event)

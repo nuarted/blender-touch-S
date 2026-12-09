@@ -1,0 +1,26 @@
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "NODE_PT_geometry_node_tool_options",
+      "title": "Options",
+      "closed": false,
+      "hide_header": true,
+      "data": "node_tree",
+      "rows": [
+        {
+          "prop": "use_wait_for_click"
+        },
+        {
+          "prop": "node_tool_idname",
+          "text": "Identifier"
+        },
+        {
+          "label": "Missing operator identifier",
+          "icon": "STATUS_ERROR",
+          "when": "not node_tool_idname"
+        }
+      ]
+    }
+  ]
+}

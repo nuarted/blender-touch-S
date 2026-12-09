@@ -48,6 +48,9 @@
 
 #include "BLO_read_write.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_file_browser.hh"
+#endif
 #include "file_banner.hh"
 #include "file_indexer.hh"
 #include "file_intern.hh" /* own include */
@@ -664,6 +667,15 @@ static void file_main_region_draw(const bContext *C, ARegion *region)
   file_banners_update(*sfile);
   ED_fileselect_init_layout(sfile, region);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's native file grid and list, when on: Blender's file list (its entries, previews,
+   * selection and sorting) shown natively, after Blender's own refresh and layout; Blender's
+   * operators do every action. If it refuses the region, Blender draws it as usual. */
+  if (ed::sharit::file_region_native(C, region) && ed::sharit::file_region_draw(C, region)) {
+    return;
+  }
+#endif
+
   if (!file_draw_hint_if_invalid(C, sfile, region)) {
     ui::view2d_totRect_set(v2d, sfile->layout->width, sfile->layout->height);
 
@@ -767,6 +779,11 @@ static void file_tools_region_init(wmWindowManager *wm, ARegion *region)
 static void file_tools_region_draw(const bContext *C, ARegion *region)
 {
   ED_region_panels(C, region);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's native sidebar, when on: the places (Blender's lists of them) or the asset catalogs
+   * (the tree view just built), over Blender's drawn panels. */
+  ed::sharit::file_tools_native(C, region);
+#endif
 }
 
 static void file_tools_region_listener(const wmRegionListenerParams *listener_params)

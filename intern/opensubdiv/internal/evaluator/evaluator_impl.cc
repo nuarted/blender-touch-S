@@ -4,6 +4,7 @@
  *
  * Author: Sergey Sharybin. */
 
+#include <atomic>
 #include <cassert>
 
 #ifdef _MSC_VER
@@ -143,20 +144,51 @@ EvalOutputAPI::EvalOutputAPI(EvalOutput *implementation, PatchMap *patch_map)
 {
 }
 
+#ifdef __APPLE__
+/* `eval_output_metal.mm`. */
+void metal_data_free(EvalOutputAPI::MetalData *metal);
+#endif
+
 EvalOutputAPI::~EvalOutputAPI()
 {
+#ifdef __APPLE__
+  metal_data_free(metal_);
+#endif
   delete implementation_;
 }
+
+void EvalOutputAPI::setFarPatchTable(const PatchTable *patch_table)
+{
+  far_patch_table_ = patch_table;
+}
+
+#ifndef __APPLE__
+bool EvalOutputAPI::evaluatePatchesLimitMetal(const OpenSubdiv_PatchCoord * /*patch_coords*/,
+                                              const int /*num_patch_coords*/,
+                                              float * /*P*/,
+                                              float * /*dPdu*/,
+                                              float * /*dPdv*/)
+{
+  return false;
+}
+#endif
 
 void EvalOutputAPI::setSettings(const OpenSubdiv_EvaluatorSettings *settings)
 {
   implementation_->updateSettings(settings);
 }
 
+uint64_t EvalOutputAPI::nextDataGeneration()
+{
+  static std::atomic<uint64_t> counter{1};
+  return counter.fetch_add(1) + 1;
+}
+
 void EvalOutputAPI::setCoarsePositions(const float *positions,
                                        const int start_vertex_index,
                                        const int num_vertices)
 {
+  data_generation_ = nextDataGeneration();
   // TODO(sergey): Add sanity check on indices.
   implementation_->updateData(positions, start_vertex_index, num_vertices);
 }
@@ -193,6 +225,7 @@ void EvalOutputAPI::setCoarsePositionsFromBuffer(const void *buffer,
                                                  const int start_vertex_index,
                                                  const int num_vertices)
 {
+  data_generation_ = nextDataGeneration();
   // TODO(sergey): Add sanity check on indices.
   const unsigned char *current_buffer = (unsigned char *)buffer;
   current_buffer += start_offset;
@@ -244,6 +277,7 @@ void EvalOutputAPI::setFaceVaryingDataFromBuffer(const int face_varying_channel,
 void EvalOutputAPI::refine()
 {
   implementation_->refine();
+  data_generation_ = nextDataGeneration();
 }
 
 void EvalOutputAPI::evaluateLimit(const int ptex_face_index,
@@ -568,6 +602,7 @@ OpenSubdiv_Evaluator *openSubdiv_createEvaluatorFromTopologyRefiner(
   evaluator->type = evaluator_type;
 
   evaluator->eval_output = new blender::opensubdiv::EvalOutputAPI(eval_output, patch_map);
+  evaluator->eval_output->setFarPatchTable(patch_table);
   evaluator->patch_map = patch_map;
   evaluator->patch_table = patch_table;
   // TODO(sergey): Look into whether we've got duplicated stencils arrays.

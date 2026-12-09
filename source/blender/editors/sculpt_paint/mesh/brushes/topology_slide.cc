@@ -30,6 +30,11 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 
 inline namespace topology_slide_cc {
@@ -41,6 +46,8 @@ struct LocalData {
   Vector<int> neighbor_offsets;
   Vector<int> neighbor_data;
   Vector<float3> translations;
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts_orig). */
+  Vector<int> node_verts;
 };
 
 BLI_NOINLINE static void calc_translation_directions(const Brush &brush,
@@ -137,6 +144,37 @@ BLI_NOINLINE static void calc_neighbor_influence(const SubdivCCG &subdiv_ccg,
   }
 }
 
+/** #calc_neighbor_influence for the grid vertices `node_verts` names (node vertex indices). */
+BLI_NOINLINE static void calc_neighbor_influence_sparse(const SubdivCCG &subdiv_ccg,
+                                                        const Span<int> grids,
+                                                        const Span<int> node_verts,
+                                                        const MutableSpan<float3> translations)
+{
+  PRF_scope(ProfileCategory::Editor);
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  const Span<float3> positions = subdiv_ccg.positions;
+  for (const int64_t k : node_verts.index_range()) {
+    const int grid = grids[node_verts[k] / key.grid_area];
+    const int offset = node_verts[k] % key.grid_area;
+    const float3 &position = positions[grid * key.grid_area + offset];
+    const float3 &dir = translations[k];
+
+    SubdivCCGCoord coord{};
+    coord.grid_index = grid;
+    coord.x = offset % key.grid_size;
+    coord.y = offset / key.grid_size;
+
+    SubdivCCGNeighbors neighbors;
+    BKE_subdiv_ccg_neighbor_coords_get(subdiv_ccg, coord, false, neighbors);
+
+    float3 final_translation(0);
+    for (const SubdivCCGCoord neighbor : neighbors.coords) {
+      add_neighbor_influence(position, dir, positions[neighbor.to_index(key)], final_translation);
+    }
+    translations[k] = final_translation;
+  }
+}
+
 BLI_NOINLINE static void calc_neighbor_influence(const Span<float3> positions,
                                                  const Set<BMVert *, 0> &verts,
                                                  const MutableSpan<float3> translations)
@@ -222,6 +260,53 @@ static void calc_grids(const Depsgraph &depsgraph,
 
   const OrigPositionData orig_data = orig_position_data_get_grids(object, node);
   const Span<int> grids = node.grids();
+
+  /* iPad: only the vertices the dab can reach (measured at their original positions), when
+   * nothing needs the whole node. Their factor is zero out of reach, and so is their translation;
+   * the neighbors are read from the grids as in the whole-node path. */
+  if (sparse_grid_verts_orig(ss, brush, node, orig_data.positions, tls.node_verts)) {
+    const Span<int> node_verts = tls.node_verts;
+    Array<float3> dense;
+    if (bke::pbvh::sculpt_debug_verify()) {
+      /* The full computation, not applied, to check the sparse one against. */
+      const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+      calc_factors_common_from_orig_data_grids(depsgraph,
+                                               brush,
+                                               object,
+                                               orig_data.positions,
+                                               orig_data.normals,
+                                               node,
+                                               tls.factors,
+                                               tls.distances);
+      scale_factors(tls.factors, cache.bstrength);
+      dense.reinitialize(positions.size());
+      calc_translation_directions(brush, cache, positions, dense);
+      calc_neighbor_influence(subdiv_ccg, grids, dense);
+      scale_translations(dense, tls.factors);
+      clip_and_lock_translations(sd, ss, orig_data.positions, dense);
+    }
+    const MutableSpan positions = gather_grids_positions_sparse(
+        subdiv_ccg, grids, node_verts, tls.positions);
+    Array<float3> orig_positions(node_verts.size());
+    for (const int64_t k : node_verts.index_range()) {
+      orig_positions[k] = orig_data.positions[node_verts[k]];
+    }
+    calc_factors_common_grids_sparse(
+        brush, object, orig_positions, grids, node_verts, tls.factors, tls.distances);
+    scale_factors(tls.factors, cache.bstrength);
+    tls.translations.resize(node_verts.size());
+    const MutableSpan<float3> translations = tls.translations;
+    calc_translation_directions(brush, cache, positions, translations);
+    calc_neighbor_influence_sparse(subdiv_ccg, grids, node_verts, translations);
+    scale_translations(translations, tls.factors);
+    clip_and_lock_translations(sd, ss, orig_positions, translations);
+    if (!dense.is_empty()) {
+      verify_sparse_translations("topology_slide", dense, node_verts, translations);
+    }
+    apply_translations_sparse(translations, grids, node_verts, subdiv_ccg);
+    return;
+  }
+
   const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
 
   calc_factors_common_from_orig_data_grids(depsgraph,
@@ -296,6 +381,12 @@ void do_topology_slide_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::mesh_slide_brush(depsgraph, sd, object, brush, node_mask)) {
+        break;
+      }
+#endif
       Mesh &mesh = *id_cast<Mesh *>(object.data);
       const PositionDeformData position_data(depsgraph, object);
       const OffsetIndices faces = mesh.faces();
@@ -326,6 +417,47 @@ void do_topology_slide_brush(const Depsgraph &depsgraph,
       SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
       MutableSpan<float3> positions = subdiv_ccg.positions;
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab; the vertices on grid edges (neighbors in
+       * other grids) here, as the sparse path computes them. */
+      const auto edge_translations = [&](const gpu_sculpt::GridsDabTiles &tiles,
+                                         const MutableSpan<Vector<float3>> r_translations) {
+        const StrokeCache &cache = *ss.cache;
+        threading::parallel_for(tiles.node_indices.index_range(), 1, [&](const IndexRange range) {
+          LocalData &tls = all_tls.local();
+          for (const int64_t k : range) {
+            const Span<int> node_verts = tiles.node_edge_verts[k];
+            r_translations[k].clear();
+            if (node_verts.is_empty()) {
+              continue;
+            }
+            const bke::pbvh::GridsNode &node = nodes[tiles.node_indices[k]];
+            const Span<int> grids = node.grids();
+            const OrigPositionData orig_data = orig_position_data_get_grids(object, node);
+            const MutableSpan positions = gather_grids_positions_sparse(
+                subdiv_ccg, grids, node_verts, tls.positions);
+            Array<float3> orig_positions(node_verts.size());
+            for (const int64_t i : node_verts.index_range()) {
+              orig_positions[i] = orig_data.positions[node_verts[i]];
+            }
+            calc_factors_common_grids_sparse(
+                brush, object, orig_positions, grids, node_verts, tls.factors, tls.distances);
+            scale_factors(tls.factors, cache.bstrength);
+            tls.translations.resize(node_verts.size());
+            const MutableSpan<float3> translations = tls.translations;
+            calc_translation_directions(brush, cache, positions, translations);
+            calc_neighbor_influence_sparse(subdiv_ccg, grids, node_verts, translations);
+            scale_translations(translations, tls.factors);
+            clip_and_lock_translations(sd, ss, orig_positions, translations);
+            r_translations[k].extend(translations);
+          }
+        });
+      };
+      if (gpu_sculpt::grids_topology_slide_brush(sd, object, brush, node_mask, edge_translations))
+      {
+        break;
+      }
+#endif
       node_mask.foreach_index(
           [&](const int i) {
             LocalData &tls = all_tls.local();

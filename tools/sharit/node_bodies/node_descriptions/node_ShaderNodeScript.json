@@ -1,0 +1,63 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_script.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeScript_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "mode",
+          "expand": true
+        },
+        {
+          "prop": "script",
+          "text": "-",
+          "when": "mode == 'INTERNAL'"
+        },
+        {
+          "prop": "filepath",
+          "text": "-",
+          "when": "mode != 'INTERNAL'"
+        },
+        {
+          "operator": "node.shader_script_update",
+          "text": "-",
+          "icon": "FILE_REFRESH"
+        }
+      ]
+    },
+    {
+      "id": "ShaderNodeScript_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "separator": true
+        },
+        {
+          "prop": "mode",
+          "expand": true
+        },
+        {
+          "prop": "script",
+          "text": "-",
+          "when": "mode == 'INTERNAL'"
+        },
+        {
+          "prop": "filepath",
+          "text": "-",
+          "when": "mode != 'INTERNAL'"
+        },
+        {
+          "operator": "node.shader_script_update",
+          "text": "-",
+          "icon": "FILE_REFRESH"
+        }
+      ]
+    }
+  ]
+}

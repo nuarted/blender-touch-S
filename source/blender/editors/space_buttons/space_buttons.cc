@@ -32,6 +32,9 @@
 
 #include "BLT_translation.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_panels.hh"
+#endif
 #include "ED_buttons.hh"
 #include "ED_screen.hh"
 #include "ED_space_api.hh"
@@ -580,6 +583,14 @@ static void buttons_main_region_layout(const bContext *C, ARegion *region)
   }
 
   buttons_apply_filter(sbuts);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's own panels (decision 15), when switched on for this tab. */
+  if (ed::sharit::properties_region_layout(C, region)) {
+    sbuts->mainbo = sbuts->mainb;
+    return;
+  }
+#endif
 
   if (sbuts->mainb == BCONTEXT_TOOL) {
     ED_view3d_buttons_region_layout_ex(C, region, "Tool");

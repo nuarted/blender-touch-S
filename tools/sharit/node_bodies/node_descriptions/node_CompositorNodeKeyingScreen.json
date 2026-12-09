@@ -1,0 +1,28 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_keying_screen.cc",
+  "sections": [
+    {
+      "id": "CompositorNodeKeyingScreen_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "clip",
+          "text": "-"
+        },
+        {
+          "prop": "tracking_object",
+          "text": "-",
+          "icon": "OBJECT_DATA",
+          "search": "clip.tracking.objects",
+          "when": "clip"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "clip template_ID has Open only (clip.open), no New"
+  ]
+}

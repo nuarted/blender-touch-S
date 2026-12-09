@@ -1,0 +1,48 @@
+{
+ "_recorded": "2026-12-07, Mac bench (Designed for iPad), OpenUSD 26.08 (our build, U5)",
+ "materials_1k": {
+  "footprint_grew_mb": 154.5,
+  "materials": 1000,
+  "meshes": 1000,
+  "objects": 1001,
+  "peak_mb": 1906.8,
+  "polygons": 1000,
+  "seconds": 0.364
+ },
+ "mesh_2m_triangles": {
+  "footprint_grew_mb": 62.2,
+  "materials": 0,
+  "meshes": 1,
+  "objects": 1,
+  "peak_mb": 1940.2,
+  "polygons": 1000000,
+  "seconds": 0.078
+ },
+ "payloads_100": {
+  "footprint_grew_mb": 41.2,
+  "materials": 0,
+  "meshes": 1000,
+  "objects": 1101,
+  "peak_mb": 1942.7,
+  "polygons": 1000,
+  "seconds": 0.266
+ },
+ "point_instances_10k": {
+  "footprint_grew_mb": 1.5,
+  "materials": 0,
+  "meshes": 1,
+  "objects": 2,
+  "peak_mb": 1905.6,
+  "polygons": 6,
+  "seconds": 0.027
+ },
+ "scene_instances_10k": {
+  "footprint_grew_mb": 203.0,
+  "materials": 0,
+  "meshes": 1,
+  "objects": 10002,
+  "peak_mb": 1906.3,
+  "polygons": 6,
+  "seconds": 0.612
+ }
+}

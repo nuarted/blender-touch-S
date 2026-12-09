@@ -1,0 +1,42 @@
+{
+ "root": "space",
+ "needs": "",
+ "sections": [
+  {
+   "id": "IMAGE_PT_view_display",
+   "title": "Display",
+   "data": "space",
+   "when": "image or show_uvedit",
+   "rows": [
+    {
+     "prop": "image.display_aspect",
+     "text": "Aspect Ratio",
+     "when": "image"
+    },
+    {
+     "prop": "show_repeat",
+     "text": "Repeat Image",
+     "when": "image",
+     "active": "image.source != 'TILED'"
+    },
+    {
+     "prop": "uv_editor.show_pixel_coords",
+     "text": "Pixel Coordinates",
+     "when": "show_uvedit"
+    }
+   ]
+  },
+  {
+   "id": "IMAGE_PT_uv_cursor",
+   "title": "2D Cursor",
+   "data": "space",
+   "when": "show_uvedit or show_maskedit",
+   "rows": [
+    {
+     "prop": "cursor_location",
+     "text": "Location"
+    }
+   ]
+  }
+ ]
+}

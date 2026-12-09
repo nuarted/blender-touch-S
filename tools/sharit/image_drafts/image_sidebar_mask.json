@@ -1,0 +1,158 @@
+{
+ "root": "space",
+ "needs": "",
+ "sections": [
+  {
+   "id": "IMAGE_PT_mask",
+   "title": "Mask Settings",
+   "closed": true,
+   "data": "space.mask",
+   "when": "space.mask and space.mode == 'MASK'",
+   "rows": [
+    {
+     "prop": "frame_start"
+    },
+    {
+     "prop": "frame_end"
+    }
+   ]
+  },
+  {
+   "id": "IMAGE_PT_mask_layers",
+   "title": "Mask Layers",
+   "data": "space.mask",
+   "when": "space.mask and space.mode == 'MASK'",
+   "rows": [
+    {
+     "list": "layers",
+     "text": "Mask Layers",
+     "active": "active_layer_index",
+     "rows": 4,
+     "add": "mask.layer_new",
+     "remove": "mask.layer_remove",
+     "move": "mask.layer_move",
+     "toggles": [
+      {
+       "prop": "hide",
+       "icon_on": "HIDE_ON",
+       "icon_off": "HIDE_OFF",
+       "name": "Hide"
+      },
+      {
+       "prop": "hide_select",
+       "icon_on": "RESTRICT_SELECT_ON",
+       "icon_off": "RESTRICT_SELECT_OFF",
+       "name": "Restrict Select"
+      },
+      {
+       "prop": "hide_render",
+       "icon_on": "RESTRICT_RENDER_ON",
+       "icon_off": "RESTRICT_RENDER_OFF",
+       "name": "Restrict Render"
+      }
+     ]
+    },
+    {
+     "prop": "layers.active.alpha",
+     "when": "layers.active",
+     "trailing": [
+      {
+       "prop": "layers.active.invert",
+       "icon_on": "IMAGE_ALPHA",
+       "icon_off": "IMAGE_ALPHA",
+       "name": "Invert"
+      }
+     ]
+    },
+    {
+     "prop": "layers.active.blend",
+     "when": "layers.active"
+    },
+    {
+     "prop": "layers.active.falloff",
+     "when": "layers.active"
+    },
+    {
+     "prop": "layers.active.fill_solver",
+     "when": "layers.active"
+    },
+    {
+     "prop": "layers.active.use_fill_overlap",
+     "text": "Overlap",
+     "when": "layers.active",
+     "active": "layers.active.fill_solver == 'SWEEP_LINE'"
+    },
+    {
+     "prop": "layers.active.use_fill_holes",
+     "text": "Holes",
+     "when": "layers.active"
+    }
+   ]
+  },
+  {
+   "id": "IMAGE_PT_active_mask_spline",
+   "title": "Active Spline",
+   "data": "space.mask.layers.active.splines.active",
+   "when": "space.mask and space.mode == 'MASK' and space.mask.layers.active and space.mask.layers.active.splines.active",
+   "rows": [
+    {
+     "prop": "offset_mode"
+    },
+    {
+     "prop": "weight_interpolation",
+     "text": "Interpolation"
+    },
+    {
+     "prop": "use_cyclic"
+    },
+    {
+     "prop": "use_fill"
+    },
+    {
+     "prop": "use_self_intersection_check"
+    }
+   ]
+  },
+  {
+   "id": "IMAGE_PT_active_mask_point",
+   "title": "Active Point",
+   "data": "space.mask.layers.active.splines.active_point",
+   "when": "space.mask and space.mode == 'MASK' and space.mask.layers.active and space.mask.layers.active.splines.active_point",
+   "rows": [
+    {
+     "label": "Parent:"
+    },
+    {
+     "id_picker": "parent.id",
+     "text": "-"
+    },
+    {
+     "prop": "parent.type",
+     "expand": true,
+     "when": "parent.id_type == 'MOVIECLIP' and parent.id"
+    },
+    {
+     "prop": "parent.parent",
+     "text": "Object",
+     "icon": "OBJECT_DATA",
+     "search": "parent.id.tracking.objects",
+     "when": "parent.id_type == 'MOVIECLIP' and parent.id"
+    },
+    {
+     "prop": "parent.sub_parent",
+     "text": "Track",
+     "icon": "ANIM_DATA",
+     "search": "parent.id.tracking.tracks",
+     "when": "parent.id_type == 'MOVIECLIP' and parent.id and parent.type == 'POINT_TRACK'"
+    },
+    {
+     "prop": "parent.sub_parent",
+     "text": "Track",
+     "icon": "ANIM_DATA",
+     "search": "parent.id.tracking.plane_tracks",
+     "when": "parent.id_type == 'MOVIECLIP' and parent.id and parent.type != 'POINT_TRACK'"
+    }
+   ]
+  }
+ ]
+}

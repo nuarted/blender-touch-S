@@ -1,0 +1,22 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_evaluate_on_domain.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeFieldOnDomain_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        },
+        {
+          "prop": "domain",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

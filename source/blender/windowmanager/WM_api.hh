@@ -164,6 +164,8 @@ void WM_exit_ex(bContext *C, bool do_python_exit, bool do_user_exit_actions);
 void WM_exit(bContext *C, int exit_code) ATTR_NORETURN;
 
 void WM_main(bContext *C) ATTR_NORETURN;
+void WM_main_loop_body(bContext *C);
+void WM_main_do_refresh(bContext *C);
 
 /**
  * Split of #WM_main for platforms where the OS owns the frame loop (Android, iOS).
@@ -209,6 +211,133 @@ void WM_init_gpu_offscreen();
  * see: #GHOST_ISystem::getSystemBackend for details.
  */
 const char *WM_ghost_backend();
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** A snapshot of the first connected game controller (gamepad navigation, iOS). */
+struct wmGamepadState {
+  bool connected;
+  char name[64];
+  /** Sticks: -1..1, up and right are positive. Triggers: 0..1. */
+  float left_x, left_y, right_x, right_y;
+  float left_trigger, right_trigger;
+  /** #GHOST_TGamepadButton bits. */
+  uint32_t buttons;
+  /** SHARiT: the battery, see #GHOST_GamepadState (-1 while not read). */
+  int16_t power_info;
+  bool battery_lost;
+  /** -=S=-: a controller iPadOS knows, its own battery (see #GHOST_GamepadState). */
+  float battery_level;
+  int8_t battery_state;
+};
+/** SHARiT: whether the Gamepad preferences are on screen (renew about each second while they
+ * are): the controller's battery level is sampled meanwhile. */
+void WM_gamepad_battery_wanted(bool on);
+/** Read the game controller. Returns false when none is connected. Main thread only. */
+bool WM_gamepad_state_get(wmGamepadState *r_state);
+
+/** Native iOS interface: show or hide the UIKit controls over the main window. */
+void WM_ios_native_ui_set_enabled(bool enabled);
+/** Switching interface: asks, saves the file, loads the other interface's preferences and
+ * reopens the file (a restart inside the app). */
+void WM_OT_ios_switch_interface(wmOperatorType *ot);
+
+/* Classic interface on iOS: touch-friendly interaction (wm_ios_touch.cc). */
+
+/** The Classic interface is in use (not SHARiT's native interface). */
+bool WM_ios_classic_active();
+/** Touch-friendly behavior applies: Classic on iOS. */
+bool WM_ios_touch_ux();
+/** Called for every event converted from GHOST with its #GHOST_TIOSTouchFlags. */
+void WM_ios_touch_note_event(unsigned char ios_touch);
+/** Called for every mouse-button event converted from GHOST. */
+void WM_ios_touch_note_button(unsigned char ios_touch, bool press);
+/** When the latest pointer input (touch, Pencil, pointer) arrived, in seconds. */
+double WM_ios_touch_last_input_time();
+/** When a person last pressed (a finger down, a click): a pointer that only moved (a hover,
+ * Blender's own cursor warp) is not a press. */
+double WM_ios_touch_last_press_time();
+/** #WM_IOS_TOUCH_FINGER etc. of the most recent pointer event. */
+unsigned char WM_ios_touch_last_flags();
+/** The most recent pointer input was a finger (not the Pencil or a hovering pointer). */
+bool WM_ios_touch_last_is_finger();
+/** A finger is pressing right now (between its press and release). */
+bool WM_ios_touch_finger_down();
+/** The most recent pointer input was a hovering pointer (Pencil hover, trackpad, mouse). */
+bool WM_ios_touch_last_is_hover();
+/** Classic: one line about a touch decision, to `Documents/touch.log` (for reading hand tests). */
+void WM_ios_touch_log(const char *what);
+/** Apple's minimum touch target (44 pt) in window pixels. */
+float WM_ios_touch_target_px();
+/** Haptic feedback in Classic: 0 selection tick, 1 light, 2 medium, 3 success, played where the
+ * latest input was. Reaches the Apple Pencil Pro and a trackpad (an iPad has no haptic motor). */
+void WM_ios_haptic(int kind);
+/** Native iOS interface: what the controls show, as JSON. */
+void WM_ios_native_ui_set_state(const char *json);
+/** Native iOS interface: the oldest action from the controls (JSON), false when none. */
+bool WM_ios_native_ui_pop_command(char *r_buf, size_t buf_size);
+/** Native iOS interface: true while it uses the game controller (sculpt pie open). */
+bool WM_ios_native_ui_is_modal();
+/** Gamepad: hold Shift / Ctrl / Alt like keyboard keys (D-pad, iOS). */
+void WM_gamepad_set_modifier_keys(bool shift, bool ctrl, bool alt);
+/**
+ * Native iOS interface: the 3D Viewport background from its settings sheet, false when the
+ * native interface is off (the theme's own background applies). Type: #eThemeBackgroundType
+ * values (0 flat, 1 linear, 2 radial). `r_primary` is the top / center color.
+ */
+bool WM_ios_viewport_background(int *r_type, unsigned char r_primary[3], unsigned char r_secondary[3]);
+/** Native iOS interface: the brush cursor's look and the sculpt material (colors sRGB 0..1). */
+struct WMIOSSculptLook {
+  float falloff_center[3] = {1.0f, 106.0f / 255.0f, 0.0f};
+  float falloff_edge[3] = {128.0f / 255.0f, 81.0f / 255.0f, 0.0f};
+  /** The gradient's opacity at full brush strength. */
+  float falloff_opacity = 1.0f;
+  /** 0: the gradient is a flat color over the surface; 1: it tints it (shading shows through). */
+  float falloff_shading = 0.0f;
+  float ring_color[3] = {1.0f, 0.0f, 0.0f};
+  float ring_opacity = 0.5f;
+  /** In pixels. */
+  float ring_width = 4.0f;
+  /** The solid shading's single color the sculpt matcap is multiplied with. */
+  float material_gray = 0.34f;
+};
+/**
+ * Native iOS interface: the look from its settings sheet (Brush & Material). False (and the
+ * defaults) in the Classic style; Touch has it too, for its Sculpt Mode's brush cursor.
+ */
+bool WM_ios_sculpt_look(WMIOSSculptLook *r_look);
+/**
+ * Native iOS interface: per main loop iteration work (see `wm_ios_native_ui.cc`): the controls'
+ * state and commands, the 3D Viewport canvas and gamepad navigation.
+ */
+void WM_ios_native_ui_main_loop_tick(bContext *C);
+/**
+ * SHARiT: Esc that nothing in a temporary window used (it is a panel on iOS, with Done): the
+ * window closes on the next main-loop tick, through Blender's close request.
+ */
+void WM_ios_window_close_soon(wmWindow *win);
+/** SHARiT: a line in `Documents/lifecycle.log` (development and safety-net reports). */
+void WM_ios_lifecycle_log(const char *line);
+/** Native iOS interface: redraw when the native viewport background settings changed. */
+void WM_ios_native_ui_background_tick();
+/** Native iOS interface: where the native side keeps its files (the sculpt pie's palettes). */
+void WM_ios_native_ui_set_config_dir(const char *dir);
+/** Native iOS interface: a file was loaded (every window, screen and area is new). */
+void WM_ios_native_ui_file_loaded();
+/**
+ * After Blender has read its recent files: an entry recorded under an earlier data container of
+ * this app (`.../Containers/Data/Application/<UUID>/...`: iOS gives the container a new path
+ * when the app is installed again) is pointed at the same file under the present container,
+ * when it is there. An entry that then names a file already in the list is dropped. True when
+ * the list changed (the caller writes it back).
+ */
+bool WM_ios_recent_files_rebase();
+/** File path of the iOS system interface font, false when not found. */
+bool WM_ios_system_ui_font_path(char *r_buf, size_t buf_size);
+/** File path of the iOS system monospaced font (SF Mono). */
+bool WM_ios_system_mono_font_path(char *r_buf, size_t buf_size);
+/** Draw an SF Symbol into a size x size coverage bitmap (see #GHOST_ISystem). */
+bool WM_ios_render_system_symbol(const char *name, int size, unsigned char *r_alpha);
+#endif
 
 enum eWM_CapabilitiesFlag {
   /** Ability to warp the cursor (set its location). */

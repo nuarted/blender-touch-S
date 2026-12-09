@@ -1980,6 +1980,7 @@ struct CodegenContext : NodeErrorHandler {
         case ResourceType::FRAG_COORD:
         case ResourceType::POINT_COORD:
         case ResourceType::FRONT_FACING:
+        case ResourceType::PRIMITIVE_ID:
         case ResourceType::GLOBAL_INVOCATION_ID:
         case ResourceType::LOCAL_INVOCATION_ID:
         case ResourceType::LOCAL_INVOCATION_INDEX:

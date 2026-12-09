@@ -1,0 +1,159 @@
+diff -ruN a/clang/cmake/modules/AddClang.cmake b/clang/cmake/modules/AddClang.cmake
+--- a/clang/cmake/modules/AddClang.cmake	2026-06-01 02:23:32
++++ b/clang/cmake/modules/AddClang.cmake	2026-11-14 16:51:00
+@@ -136,7 +136,8 @@
+           ${export_to_clangtargets}
+           LIBRARY DESTINATION lib${LLVM_LIBDIR_SUFFIX}
+           ARCHIVE DESTINATION lib${LLVM_LIBDIR_SUFFIX}
+-          RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
++          RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
++          BUNDLE DESTINATION "${CMAKE_INSTALL_BINDIR}")
+ 
+         if (NOT LLVM_ENABLE_IDE)
+           add_llvm_install_targets(install-${lib}
+@@ -184,6 +185,8 @@
+       install(TARGETS ${name}
+         ${export_to_clangtargets}
+         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
++        COMPONENT ${name}
++        BUNDLE DESTINATION "${CMAKE_INSTALL_BINDIR}"
+         COMPONENT ${name})
+ 
+       if (LLVM_ENABLE_PDB)
+diff -ruN a/clang/tools/c-index-test/CMakeLists.txt b/clang/tools/c-index-test/CMakeLists.txt
+--- a/clang/tools/c-index-test/CMakeLists.txt	2026-06-01 02:23:32
++++ b/clang/tools/c-index-test/CMakeLists.txt	2026-11-14 16:51:00
+@@ -54,6 +54,7 @@
+ 
+   install(TARGETS c-index-test
+     RUNTIME DESTINATION "${INSTALL_DESTINATION}"
++    BUNDLE DESTINATION "${INSTALL_DESTINATION}"
+     COMPONENT c-index-test)
+ 
+   if (NOT LLVM_ENABLE_IDE)
+diff -ruN a/clang-tools-extra/modularize/CMakeLists.txt b/clang-tools-extra/modularize/CMakeLists.txt
+--- a/clang-tools-extra/modularize/CMakeLists.txt	2026-06-01 02:23:32
++++ b/clang-tools-extra/modularize/CMakeLists.txt	2026-11-14 16:51:00
+@@ -29,4 +29,6 @@
+ 
+ install(TARGETS modularize
+         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
++        COMPONENT clang-extras
++        BUNDLE DESTINATION "${CMAKE_INSTALL_BINDIR}"
+         COMPONENT clang-extras)
+diff -ruN a/llvm/cmake/modules/AddLLVM.cmake b/llvm/cmake/modules/AddLLVM.cmake
+--- a/llvm/cmake/modules/AddLLVM.cmake	2026-06-01 02:23:32
++++ b/llvm/cmake/modules/AddLLVM.cmake	2026-11-14 16:51:11
+@@ -308,7 +308,7 @@
+           set_property(TARGET ${target_name} APPEND_STRING PROPERTY
+                        LINK_FLAGS " -Wl,-z,discard-unused=sections")
+         endif()
+-      elseif(NOT MSVC AND NOT CMAKE_SYSTEM_NAME MATCHES "AIX|OS390")
++      elseif(NOT MSVC AND NOT CMAKE_SYSTEM_NAME MATCHES "AIX|OS390|iOS")
+         # TODO Revisit this later on z/OS.
+         set_property(TARGET ${target_name} APPEND_STRING PROPERTY
+                      LINK_FLAGS " -Wl,--gc-sections")
+@@ -957,7 +957,8 @@
+               ${export_to_llvmexports}
+               LIBRARY DESTINATION lib${LLVM_LIBDIR_SUFFIX} COMPONENT ${name}
+               ARCHIVE DESTINATION lib${LLVM_LIBDIR_SUFFIX} COMPONENT ${name}
+-              RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT ${name})
++              RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT ${name}
++              BUNDLE DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT ${name})
+ 
+       if (NOT LLVM_ENABLE_IDE)
+         add_llvm_install_targets(install-${name}
+@@ -1487,6 +1488,8 @@
+         install(TARGETS ${name}
+                 ${export_to_llvmexports}
+                 RUNTIME DESTINATION ${${project}_TOOLS_INSTALL_DIR}
++                COMPONENT ${name}
++                BUNDLE DESTINATION ${${project}_TOOLS_INSTALL_DIR}
+                 COMPONENT ${name})
+         if (LLVM_ENABLE_PDB)
+           install(FILES $<TARGET_PDB_FILE:${name}> 
+@@ -1522,7 +1525,9 @@
+   endif()
+   add_llvm_executable(${name} EXPORT_SYMBOLS ${ARGN})
+   if( LLVM_BUILD_EXAMPLES )
+-    install(TARGETS ${name} RUNTIME DESTINATION "${LLVM_EXAMPLES_INSTALL_DIR}")
++    install(TARGETS ${name}
++            RUNTIME DESTINATION "${LLVM_EXAMPLES_INSTALL_DIR}"
++            BUNDLE DESTINATION "${LLVM_EXAMPLES_INSTALL_DIR}")
+     if (LLVM_ENABLE_PDB)
+       install(FILES $<TARGET_PDB_FILE:${name}> 
+               DESTINATION "${LLVM_EXAMPLES_INSTALL_DIR}" COMPONENT ${name} 
+@@ -1561,6 +1566,8 @@
+       install(TARGETS ${name}
+               ${export_to_llvmexports}
+               RUNTIME DESTINATION ${LLVM_UTILS_INSTALL_DIR}
++              COMPONENT ${name}
++              BUNDLE DESTINATION ${LLVM_UTILS_INSTALL_DIR}
+               COMPONENT ${name})
+       if (LLVM_ENABLE_PDB)
+         install(FILES $<TARGET_PDB_FILE:${name}> 
+diff -ruN a/llvm/cmake/modules/HandleLLVMOptions.cmake b/llvm/cmake/modules/HandleLLVMOptions.cmake
+--- a/llvm/cmake/modules/HandleLLVMOptions.cmake	2026-06-01 02:23:32
++++ b/llvm/cmake/modules/HandleLLVMOptions.cmake	2026-11-14 16:51:00
+@@ -326,7 +326,7 @@
+ 
+ # Pass -Wl,-z,defs. This makes sure all symbols are defined. Otherwise a DSO
+ # build might work on ELF but fail on MachO/COFF.
+-if(NOT (CMAKE_SYSTEM_NAME MATCHES "Darwin|FreeBSD|OpenBSD|DragonFly|AIX|OS390|Emscripten" OR
++if(NOT (CMAKE_SYSTEM_NAME MATCHES "Darwin|FreeBSD|OpenBSD|DragonFly|AIX|OS390|Emscripten|iOS" OR
+         WIN32 OR CYGWIN) AND
+    NOT LLVM_USE_SANITIZER)
+   set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,defs")
+diff -ruN a/llvm/cmake/modules/TableGen.cmake b/llvm/cmake/modules/TableGen.cmake
+--- a/llvm/cmake/modules/TableGen.cmake	2026-06-01 02:23:32
++++ b/llvm/cmake/modules/TableGen.cmake	2026-11-14 16:51:00
+@@ -244,7 +244,8 @@
+     install(TARGETS ${target}
+             ${export_arg}
+             COMPONENT ${target}
+-            RUNTIME DESTINATION "${ADD_TABLEGEN_DESTINATION}")
++            RUNTIME DESTINATION "${ADD_TABLEGEN_DESTINATION}"
++            BUNDLE DESTINATION "${ADD_TABLEGEN_DESTINATION}")
+     if(NOT LLVM_ENABLE_IDE)
+       add_llvm_install_targets("install-${target}"
+                                DEPENDS ${target}
+diff -ruN a/llvm/lib/Support/Unix/Path.inc b/llvm/lib/Support/Unix/Path.inc
+--- a/llvm/lib/Support/Unix/Path.inc	2026-06-01 02:23:32
++++ b/llvm/lib/Support/Unix/Path.inc	2026-11-14 16:51:00
+@@ -1579,7 +1579,9 @@
+ std::error_code copy_file(const Twine &From, const Twine &To) {
+   std::string FromS = From.str();
+   std::string ToS = To.str();
+-#if __has_builtin(__builtin_available)
++  // BLENDER: This optimization makes LLVM not build on older Xcode versions,
++  // just disable until everyone has new enough Xcode versions.
++#if 0
+   if (__builtin_available(macos 10.12, *)) {
+     // Optimistically try to use clonefile() and handle errors, rather than
+     // calling stat() to see if it'll work.
+diff -ruN a/llvm/test/CMakeLists.txt b/llvm/test/CMakeLists.txt
+--- a/llvm/test/CMakeLists.txt	2026-06-01 02:23:32
++++ b/llvm/test/CMakeLists.txt	2026-11-14 16:51:11
+@@ -70,7 +70,7 @@
+ 
+ set(LLVM_TEST_DEPENDS
+   ${LLVM_TEST_DEPENDS_COMMON}
+-  BugpointPasses
++  #BugpointPasses
+   LLVMWindowsDriver
+   bugpoint
+   llc
+diff -ruN a/llvm/tools/bugpoint-passes/CMakeLists.txt b/llvm/tools/bugpoint-passes/CMakeLists.txt
+--- a/llvm/tools/bugpoint-passes/CMakeLists.txt	2026-06-01 02:23:32
++++ b/llvm/tools/bugpoint-passes/CMakeLists.txt	2026-11-14 16:51:00
+@@ -9,10 +9,3 @@
+   set(LLVM_LINK_COMPONENTS Core Support)
+ endif()
+ 
+-add_llvm_library( BugpointPasses MODULE BUILDTREE_ONLY
+-  TestPasses.cpp
+-
+-  DEPENDS
+-  intrinsics_gen
+-  bugpoint
+-  )

@@ -44,6 +44,10 @@ template<> struct gpu::AttrType<StickBoneFlag> {
 
 namespace draw::overlay {
 
+/** iPad phase 8 viewport cuts turned off (`Documents/p8_off_<n>` "on"), for A/B tests. */
+bool phase8_off();
+
+
 struct BoneInstanceData {
   /* Keep sync with bone instance vertex format (OVERLAY_InstanceFormats) */
   union {
@@ -162,6 +166,11 @@ struct State {
   /** Should text draw in this mode? */
   bool show_text = false;
   bool hide_overlays = false;
+  /**
+   * SHARiT: the sculpt renderer drew this frame (#sharit_sculpt): the grid draws straight into the
+   * output, and the line buffers' resolve is skipped when nothing else drew into them.
+   */
+  bool sharit_grid_direct = false;
   bool xray_enabled = false;
   bool xray_enabled_and_not_wire = false;
   /** Can be true even if X-ray Alpha is 1.0. */
@@ -454,6 +463,7 @@ class ShaderModule {
  public:
   /** Shaders */
   StaticShader anti_aliasing = {"overlay_antialiasing_pipeline"};
+
   StaticShader armature_degrees_of_freedom = shader_clippable("overlay_armature_dof");
   StaticShader attribute_viewer_mesh = shader_clippable("overlay_viewer_attribute_mesh");
   StaticShader attribute_viewer_pointcloud = shader_clippable(
@@ -462,12 +472,16 @@ class ShaderModule {
   StaticShader attribute_viewer_curve = shader_clippable("overlay_viewer_attribute_curve");
   StaticShader attribute_viewer_curves = shader_clippable("overlay_viewer_attribute_curves");
   StaticShader background_fill = {"overlay_background"};
+  /** iPad: the fill on the freshly cleared output, without blending (`Background::mergeable`). */
+  StaticShader background_fill_cleared = {"overlay_background_cleared"};
   StaticShader background_clip_bound = {"overlay_clipbound"};
   StaticShader curve_edit_points = shader_clippable("overlay_edit_curves_point");
   StaticShader curve_edit_line = shader_clippable("overlay_edit_particle_strand");
   StaticShader curve_edit_handles = shader_clippable("overlay_edit_curves_handle");
   StaticShader facing = shader_clippable("overlay_facing");
   StaticShader grid = {"overlay_grid_next"};
+  /** SHARiT sculpt renderer frames (`State::sharit_grid_direct`). */
+  StaticShader grid_smooth = {"overlay_grid_next_smooth"};
   StaticShader grid_background = {"overlay_grid_background"};
   StaticShader grid_grease_pencil = shader_clippable("overlay_gpencil_canvas");
   StaticShader grid_image = {"overlay_grid_image"};
@@ -514,6 +528,7 @@ class ShaderModule {
   StaticShader sculpt_curves = shader_clippable("overlay_sculpt_curves_selection");
   StaticShader sculpt_curves_cage = shader_clippable("overlay_sculpt_curves_cage");
   StaticShader sculpt_mesh = shader_clippable("overlay_sculpt_mask");
+  StaticShader sculpt_mesh_tris = shader_clippable("overlay_sculpt_mask_tris");
   StaticShader uniform_color = shader_clippable("overlay_uniform_color");
   StaticShader uv_analysis_stretch_angle = {"overlay_edit_uv_stretching_angle"};
   StaticShader uv_analysis_stretch_area = {"overlay_edit_uv_stretching_area"};
@@ -714,6 +729,7 @@ struct Resources : public select::SelectMap {
     shaders->attribute_viewer_mesh.ensure_compile_async();
     shaders->attribute_viewer_pointcloud.ensure_compile_async();
     shaders->background_fill.ensure_compile_async();
+    shaders->background_fill_cleared.ensure_compile_async();
     shaders->curve_edit_handles.ensure_compile_async();
     shaders->curve_edit_line.ensure_compile_async();
     shaders->curve_edit_points.ensure_compile_async();

@@ -1,0 +1,264 @@
+{
+  "root": "object",
+  "sections": [
+    {
+      "id": "VIEW3D_PT_active_tool_duplicate",
+      "title": "Active Tool",
+      "closed": false,
+      "hide_header": true,
+      "data": "scene.tool_settings",
+      "rows": [
+        {
+          "label": "@tool",
+          "tool_icon": true
+        },
+        {
+          "separator": true
+        },
+        {
+          "prop": "tool_op:VIEW3D_OT_select_box.mode",
+          "text": "-",
+          "expand": true,
+          "when": "tool == 'builtin.select_box'"
+        },
+        {
+          "prop": "tool_op:VIEW3D_OT_select_circle.mode",
+          "text": "-",
+          "expand": true,
+          "when": "tool == 'builtin.select_circle'"
+        },
+        {
+          "prop": "tool_op:VIEW3D_OT_select_circle.radius",
+          "when": "tool == 'builtin.select_circle'"
+        },
+        {
+          "prop": "tool_op:VIEW3D_OT_select_lasso.mode",
+          "text": "-",
+          "expand": true,
+          "when": "tool == 'builtin.select_lasso'"
+        }
+      ],
+      "children": [
+        {
+          "id": "VIEW3D_PT_active_tool_duplicate_annotation",
+          "title": "",
+          "hide_header": true,
+          "data": "py:C.active_annotation_layer",
+          "data_type": "AnnotationLayer",
+          "from": "space_toolsystem_toolbar.py:188",
+          "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'}",
+          "rows": [
+            {
+              "prop": "color",
+              "text": "Annotation"
+            },
+            {
+              "prop": "scene.annotation.layers.active_note",
+              "text": "-"
+            }
+          ]
+        },
+        {
+          "id": "VIEW3D_PT_active_tool_duplicate_rest",
+          "title": "",
+          "hide_header": true,
+          "rows": [
+            {
+              "prop": "annotation_stroke_placement_view3d",
+              "text": "Placement",
+              "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'}"
+            },
+            {
+              "prop": "use_annotation_stroke_endpoints",
+              "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'} and annotation_stroke_placement_view3d == 'SURFACE'"
+            },
+            {
+              "prop": "use_annotation_project_only_selected",
+              "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'} and annotation_stroke_placement_view3d == 'SURFACE'"
+            },
+            {
+              "prop": "tool_op:GPENCIL_OT_annotate.arrowstyle_start",
+              "text": "Style Start",
+              "when": "tool == 'builtin.annotate_line'"
+            },
+            {
+              "prop": "tool_op:GPENCIL_OT_annotate.arrowstyle_end",
+              "text": "End",
+              "when": "tool == 'builtin.annotate_line'"
+            },
+            {
+              "prop": "tool_op:GPENCIL_OT_annotate.use_stabilizer",
+              "text": "Stabilize Stroke",
+              "when": "tool == 'builtin.annotate'"
+            },
+            {
+              "prop": "tool_op:GPENCIL_OT_annotate.stabilizer_radius",
+              "text": "Radius",
+              "slider": true,
+              "when": "tool == 'builtin.annotate'",
+              "active": "tool_op:GPENCIL_OT_annotate.use_stabilizer"
+            },
+            {
+              "prop": "tool_op:GPENCIL_OT_annotate.stabilizer_factor",
+              "text": "Factor",
+              "slider": true,
+              "when": "tool == 'builtin.annotate'",
+              "active": "tool_op:GPENCIL_OT_annotate.use_stabilizer"
+            },
+            {
+              "prop": "preferences.edit.grease_pencil_eraser_radius",
+              "text": "Radius",
+              "when": "tool == 'builtin.annotate_eraser'"
+            },
+            {
+              "prop": "workspace_tool_type",
+              "text": "-",
+              "expand": true,
+              "heading": "Drag",
+              "when": "tool_fallback and tool != tool_fallback"
+            },
+            {
+              "operator": "wm.tool_set_by_id",
+              "text": "Tweak",
+              "props": {
+                "name": "builtin.select",
+                "as_fallback": true,
+                "space_type": "VIEW_3D"
+              },
+              "when": "tool_fallback and tool != tool_fallback"
+            },
+            {
+              "operator": "wm.tool_set_by_id",
+              "text": "Select Box",
+              "props": {
+                "name": "builtin.select_box",
+                "as_fallback": true,
+                "space_type": "VIEW_3D"
+              },
+              "when": "tool_fallback and tool != tool_fallback"
+            },
+            {
+              "operator": "wm.tool_set_by_id",
+              "text": "Select Circle",
+              "props": {
+                "name": "builtin.select_circle",
+                "as_fallback": true,
+                "space_type": "VIEW_3D"
+              },
+              "when": "tool_fallback and tool != tool_fallback"
+            },
+            {
+              "operator": "wm.tool_set_by_id",
+              "text": "Select Lasso",
+              "props": {
+                "name": "builtin.select_lasso",
+                "as_fallback": true,
+                "space_type": "VIEW_3D"
+              },
+              "when": "tool_fallback and tool != tool_fallback"
+            },
+            {
+              "separator": true,
+              "when": "tool_fallback and tool != tool_fallback and workspace_tool_type == 'FALLBACK' and tool_fallback in {'builtin.select_box', 'builtin.select_circle', 'builtin.select_lasso'}"
+            },
+            {
+              "prop": "tool_op:VIEW3D_OT_select_box.mode",
+              "text": "-",
+              "expand": true,
+              "when": "tool_fallback and tool != tool_fallback and workspace_tool_type == 'FALLBACK' and tool_fallback == 'builtin.select_box'"
+            },
+            {
+              "prop": "tool_op:VIEW3D_OT_select_circle.mode",
+              "text": "-",
+              "expand": true,
+              "when": "tool_fallback and tool != tool_fallback and workspace_tool_type == 'FALLBACK' and tool_fallback == 'builtin.select_circle'"
+            },
+            {
+              "prop": "tool_op:VIEW3D_OT_select_circle.radius",
+              "when": "tool_fallback and tool != tool_fallback and workspace_tool_type == 'FALLBACK' and tool_fallback == 'builtin.select_circle'"
+            },
+            {
+              "prop": "tool_op:VIEW3D_OT_select_lasso.mode",
+              "text": "-",
+              "expand": true,
+              "when": "tool_fallback and tool != tool_fallback and workspace_tool_type == 'FALLBACK' and tool_fallback == 'builtin.select_lasso'"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "VIEW3D_PT_tools_vertexpaint_symmetry",
+      "title": "Symmetry",
+      "closed": true,
+      "rows": [
+        {
+          "prop": "use_mesh_mirror_x",
+          "with": [
+            "use_mesh_mirror_y",
+            "use_mesh_mirror_z"
+          ],
+          "labels": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "text": "Mirror"
+        },
+        {
+          "prop": "data.radial_symmetry",
+          "text": "Radial"
+        }
+      ]
+    },
+    {
+      "id": "WORKSPACE_PT_main",
+      "title": "Workspace",
+      "closed": true,
+      "data": "workspace",
+      "rows": [
+        {
+          "prop": "use_pin_scene"
+        },
+        {
+          "prop": "object_mode",
+          "text": "Mode"
+        },
+        {
+          "prop": "sequencer_scene"
+        },
+        {
+          "prop": "use_scene_time_sync"
+        }
+      ],
+      "children": [
+        {
+          "id": "WORKSPACE_PT_addons",
+          "title": "Filter Add-ons",
+          "closed": false,
+          "header_prop": "use_filter_by_owner",
+          "rows": []
+        },
+        {
+          "id": "WORKSPACE_PT_custom_props",
+          "title": "Custom Properties",
+          "closed": true,
+          "when": "workspace",
+          "rows": [
+            {
+              "operator": "wm.properties_add",
+              "text": "New",
+              "icon": "ADD",
+              "props": {
+                "data_path": "workspace"
+              }
+            },
+            {
+              "auto": "custom"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

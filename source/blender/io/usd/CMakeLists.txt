@@ -69,6 +69,7 @@ set(SRC
   intern/usd_hierarchy_iterator.cc
   intern/usd_hook.cc
   intern/usd_instancing_utils.cc
+  intern/usd_plugins.cc
   intern/usd_light_convert.cc
   intern/usd_mesh_utils.cc
   intern/usd_utils.cc
@@ -93,6 +94,7 @@ set(SRC
   intern/usd_reader_domelight.cc
   intern/usd_reader_geom.cc
   intern/usd_reader_instance.cc
+  intern/usd_reader_instance_group.cc
   intern/usd_reader_light.cc
   intern/usd_reader_material.cc
   intern/usd_reader_mesh.cc
@@ -149,6 +151,7 @@ set(SRC
   intern/usd_reader_domelight.hh
   intern/usd_reader_geom.hh
   intern/usd_reader_instance.hh
+  intern/usd_reader_instance_group.hh
   intern/usd_reader_light.hh
   intern/usd_reader_material.hh
   intern/usd_reader_mesh.hh

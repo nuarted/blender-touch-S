@@ -40,6 +40,9 @@
 
 #include "ED_datafiles.h"
 #include "ED_screen.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_dialogs.hh" /* SHARiT (Touch): the splash as a native welcome sheet. */
+#endif
 
 #include "RNA_access.hh"
 
@@ -634,6 +637,14 @@ static wmOperatorStatus wm_splash_invoke(bContext *C,
                                          wmOperator * /*op*/,
                                          const wmEvent * /*event*/)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (Touch): a native welcome sheet stands in for the splash (the same choices: the new
+   * file templates, recent files, Open, Recover Last Session), each run through Blender's own
+   * operators. False in every other interface: the splash below. */
+  if (ed::sharit::splash_native(C)) {
+    return OPERATOR_FINISHED;
+  }
+#endif
   /* Touch: opted out of the menu scale. The splash is a fixed-proportion image whose width is
    * already clamped to the window but whose height is not, so extra scale does not make it easier
    * to read -- it pushes the artwork off the top and bottom of a landscape phone. The About box
@@ -684,12 +695,13 @@ static ui::Block *wm_block_about_create(bContext *C, ARegion *region, void * /*a
                                         0,
                                         style);
 
-/* Blender logo. */
+/* -=S=-: the S mark in its own orange is the heading (it replaces Blender's logo, a Blender
+ * Foundation trademark, and the name's text line below it). */
 #ifndef WITH_HEADLESS
-  constexpr bool show_color = false;
+  constexpr bool show_color = true;
   const float size = 0.2f * dialog_width;
 
-  ImBuf *ibuf = ui::svg_icon_bitmap(ICON_BLENDER_LOGO_LARGE, size, show_color);
+  ImBuf *ibuf = ui::svg_icon_bitmap(ICON_SHARIT_MARK, size, show_color);
 
   if (ibuf) {
     const bTheme *btheme = ui::theme::theme_get();
@@ -743,9 +755,9 @@ static wmOperatorStatus wm_splash_about_invoke(bContext *C,
 
 void WM_OT_splash_about(wmOperatorType *ot)
 {
-  ot->name = "About Blender";
+  ot->name = "About -=S=-";
   ot->idname = "WM_OT_splash_about";
-  ot->description = "Open a window with information about Blender";
+  ot->description = "Open a window with information about this app";
 
   ot->invoke = wm_splash_about_invoke;
   ot->poll = WM_operator_winactive;

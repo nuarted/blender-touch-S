@@ -20,9 +20,17 @@ namespace blender {
 
 using namespace blender::gpu;
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* iOS development: named encoders and debug groups for GPU traces (`mtl_ios_shader_stats.mm`). */
+extern "C" bool GPU_ios_labels_enabled();
+#  define DEBUG_GROUPS_ON() ((G.debug & G_DEBUG_GPU) || G.profile_gpu || GPU_ios_labels_enabled())
+#else
+#  define DEBUG_GROUPS_ON() ((G.debug & G_DEBUG_GPU) || G.profile_gpu)
+#endif
+
 void GPU_debug_group_begin(const char *name)
 {
-  if (!(G.debug & G_DEBUG_GPU) && !G.profile_gpu) {
+  if (!DEBUG_GROUPS_ON()) {
     return;
   }
   Context *ctx = Context::get();
@@ -33,10 +41,14 @@ void GPU_debug_group_begin(const char *name)
 
 void GPU_debug_group_end()
 {
-  if (!(G.debug & G_DEBUG_GPU) && !G.profile_gpu) {
+  if (!DEBUG_GROUPS_ON()) {
     return;
   }
   Context *ctx = Context::get();
+  if (ctx->debug_stack.is_empty()) {
+    /* The groups were turned on between a begin and this end (iOS label switch). */
+    return;
+  }
   ctx->debug_stack.pop_last();
   ctx->debug_group_end();
 }

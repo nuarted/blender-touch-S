@@ -1,0 +1,39 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_normal_map.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeNormalMap_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "space",
+          "text": "-"
+        },
+        {
+          "prop": "convention",
+          "text": "-"
+        },
+        {
+          "prop": "base",
+          "text": "-",
+          "when": "space == 'TANGENT'"
+        },
+        {
+          "prop": "uv_map",
+          "text": "-",
+          "icon": "GROUP_UVS",
+          "search": "object.data.uv_layers",
+          "when": "space == 'TANGENT' and object and object.type == 'MESH'"
+        },
+        {
+          "prop": "uv_map",
+          "text": "-",
+          "when": "space == 'TANGENT' and (not object or object.type != 'MESH')"
+        }
+      ]
+    }
+  ]
+}

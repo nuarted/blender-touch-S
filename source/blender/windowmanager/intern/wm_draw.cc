@@ -25,6 +25,7 @@
 
 #include "BLI_listbase.hh"
 #include "BLI_math_matrix_c.hh"
+#include "BLI_math_vector.hh"
 #include "BLI_math_vector_c.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_rect.hh"
@@ -54,6 +55,10 @@
 #include "GPU_matrix.hh"
 #include "GPU_state.hh"
 #include "GPU_texture.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "GPU_shader.hh"
+#  include "intern/gpu_shader_create_info.hh"
+#endif
 #include "GPU_viewport.hh"
 
 #include "PRF_profile.hh"
@@ -64,7 +69,12 @@
 #include "WM_toolsystem.hh"
 #include "WM_types.hh"
 #include "wm.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_frame.hh"
+#endif
 #include "wm_draw.hh"
+#include "wm_sharit_frame.hh"
+#include "wm_sharit_dock_glass.hh"
 #include "wm_event_system.hh"
 #include "wm_modifier_wheel.hh"
 #include "wm_surface.hh"
@@ -169,6 +179,14 @@ static void wm_paintcursor_draw(bContext *C, ScrArea *area, ARegion *region)
   }
 }
 
+void wm_draw_region_paint_cursors(bContext *C, ScrArea *area, ARegion *region)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  if (wm->runtime->paintcursors.first()) {
+    wm_paintcursor_draw(C, area, region);
+  }
+}
+
 /** \} */
 
 /* -------------------------------------------------------------------- */
@@ -222,6 +240,12 @@ static bool wm_software_cursor_needed_for_window(const wmWindow *win, GrabState 
     }
   }
   return false;
+}
+
+bool wm_draw_software_cursor_shown(wmWindow *win)
+{
+  GrabState grab_state;
+  return wm_software_cursor_needed() && wm_software_cursor_needed_for_window(win, &grab_state);
 }
 
 static bool wm_software_cursor_motion_test(const wmWindow *win)
@@ -952,6 +976,206 @@ void wm_draw_region_blend(ARegion *region, int view, bool blend)
   }
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* -------------------------------------------------------------------- */
+/** \name Liquid Glass (SHARiT)
+ *
+ * Menus, popovers and tooltips float over a blur of what is behind them, as Apple's Liquid
+ * Glass and system materials do. While one is open, the editors are drawn again into a
+ * quarter-size image and blurred by halving it a few times and scaling it back up (each step
+ * filters bilinearly). Each floating region is then drawn over that blur with a shader that lets
+ * the blur through only inside the region's own glass: pixels as opaque as the theme's menu
+ * background, not its soft shadow.
+ * \{ */
+
+static constexpr int GLASS_LEVELS = 6;
+static GPUOffScreen *g_glass_levels[GLASS_LEVELS] = {nullptr};
+static int2 g_glass_sizes[GLASS_LEVELS];
+
+static GPUOffScreen *glass_level(const int i, const int2 size)
+{
+  if (g_glass_levels[i] && g_glass_sizes[i] == size) {
+    return g_glass_levels[i];
+  }
+  if (g_glass_levels[i]) {
+    GPU_offscreen_free(g_glass_levels[i]);
+  }
+  char err[256];
+  g_glass_levels[i] = GPU_offscreen_create(size.x,
+                                           size.y,
+                                           false,
+                                           gpu::TextureFormat::UNORM_8_8_8_8,
+                                           GPU_TEXTURE_USAGE_SHADER_READ |
+                                               GPU_TEXTURE_USAGE_ATTACHMENT,
+                                           true,
+                                           err);
+  g_glass_sizes[i] = size;
+  if (g_glass_levels[i]) {
+    GPU_texture_filter_mode(GPU_offscreen_color_texture(g_glass_levels[i]), true);
+  }
+  return g_glass_levels[i];
+}
+
+/** Draw a whole texture over the whole of the bound target (the target's own size). */
+static void glass_draw_full(gpu::Texture *texture)
+{
+  GPU_matrix_push_projection();
+  GPU_matrix_push();
+  GPU_matrix_ortho_set(0.0f, 1.0f, 0.0f, 1.0f, -1.0f, 1.0f);
+  GPU_matrix_identity_set();
+  gpu::Shader *shader = GPU_shader_get_builtin_shader(GPU_SHADER_2D_IMAGE_RECT_COLOR);
+  GPU_shader_bind(shader);
+  const float rect[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+  GPU_shader_uniform_float_ex(shader, GPU_shader_get_uniform(shader, "rect_icon"), 4, 1, rect);
+  GPU_shader_uniform_float_ex(shader, GPU_shader_get_uniform(shader, "rect_geom"), 4, 1, rect);
+  GPU_shader_uniform_float_ex(shader,
+                              GPU_shader_get_builtin_uniform(shader, GPU_UNIFORM_COLOR),
+                              4,
+                              1,
+                              float4(1.0f));
+  GPU_texture_bind(texture, GPU_shader_get_sampler_binding(shader, "image"));
+  gpu::Batch *quad = GPU_batch_preset_quad();
+  GPU_batch_set_shader(quad, shader);
+  GPU_batch_draw(quad);
+  GPU_texture_unbind(texture);
+  GPU_matrix_pop();
+  GPU_matrix_pop_projection();
+}
+
+/** The blurred window behind floating regions, or null. Call with the window's viewport set. */
+static gpu::Texture *glass_backdrop(wmWindow *win, bScreen *screen)
+{
+  const int2 win_size = WM_window_native_pixel_size(win);
+  if (win_size.x < 64 || win_size.y < 64) {
+    return nullptr;
+  }
+  /* Sizes: 1/4, 1/8, 1/16, 1/32 going down, then 1/16 and 1/8 coming back up. */
+  const int divisors[GLASS_LEVELS] = {4, 8, 16, 32, 16, 8};
+  for (int i = 0; i < GLASS_LEVELS; i++) {
+    if (!glass_level(i, math::max(win_size / divisors[i], int2(2)))) {
+      return nullptr;
+    }
+  }
+
+  /* The editors, as the window shows them. */
+  GPU_offscreen_bind(g_glass_levels[0], true);
+  GPU_clear_color(0.0f, 0.0f, 0.0f, 1.0f);
+  GPU_matrix_push_projection();
+  GPU_matrix_push();
+  GPU_matrix_ortho_set(0.0f, float(win_size.x), 0.0f, float(win_size.y), -1.0f, 1.0f);
+  GPU_matrix_identity_set();
+  ED_screen_areas_iter (win, screen, area) {
+    for (ARegion &region : area->regionbase) {
+      if (region.runtime->visible && !region.overlap) {
+        wm_draw_region_blend(&region, 0, false);
+      }
+    }
+  }
+  ED_screen_areas_iter (win, screen, area) {
+    for (ARegion &region : area->regionbase) {
+      if (region.runtime->visible && region.overlap) {
+        wm_draw_region_blend(&region, 0, true);
+      }
+    }
+  }
+  GPU_matrix_pop();
+  GPU_matrix_pop_projection();
+  GPU_offscreen_unbind(g_glass_levels[0], true);
+
+  /* Down and back up: each step averages with bilinear filtering. */
+  for (int i = 1; i < GLASS_LEVELS; i++) {
+    GPU_offscreen_bind(g_glass_levels[i], true);
+    glass_draw_full(GPU_offscreen_color_texture(g_glass_levels[i - 1]));
+    GPU_offscreen_unbind(g_glass_levels[i], true);
+  }
+  wmWindowViewport(win);
+  return GPU_offscreen_color_texture(g_glass_levels[GLASS_LEVELS - 1]);
+}
+
+static gpu::Shader *glass_shader()
+{
+  static gpu::Shader *shader = nullptr;
+  static bool tried = false;
+  if (tried) {
+    return shader;
+  }
+  tried = true;
+  using namespace gpu::shader;
+  StageInterfaceInfo iface("sharit_glass_iface", "");
+  iface.smooth(Type::float2_t, "uv");
+  iface.smooth(Type::float2_t, "blur_uv");
+  ShaderCreateInfo info("sharit_glass");
+  info.vertex_in(0, Type::float2_t, "pos");
+  info.vertex_out(iface);
+  info.fragment_out(0, Type::float4_t, "fragColor");
+  info.push_constant(Type::float4_t, "rect_geom");
+  info.push_constant(Type::float2_t, "win_size");
+  info.push_constant(Type::float_t, "alpha");
+  info.sampler(0, ImageType::Float2D, "image");
+  info.sampler(1, ImageType::Float2D, "blur_image");
+  info.vertex_source_generated =
+      "void main()\n"
+      "{\n"
+      "  uv = pos;\n"
+      "  vec2 p = mix(rect_geom.xy, rect_geom.zw, pos);\n"
+      "  blur_uv = p / win_size;\n"
+      "  gl_Position = vec4(blur_uv * 2.0 - 1.0, 0.0, 1.0);\n"
+      "}\n";
+  /* Liquid Glass lets the content through brighter and more saturated (vibrancy). */
+  info.fragment_source_generated =
+      "void main()\n"
+      "{\n"
+      "  vec4 glass = texture(image, uv);\n"
+      "  vec3 blur = texture(blur_image, blur_uv).rgb;\n"
+      "  float luma = dot(blur, vec3(0.2126, 0.7152, 0.0722));\n"
+      "  blur = clamp(mix(vec3(luma), blur, 1.35) * 1.08 + 0.02, 0.0, 1.0);\n"
+      "  float mask = smoothstep(0.52, 0.66, glass.a);\n"
+      "  vec4 under = vec4(blur, 1.0) * (mask * (1.0 - glass.a));\n"
+      "  fragColor = (glass + under) * alpha;\n"
+      "}\n";
+  shader = GPU_shader_create_from_info_python(reinterpret_cast<const GPUShaderCreateInfo *>(&info));
+  return shader;
+}
+
+/** A floating region over the blur (#wm_draw_region_blend otherwise). */
+static void glass_draw_region(ARegion *region, gpu::Texture *blur, const int2 win_size)
+{
+  gpu::Shader *shader = glass_shader();
+  if (shader == nullptr || blur == nullptr || !region->runtime->draw_buffer) {
+    wm_draw_region_blend(region, 0, true);
+    return;
+  }
+  const float alpha = ED_region_blend_alpha(region);
+  if (alpha <= 0.0f) {
+    return;
+  }
+  rcti rect_geo = region->winrct;
+  ED_region_blend_rect(region, &rect_geo);
+  const float rectg[4] = {float(rect_geo.xmin),
+                          float(rect_geo.ymin),
+                          float(rect_geo.xmax + 1),
+                          float(rect_geo.ymax + 1)};
+  const float size[2] = {float(win_size.x), float(win_size.y)};
+  gpu::Texture *texture = wm_draw_region_texture(region, 0);
+
+  GPU_blend(GPU_BLEND_ALPHA_PREMULT);
+  GPU_shader_bind(shader);
+  GPU_shader_uniform_4fv(shader, "rect_geom", rectg);
+  GPU_shader_uniform_2fv(shader, "win_size", size);
+  GPU_shader_uniform_1f(shader, "alpha", alpha);
+  GPU_texture_bind(texture, GPU_shader_get_sampler_binding(shader, "image"));
+  GPU_texture_bind(blur, GPU_shader_get_sampler_binding(shader, "blur_image"));
+  gpu::Batch *quad = GPU_batch_preset_quad();
+  GPU_batch_set_shader(quad, shader);
+  GPU_batch_draw(quad);
+  GPU_texture_unbind(blur);
+  GPU_texture_unbind(texture);
+  GPU_blend(GPU_BLEND_NONE);
+}
+
+/** \} */
+#endif
+
 GPUViewport *WM_draw_region_get_viewport(ARegion *region)
 {
   if (!region->runtime->draw_buffer) {
@@ -1160,6 +1384,19 @@ static void wm_draw_window_onscreen(bContext *C, wmWindow *win, int view)
 
   GPU_debug_group_begin("Window Redraw");
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* The blur behind floating regions, made before anything is drawn into the window: switching
+   * render targets halfway through the window would lose what was drawn (tile memory). */
+  gpu::Texture *glass_blur = nullptr;
+  for (ARegion &region : screen->regionbase) {
+    if (region.runtime->visible && region.runtime->draw_buffer) {
+      glass_blur = glass_backdrop(win, screen);
+      break;
+    }
+  }
+  const int2 glass_win_size = WM_window_native_pixel_size(win);
+#endif
+
   /* Draw into the window frame-buffer, in full window coordinates. */
   wmWindowViewport(win);
 
@@ -1174,6 +1411,11 @@ static void wm_draw_window_onscreen(bContext *C, wmWindow *win, int view)
 
   /* Blit non-overlapping area regions. */
   ED_screen_areas_iter (win, screen, area) {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    if (ed::sharit::frame_area_rounded(area)) {
+      continue; /* SHARiT Classic Touch: the dock and drawer, rounded (see below). */
+    }
+#endif
     for (ARegion &region : area->regionbase) {
       if (!region.runtime->visible) {
         continue;
@@ -1185,6 +1427,19 @@ static void wm_draw_window_onscreen(bContext *C, wmWindow *win, int view)
       }
     }
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT Classic Touch: the dock as glass (its own file); else blitted as before. */
+  const bool sharit_dock_glass = wm_sharit_dock_glass_draw(win, screen);
+  ED_screen_areas_iter (win, screen, area) {
+    if (!sharit_dock_glass && ed::sharit::frame_area_rounded(area)) {
+      for (ARegion &region : area->regionbase) {
+        if (region.runtime->visible && !region.overlap) {
+          wm_draw_region_blit(&region, view);
+        }
+      }
+    }
+  }
+#endif
 
   /* Draw overlays and paint cursors. */
   ED_screen_areas_iter (win, screen, area) {
@@ -1246,6 +1501,12 @@ static void wm_draw_window_onscreen(bContext *C, wmWindow *win, int view)
     if (!region.runtime->visible) {
       continue;
     }
+#ifdef WITH_APPLE_CROSSPLATFORM
+    if (glass_blur) {
+      glass_draw_region(&region, glass_blur, glass_win_size);
+      continue;
+    }
+#endif
     wm_draw_region_blend(&region, 0, true);
   }
 
@@ -1414,6 +1675,13 @@ uint8_t *WM_window_pixels_read_from_frontbuffer(const wmWindowManager *wm,
    * In this case the thumbnail might not work and there are currently no better alternatives. */
   // BLI_assert(WM_capabilities_flag() & WM_CAPABILITY_GPU_FRONT_BUFFER_READ);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's frame drew this window straight into the drawable: the back buffer is stale. */
+  if (wm_sharit_frame_front_buffer_stale(win)) {
+    return nullptr;
+  }
+#endif
+
   /* WARNING: Reading from the front-buffer immediately after drawing may fail,
    * for a slower but more reliable version of this function
    * #WM_window_pixels_read_from_offscreen should be preferred.
@@ -1483,6 +1751,24 @@ void WM_window_pixels_read_sample_from_frontbuffer(const wmWindowManager *wm,
   }
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT's frame drew \a win's last frames straight into the drawable, so the regions' own
+ * buffers (which #wm_draw_window_onscreen copies) are stale: draw every region into them again
+ * with Blender's path first.
+ */
+static void wm_sharit_frame_refresh_region_buffers(bContext *C, wmWindow *win)
+{
+  if (!wm_sharit_frame_front_buffer_stale(win)) {
+    return;
+  }
+  wm_sharit_frame_window_tag_full_redraw(win);
+  GPU_context_begin_frame(static_cast<GPUContext *>(win->runtime->gpuctx));
+  wm_draw_window_offscreen(C, win, false);
+  GPU_context_end_frame(static_cast<GPUContext *>(win->runtime->gpuctx));
+}
+#endif
+
 uint8_t *WM_window_pixels_read_from_offscreen(bContext *C, wmWindow *win, int r_size[2])
 {
   /* NOTE(@ideasman42): There is a problem reading the windows front-buffer after redrawing
@@ -1516,6 +1802,9 @@ uint8_t *WM_window_pixels_read_from_offscreen(bContext *C, wmWindow *win, int r_
 
   const uint rect_len = win_size[0] * win_size[1];
   uint8_t *rect = MEM_new_array_uninitialized<uint8_t>(4 * rect_len, __func__);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  wm_sharit_frame_refresh_region_buffers(C, win);
+#endif
   GPU_offscreen_bind(offscreen, false);
   wm_draw_window_onscreen(C, win, -1);
   GPU_offscreen_unbind(offscreen, false);
@@ -1554,6 +1843,9 @@ bool WM_window_pixels_read_sample_from_offscreen(bContext *C,
   }
 
   float rect_pixel[4];
+#ifdef WITH_APPLE_CROSSPLATFORM
+  wm_sharit_frame_refresh_region_buffers(C, win);
+#endif
   GPU_offscreen_bind(offscreen, false);
   wm_draw_window_onscreen(C, win, -1);
   GPU_offscreen_unbind(offscreen, false);
@@ -1566,11 +1858,20 @@ bool WM_window_pixels_read_sample_from_offscreen(bContext *C,
 /**
  * Return true when the front-buffer can be read reliably.
  */
-static bool wm_window_pixels_read_use_frontbuffer()
+static bool wm_window_pixels_read_use_frontbuffer(const wmWindow *win)
 {
   if ((WM_capabilities_flag() & WM_CAPABILITY_GPU_FRONT_BUFFER_READ) == 0) {
     return false;
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's frame drew this window straight into the drawable: the back buffer is stale, so
+   * draw the window offscreen with Blender's path. */
+  if (wm_sharit_frame_front_buffer_stale(win)) {
+    return false;
+  }
+#else
+  UNUSED_VARS(win);
+#endif
   /* Not part of #WM_capabilities_flag as it depends on the GPU driver, not GHOST. */
   if (GPU_frontbuffer_read_workaround()) {
     return false;
@@ -1580,7 +1881,7 @@ static bool wm_window_pixels_read_use_frontbuffer()
 
 uint8_t *WM_window_pixels_read(bContext *C, wmWindow *win, int r_size[2])
 {
-  if (wm_window_pixels_read_use_frontbuffer()) {
+  if (wm_window_pixels_read_use_frontbuffer(win)) {
     return WM_window_pixels_read_from_frontbuffer(CTX_wm_manager(C), win, r_size);
   }
   return WM_window_pixels_read_from_offscreen(C, win, r_size);
@@ -1588,7 +1889,7 @@ uint8_t *WM_window_pixels_read(bContext *C, wmWindow *win, int r_size[2])
 
 bool WM_window_pixels_read_sample(bContext *C, wmWindow *win, const int pos[2], float r_col[3])
 {
-  if (wm_window_pixels_read_use_frontbuffer()) {
+  if (wm_window_pixels_read_use_frontbuffer(win)) {
     WM_window_pixels_read_sample_from_frontbuffer(CTX_wm_manager(C), win, pos, r_col);
     return true;
   }
@@ -1648,6 +1949,11 @@ static bool wm_draw_update_test_window(Main *bmain, bContext *C, wmWindow *win)
   if (screen->do_refresh) {
     return true;
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (ED_screen_ios_edges_animating()) {
+    return true;
+  }
+#endif
   if (screen->do_draw) {
     return true;
   }
@@ -1754,7 +2060,13 @@ void wm_draw_update(bContext *C)
       /* Notifiers for screen redraw. */
       ED_screen_ensure_updated(C, wm, &win);
 
-      wm_draw_window(C, &win);
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT's own frame (F2): the sculpt view in one pass straight into the drawable. */
+      if (!wm_sharit_frame_draw_window(C, &win))
+#endif
+      {
+        wm_draw_window(C, &win);
+      }
       wm_draw_update_clear_window(C, &win);
 
       wm_window_swap_buffer_release(&win);

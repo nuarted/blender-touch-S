@@ -149,6 +149,15 @@ void calc_grids_factors(const Depsgraph &depsgraph,
                         const bke::pbvh::GridsNode &node,
                         Span<int> grids,
                         MutableSpan<float> factors);
+/** #calc_grids_factors for the node's vertices `node_verts` (node vertex indices), `factors` in
+ * the same order. */
+void calc_grids_factors_sparse(const Depsgraph &depsgraph,
+                               const Object &object,
+                               const Cache &automasking,
+                               const bke::pbvh::GridsNode &node,
+                               Span<int> grids,
+                               Span<int> node_verts,
+                               MutableSpan<float> factors);
 inline void calc_grids_factors(const Depsgraph &depsgraph,
                                const Object &object,
                                const Cache *cache,

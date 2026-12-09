@@ -1,0 +1,43 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_simulation.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeSimulationInput_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [],
+      "children": [
+        {
+          "id": "simulation_state_items",
+          "title": "Simulation State",
+          "closed": false,
+          "data": "node.paired_output",
+          "rows": [
+            {
+              "list": "state_items",
+              "text": "-",
+              "active": "active_index",
+              "add": "node.simulation_zone_item_add",
+              "remove": "node.simulation_zone_item_remove",
+              "move": "node.simulation_zone_item_move",
+              "move_prop": "direction"
+            },
+            {
+              "prop": "active_item.socket_type",
+              "when": "active_item"
+            },
+            {
+              "prop": "active_item.attribute_domain",
+              "when": "active_item and active_item.socket_type in {'FLOAT', 'VECTOR', 'RGBA', 'BOOLEAN', 'INT', 'ROTATION', 'MATRIX'}"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "bake controls (Bake / Pack / Delete buttons, bake state, Bake Target, Custom Path, Custom Range, Data-Block References): they live on the nodes modifier bake found from the context object and the zone, and the operators need that modifier and bake id"
+  ]
+}

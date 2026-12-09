@@ -7,13 +7,21 @@
  */
 
 #include "BKE_subdiv_ccg.hh"
+#include "BKE_sculpt_timing.hh"
+
+#include <mutex>
+#include <optional>
 
 #include "MEM_guardedalloc.h"
 
+#include "BLI_array.hh"
 #include "BLI_enumerable_thread_specific.hh"
+#include "BLI_bit_span.hh"
 #include "BLI_index_mask.hh"
+#include "BLI_map.hh"
 #include "BLI_math_bits.hh"
 #include "BLI_math_geom_c.hh"
+#include "BLI_math_vector.hh"
 #include "BLI_math_vector_c.hh"
 #include "BLI_ordered_edge.hh"
 #include "BLI_set.hh"
@@ -23,6 +31,7 @@
 #include "BKE_ccg.hh"
 #include "BKE_mesh.hh"
 #include "BKE_subdiv.hh"
+#include "BKE_paint_bvh.hh"
 #include "BKE_subdiv_eval.hh"
 
 #ifdef WITH_OPENSUBDIV
@@ -30,6 +39,8 @@
 #endif
 
 namespace blender {
+
+SubdivCCGTileNormalsFn subdiv_ccg_gpu_tile_normals = nullptr;
 
 using namespace bke::subdiv;
 using namespace bke::ccg;
@@ -93,29 +104,6 @@ static void subdiv_ccg_alloc_elements(SubdivCCG &subdiv_ccg,
 /** \name Grids evaluation
  * \{ */
 
-static void subdiv_ccg_eval_grid_element_limit(Subdiv &subdiv,
-                                               SubdivCCG &subdiv_ccg,
-                                               const int ptex_face_index,
-                                               const float u,
-                                               const float v,
-                                               const int element)
-{
-  if (subdiv.displacement_evaluator != nullptr) {
-    subdiv_ccg.positions[element] = eval_final_point(&subdiv, ptex_face_index, u, v);
-  }
-  else if (!subdiv_ccg.normals.is_empty()) {
-    eval_limit_point_and_normal(&subdiv,
-                                ptex_face_index,
-                                u,
-                                v,
-                                subdiv_ccg.positions[element],
-                                subdiv_ccg.normals[element]);
-  }
-  else {
-    subdiv_ccg.positions[element] = eval_limit_point(&subdiv, ptex_face_index, u, v);
-  }
-}
-
 static void subdiv_ccg_eval_grid_element_mask(SubdivCCG &subdiv_ccg,
                                               SubdivCCGMaskEvaluator *mask_evaluator,
                                               const int ptex_face_index,
@@ -134,95 +122,93 @@ static void subdiv_ccg_eval_grid_element_mask(SubdivCCG &subdiv_ccg,
   }
 }
 
-static void subdiv_ccg_eval_grid_element(Subdiv &subdiv,
-                                         SubdivCCG &subdiv_ccg,
-                                         SubdivCCGMaskEvaluator *mask_evaluator,
-                                         const int ptex_face_index,
-                                         const float u,
-                                         const float v,
-                                         const int element)
+/** The limit surface location of a grid element (`x`, `y` in grid `corner` of a face). */
+static PatchPoint grid_element_patch_point(const SubdivCCG &subdiv_ccg,
+                                           const Span<int> face_ptex_offset,
+                                           const int face_index,
+                                           const int corner,
+                                           const int x,
+                                           const int y)
 {
-  subdiv_ccg_eval_grid_element_limit(subdiv, subdiv_ccg, ptex_face_index, u, v, element);
-  subdiv_ccg_eval_grid_element_mask(subdiv_ccg, mask_evaluator, ptex_face_index, u, v, element);
-}
-
-static void subdiv_ccg_eval_regular_grid(Subdiv &subdiv,
-                                         SubdivCCG &subdiv_ccg,
-                                         const Span<int> face_ptex_offset,
-                                         SubdivCCGMaskEvaluator *mask_evaluator,
-                                         const int face_index)
-{
-  const int ptex_face_index = face_ptex_offset[face_index];
-  const int grid_size = subdiv_ccg.grid_size;
-  const int grid_area = subdiv_ccg.grid_area;
-  const float grid_size_1_inv = 1.0f / (grid_size - 1);
-  const IndexRange face = subdiv_ccg.faces[face_index];
-  for (int corner = 0; corner < face.size(); corner++) {
-    const int grid_index = face.start() + corner;
-    const IndexRange range = grid_range(grid_area, grid_index);
-    for (int y = 0; y < grid_size; y++) {
-      const float grid_v = y * grid_size_1_inv;
-      for (int x = 0; x < grid_size; x++) {
-        const float grid_u = x * grid_size_1_inv;
-        float u, v;
-        rotate_grid_to_quad(corner, grid_u, grid_v, &u, &v);
-        const int element = range[CCG_grid_xy_to_index(grid_size, x, y)];
-        subdiv_ccg_eval_grid_element(
-            subdiv, subdiv_ccg, mask_evaluator, ptex_face_index, u, v, element);
-      }
-    }
+  const float grid_size_1_inv = 1.0f / (subdiv_ccg.grid_size - 1);
+  if (subdiv_ccg.faces[face_index].size() == 4) {
+    /* A quad is one ptex face; its grids are its rotated quarters. */
+    float u, v;
+    rotate_grid_to_quad(corner, x * grid_size_1_inv, y * grid_size_1_inv, &u, &v);
+    return {face_ptex_offset[face_index], u, v};
   }
+  /* Other faces have a ptex face a corner. */
+  return {face_ptex_offset[face_index] + corner,
+          1.0f - (y * grid_size_1_inv),
+          1.0f - (x * grid_size_1_inv)};
 }
 
-static void subdiv_ccg_eval_special_grid(Subdiv &subdiv,
-                                         SubdivCCG &subdiv_ccg,
-                                         const Span<int> face_ptex_offset,
-                                         SubdivCCGMaskEvaluator *mask_evaluator,
-                                         const int face_index)
-{
-  const int grid_size = subdiv_ccg.grid_size;
-  const int grid_area = subdiv_ccg.grid_area;
-  const float grid_size_1_inv = 1.0f / (grid_size - 1);
-  const IndexRange face = subdiv_ccg.faces[face_index];
-  for (int corner = 0; corner < face.size(); corner++) {
-    const int grid_index = face.start() + corner;
-    const int ptex_face_index = face_ptex_offset[face_index] + corner;
-    const IndexRange range = grid_range(grid_area, grid_index);
-    for (int y = 0; y < grid_size; y++) {
-      const float u = 1.0f - (y * grid_size_1_inv);
-      for (int x = 0; x < grid_size; x++) {
-        const float v = 1.0f - (x * grid_size_1_inv);
-        const int element = range[CCG_grid_xy_to_index(grid_size, x, y)];
-        subdiv_ccg_eval_grid_element(
-            subdiv, subdiv_ccg, mask_evaluator, ptex_face_index, u, v, element);
-      }
-    }
-  }
-}
-
+/**
+ * Every grid element's limit position (with displacement) and normal, in batches of
+ * #EVAL_BATCH_POINTS consecutive elements (grids are stored one after the other): their limit
+ * points are evaluated together (on the GPU where possible), then each element is finished on
+ * its own, in parallel. Each element gets what it got one at a time before.
+ */
 static bool subdiv_ccg_evaluate_grids(SubdivCCG &subdiv_ccg,
                                       Subdiv &subdiv,
                                       SubdivCCGMaskEvaluator *mask_evaluator)
 {
-  const opensubdiv::TopologyRefinerImpl *topology_refiner = subdiv.topology_refiner;
-  const int num_faces = topology_refiner->base_level().GetNumFaces();
   const Span<int> face_ptex_offset = face_ptex_offset_get(&subdiv);
   BLI_assert(face_ptex_offset.size() == subdiv_ccg.faces.size() + 1);
-  threading::parallel_for(IndexRange(num_faces), 1024, [&](const IndexRange range) {
-    for (const int face_index : range) {
-      if (subdiv_ccg.faces[face_index].size() == 4) {
-        subdiv_ccg_eval_regular_grid(
-            subdiv, subdiv_ccg, face_ptex_offset, mask_evaluator, face_index);
+  const int grid_size = subdiv_ccg.grid_size;
+  const int grid_area = subdiv_ccg.grid_area;
+  const bool use_displacement = subdiv.displacement_evaluator != nullptr;
+  const bool use_normals = !subdiv_ccg.normals.is_empty();
+  const int64_t elements_num = int64_t(subdiv_ccg.grids_num) * grid_area;
+
+  Array<PatchPoint> points(std::min<int64_t>(elements_num, EVAL_BATCH_POINTS));
+  Array<float3> P(points.size()), dPdu(points.size()), dPdv(points.size());
+  for (int64_t start = 0; start < elements_num; start += EVAL_BATCH_POINTS) {
+    const IndexRange batch(start, std::min<int64_t>(EVAL_BATCH_POINTS, elements_num - start));
+    threading::parallel_for(IndexRange(batch.size()), 4096, [&](const IndexRange range) {
+      for (const int64_t i : range) {
+        const int64_t element = batch.start() + i;
+        const int grid = int(element / grid_area);
+        const int offset = int(element % grid_area);
+        const int face_index = subdiv_ccg.grid_to_face_map[grid];
+        const int corner = grid - int(subdiv_ccg.faces[face_index].start());
+        points[i] = grid_element_patch_point(
+            subdiv_ccg, face_ptex_offset, face_index, corner, offset % grid_size, offset / grid_size);
       }
-      else {
-        subdiv_ccg_eval_special_grid(
-            subdiv, subdiv_ccg, face_ptex_offset, mask_evaluator, face_index);
+    });
+    const IndexRange batch_points = IndexRange(batch.size());
+    /* Displacement and normals use the derivatives (#eval_final_point,
+     * #eval_limit_point_and_normal); only plain positions skip the degenerate case. */
+    eval_limit_points_and_derivatives(&subdiv,
+                                      points.as_span().slice(batch_points),
+                                      use_displacement || use_normals,
+                                      P.as_mutable_span().slice(batch_points),
+                                      dPdu.as_mutable_span().slice(batch_points),
+                                      dPdv.as_mutable_span().slice(batch_points));
+    threading::parallel_for(batch_points, 4096, [&](const IndexRange range) {
+      for (const int64_t i : range) {
+        const int element = int(batch.start() + i);
+        const PatchPoint &point = points[i];
+        if (use_displacement) {
+          float3 D;
+          eval_displacement(&subdiv, point.ptex_face, point.u, point.v, dPdu[i], dPdv[i], D);
+          subdiv_ccg.positions[element] = P[i] + D;
+        }
+        else if (use_normals) {
+          subdiv_ccg.positions[element] = P[i];
+          subdiv_ccg.normals[element] = math::normalize(math::cross(dPdu[i], dPdv[i]));
+        }
+        else {
+          subdiv_ccg.positions[element] = P[i];
+        }
+        subdiv_ccg_eval_grid_element_mask(
+            subdiv_ccg, mask_evaluator, point.ptex_face, point.u, point.v, element);
       }
-    }
-  });
+    });
+  }
   /* If displacement is used, need to calculate normals after all final
    * coordinates are known. */
-  if (subdiv.displacement_evaluator != nullptr) {
+  if (use_displacement) {
     BKE_subdiv_ccg_recalc_normals(subdiv_ccg);
   }
   return true;
@@ -432,12 +418,6 @@ Mesh *BKE_subdiv_to_ccg_mesh(Subdiv &subdiv,
   return result;
 }
 
-SubdivCCG::~SubdivCCG()
-{
-  if (this->subdiv != nullptr) {
-    free(this->subdiv);
-  }
-}
 
 CCGKey BKE_subdiv_ccg_key(const SubdivCCG & /*subdiv_ccg*/, int level)
 {
@@ -551,19 +531,23 @@ static void subdiv_ccg_recalc_inner_grid_normals(SubdivCCG &subdiv_ccg, const In
       [&]() { return Array<float3>(grid_size_1 * grid_size_1); });
 
   const OffsetIndices<int> faces = subdiv_ccg.faces;
+  /* High multires levels: a few faces of huge grids, so the grids go to threads one by one. */
+  const bool big_grids = subdiv_ccg.grid_area >= 4096;
   face_mask.foreach_segment(
       [&](const IndexMaskSegment segment) {
-        MutableSpan<float3> face_normals = face_normals_tls.local();
         for (const int face_index : segment) {
           const IndexRange face = faces[face_index];
-          for (const int grid_index : face) {
-            subdiv_ccg_recalc_inner_face_normals(subdiv_ccg, face_normals, grid_index);
-            subdiv_ccg_average_inner_face_normals(subdiv_ccg, face_normals, grid_index);
-          }
+          threading::parallel_for(face, big_grids ? 1 : face.size(), [&](const IndexRange grids) {
+            MutableSpan<float3> face_normals = face_normals_tls.local();
+            for (const int grid_index : grids) {
+              subdiv_ccg_recalc_inner_face_normals(subdiv_ccg, face_normals, grid_index);
+              subdiv_ccg_average_inner_face_normals(subdiv_ccg, face_normals, grid_index);
+            }
+          });
           subdiv_ccg_average_inner_face_grids(subdiv_ccg, key, face);
         }
       },
-      exec_mode::grain_size(512));
+      exec_mode::grain_size(big_grids ? 1 : 512));
 }
 
 #endif
@@ -601,6 +585,282 @@ void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg, const IndexMask &face_
   UNUSED_VARS(subdiv_ccg, face_mask);
 #endif
 }
+
+#ifdef WITH_OPENSUBDIV
+
+/* -------------------------------------------------------------------- */
+/** \name Normals of moved tiles only
+ *
+ * A sculpt stroke moves a small part of a multires grid. A vertex's normal is the average of the
+ * normals of its (up to four) quads, so it can change only when a vertex of one of those quads
+ * moved: that is, in the tiles (#bke::pbvh::GRID_TILE quads square) that moved, and on their far
+ * edges. The grids' edges are averaged with their neighbors (positions too) after the normals are
+ * made, so the vertices within one of a grid's edge are always made again, as the full update
+ * does. Everything else is left as it is, and is what the full update would make, bit for bit.
+ * \{ */
+
+static float3 grid_quad_normal(const Span<float3> grid_positions,
+                               const int grid_size,
+                               const int x,
+                               const int y)
+{
+  float3 normal;
+  normal_quad_v3(normal,
+                 grid_positions[CCG_grid_xy_to_index(grid_size, x, y + 1)],
+                 grid_positions[CCG_grid_xy_to_index(grid_size, x + 1, y + 1)],
+                 grid_positions[CCG_grid_xy_to_index(grid_size, x + 1, y)],
+                 grid_positions[CCG_grid_xy_to_index(grid_size, x, y)]);
+  return normal;
+}
+
+/** #subdiv_ccg_average_inner_face_normals for one element, the same sums in the same order. */
+template<typename FaceNormalFn>
+static float3 grid_vert_normal(const int grid_size,
+                               const int x,
+                               const int y,
+                               const FaceNormalFn &face_normal)
+{
+  const int grid_size_1 = grid_size - 1;
+  float normal_acc[3] = {0.0f, 0.0f, 0.0f};
+  int counter = 0;
+  if (x < grid_size_1 && y < grid_size_1) {
+    const float3 n = face_normal(x, y);
+    add_v3_v3(normal_acc, n);
+    counter++;
+  }
+  if (x >= 1) {
+    if (y < grid_size_1) {
+      const float3 n = face_normal(x - 1, y);
+      add_v3_v3(normal_acc, n);
+      counter++;
+    }
+    if (y >= 1) {
+      const float3 n = face_normal(x - 1, y - 1);
+      add_v3_v3(normal_acc, n);
+      counter++;
+    }
+  }
+  if (y >= 1 && x < grid_size_1) {
+    const float3 n = face_normal(x, y - 1);
+    add_v3_v3(normal_acc, n);
+    counter++;
+  }
+  float3 normal;
+  mul_v3_v3fl(normal, normal_acc, 1.0f / counter);
+  return normal;
+}
+
+/**
+ * The tiles whose vertices' normals a grid's moved tiles change. Each vertex is made by one tile,
+ * its own (its quads' first one; the last row and column of the grid go to the last tiles). A
+ * moved tile's far-edge vertices are its +x/+y neighbors'.
+ */
+static Vector<int> grid_normal_tiles(const int grid_size, const BitSpan moved_tiles)
+{
+  const int tiles = bke::pbvh::grid_tiles(grid_size);
+  const int last_tile = tiles - 1;
+  BitVector<> todo(int64_t(tiles) * tiles, false);
+  for (const int ty : IndexRange(tiles)) {
+    for (const int tx : IndexRange(tiles)) {
+      if (!moved_tiles[ty * tiles + tx]) {
+        continue;
+      }
+      const int tx1 = std::min(tx + 1, last_tile), ty1 = std::min(ty + 1, last_tile);
+      todo[ty * tiles + tx].set();
+      todo[ty * tiles + tx1].set();
+      todo[ty1 * tiles + tx].set();
+      todo[ty1 * tiles + tx1].set();
+    }
+  }
+  Vector<int> todo_tiles;
+  for (const int64_t i : todo.index_range()) {
+    if (todo[i]) {
+      todo_tiles.append(int(i));
+    }
+  }
+  return todo_tiles;
+}
+
+/** `inner_done`: the tiles' vertices off the band were made on the GPU; the band is left. */
+static void recalc_grid_normals_in_tiles(SubdivCCG &subdiv_ccg,
+                                         const int grid,
+                                         const BitSpan moved_tiles,
+                                         const bool inner_done)
+{
+  const int grid_size = subdiv_ccg.grid_size;
+  const int grid_area = subdiv_ccg.grid_area;
+  const Span<float3> grid_positions = subdiv_ccg.positions.as_span().slice(
+      grid_range(grid_area, grid));
+  MutableSpan<float3> grid_normals = subdiv_ccg.normals.as_mutable_span().slice(
+      grid_range(grid_area, grid));
+  const int tiles = bke::pbvh::grid_tiles(grid_size);
+  const int last_tile = tiles - 1;
+  Vector<int> todo_tiles;
+  if (!inner_done) {
+    todo_tiles = grid_normal_tiles(grid_size, moved_tiles);
+  }
+
+  /* The band within one of the grid's edges is made separately (below), always. */
+  auto in_band = [&](const int x, const int y) {
+    return x <= 1 || y <= 1 || x >= grid_size - 2 || y >= grid_size - 2;
+  };
+  auto make_band = [&]() {
+    auto face_normal = [&](const int x, const int y) {
+      return grid_quad_normal(grid_positions, grid_size, x, y);
+    };
+    for (const int y : IndexRange(grid_size)) {
+      const bool band_row = y <= 1 || y >= grid_size - 2;
+      if (band_row) {
+        for (const int x : IndexRange(grid_size)) {
+          grid_normals[CCG_grid_xy_to_index(grid_size, x, y)] = grid_vert_normal(
+              grid_size, x, y, face_normal);
+        }
+      }
+      else {
+        for (const int x : {0, 1, grid_size - 2, grid_size - 1}) {
+          grid_normals[CCG_grid_xy_to_index(grid_size, x, y)] = grid_vert_normal(
+              grid_size, x, y, face_normal);
+        }
+      }
+    }
+  };
+
+  constexpr int face_span = bke::pbvh::GRID_TILE + 2;
+  threading::parallel_for(IndexRange(todo_tiles.size() + 1), 4, [&](const IndexRange range) {
+    std::array<float3, face_span * face_span> face_normals;
+    for (const int64_t unit : range) {
+      if (unit == todo_tiles.size()) {
+        make_band();
+        continue;
+      }
+      const int tile = todo_tiles[unit];
+      const int tx = tile % tiles, ty = tile / tiles;
+      const int x0 = tx * bke::pbvh::GRID_TILE, y0 = ty * bke::pbvh::GRID_TILE;
+      const int x1 = tx == last_tile ? grid_size : x0 + bke::pbvh::GRID_TILE;
+      const int y1 = ty == last_tile ? grid_size : y0 + bke::pbvh::GRID_TILE;
+      /* The quads around the tile's vertices. */
+      const int qx0 = std::max(x0 - 1, 0), qy0 = std::max(y0 - 1, 0);
+      const int qx1 = std::min(x1 - 1, grid_size - 2), qy1 = std::min(y1 - 1, grid_size - 2);
+      const int width = qx1 - qx0 + 1;
+      for (int qy = qy0; qy <= qy1; qy++) {
+        for (int qx = qx0; qx <= qx1; qx++) {
+          face_normals[(qy - qy0) * width + (qx - qx0)] = grid_quad_normal(
+              grid_positions, grid_size, qx, qy);
+        }
+      }
+      auto face_normal = [&](const int x, const int y) {
+        return face_normals[(y - qy0) * width + (x - qx0)];
+      };
+      for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+          if (in_band(x, y)) {
+            continue;
+          }
+          grid_normals[CCG_grid_xy_to_index(grid_size, x, y)] = grid_vert_normal(
+              grid_size, x, y, face_normal);
+        }
+      }
+    }
+  });
+}
+
+void subdiv_ccg_update_normals_in_tiles(SubdivCCG &subdiv_ccg,
+                                        const IndexMask &full_faces,
+                                        const IndexMask &tile_faces,
+                                        const Map<int, BitSpan> &grid_tiles)
+{
+  if (subdiv_ccg.normals.is_empty()) {
+    return;
+  }
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  if (bke::sculpt_timing::enabled()) {
+    bke::sculpt_timing::g_totals.normal_updates++;
+  }
+  if (!full_faces.is_empty()) {
+    bke::sculpt_timing::Scope full_timing(bke::sculpt_timing::NormalsFull);
+    subdiv_ccg_recalc_inner_grid_normals(subdiv_ccg, full_faces);
+  }
+  const OffsetIndices<int> faces = subdiv_ccg.faces;
+  /* SHARiT: the tiles' inner vertices on the GPU when it takes them. */
+  bool inner_done = false;
+  if (subdiv_ccg_gpu_tile_normals && !grid_tiles.is_empty()) {
+    bke::sculpt_timing::Scope gpu_timing(bke::sculpt_timing::NormalsGpu);
+    Vector<uint32_t> tasks;
+    const int tiles = bke::pbvh::grid_tiles(subdiv_ccg.grid_size);
+    tile_faces.foreach_index([&](const int face_index) {
+      for (const int grid : faces[face_index]) {
+        if (const BitSpan *moved = grid_tiles.lookup_ptr(grid)) {
+          for (const int tile : grid_normal_tiles(subdiv_ccg.grid_size, *moved)) {
+            tasks.append(uint32_t(grid));
+            tasks.append(uint32_t(tile % tiles) | (uint32_t(tile / tiles) << 16));
+          }
+        }
+      }
+    });
+    inner_done = subdiv_ccg_gpu_tile_normals(subdiv_ccg, tasks);
+  }
+  std::optional<bke::sculpt_timing::Scope> tiles_timing(std::in_place,
+                                                         bke::sculpt_timing::NormalsTiles);
+  tile_faces.foreach_index(
+      [&](const int face_index) {
+        const IndexRange face = faces[face_index];
+        for (const int grid : face) {
+          if (const BitSpan *tiles = grid_tiles.lookup_ptr(grid)) {
+            recalc_grid_normals_in_tiles(subdiv_ccg, grid, *tiles, inner_done);
+          }
+          else {
+            Array<float3> face_normals((subdiv_ccg.grid_size - 1) * (subdiv_ccg.grid_size - 1));
+            subdiv_ccg_recalc_inner_face_normals(subdiv_ccg, face_normals, grid);
+            subdiv_ccg_average_inner_face_normals(subdiv_ccg, face_normals, grid);
+          }
+        }
+        subdiv_ccg_average_inner_face_grids(subdiv_ccg, key, face);
+      },
+      exec_mode::grain_size(1));
+  tiles_timing.reset();
+  bke::sculpt_timing::Scope stitch_timing(bke::sculpt_timing::NormalsStitch);
+  IndexMaskMemory memory;
+  const IndexMask all_faces = IndexMask::from_union(full_faces, tile_faces, memory);
+  if (!all_faces.is_empty()) {
+    subdiv_ccg_average_faces_boundaries_and_corners(subdiv_ccg, key, all_faces);
+  }
+}
+
+void subdiv_ccg_verify_grid_normals(const SubdivCCG &subdiv_ccg,
+                                    const int grid,
+                                    int64_t &r_checked,
+                                    int64_t &r_differ,
+                                    int64_t &r_far,
+                                    float &r_worst)
+{
+  /* The vertices not on a grid edge's band (their normals are never averaged) against their
+   * normals made from scratch. */
+  const int grid_size = subdiv_ccg.grid_size;
+  const Span<float3> grid_positions = subdiv_ccg.positions.as_span().slice(
+      grid_range(subdiv_ccg.grid_area, grid));
+  const Span<float3> grid_normals = subdiv_ccg.normals.as_span().slice(
+      grid_range(subdiv_ccg.grid_area, grid));
+  auto face_normal = [&](const int x, const int y) {
+    return grid_quad_normal(grid_positions, grid_size, x, y);
+  };
+  for (int y = 2; y < grid_size - 2; y++) {
+    for (int x = 2; x < grid_size - 2; x++) {
+      const float3 expected = grid_vert_normal(grid_size, x, y, face_normal);
+      const float3 &stored = grid_normals[CCG_grid_xy_to_index(grid_size, x, y)];
+      r_checked++;
+      if (expected != stored) {
+        r_differ++;
+        const float d = math::distance(expected, stored);
+        r_worst = std::max(r_worst, d);
+        r_far += d > 1e-5f ? 1 : 0;
+      }
+    }
+  }
+}
+
+/** \} */
+
+#endif
 
 /** \} */
 
@@ -1584,6 +1844,8 @@ void BKE_subdiv_ccg_eval_limit_positions(const SubdivCCG &subdiv_ccg,
                                          const int grid_index,
                                          const MutableSpan<float3> r_limit_positions)
 {
+  /* The grid's points in one batch (#eval_limit_points_and_derivatives). */
+  Array<PatchPoint> points(key.grid_area);
   SubdivCCGCoord coord{};
   coord.grid_index = grid_index;
   for (const int y : IndexRange(key.grid_size)) {
@@ -1591,15 +1853,210 @@ void BKE_subdiv_ccg_eval_limit_positions(const SubdivCCG &subdiv_ccg,
       const int i = CCG_grid_xy_to_index(key.grid_size, x, y);
       coord.x = x;
       coord.y = y;
-
-      int ptex_face_index;
-      float u, v;
-      subdiv_ccg_coord_to_ptex_coord(subdiv_ccg, coord, ptex_face_index, u, v);
-
-      r_limit_positions[i] = eval_limit_point(subdiv_ccg.subdiv, ptex_face_index, u, v);
+      subdiv_ccg_coord_to_ptex_coord(subdiv_ccg, coord, points[i].ptex_face, points[i].u, points[i].v);
     }
   }
+  Array<float3> dPdu(key.grid_area), dPdv(key.grid_area);
+  /* As #eval_limit_point: no second try for degenerate derivatives. */
+  eval_limit_points_and_derivatives(
+      subdiv_ccg.subdiv, points, false, r_limit_positions, dPdu, dPdv);
 }
+
+/* -------------------------------------------------------------------- */
+/** \name SHARiT: limit positions kept between strokes
+ * \{ */
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* Development switches (`mtl_ios_shader_stats.mm`). */
+#include "BLI_sharit_dev_switch.hh"
+#endif
+
+struct SubdivCCGLimitCache {
+  /** What the positions were made for (#bke::subdiv::eval_data_generation, the grids). */
+  uint64_t generation = 0;
+  int64_t verts_num = 0;
+  int grid_area = 0;
+  /** By vertex. Allocated without touching (the system maps pages as they are written: only
+   * filled grids take memory). */
+  float3 *positions = nullptr;
+  /** By vertex: 1 where #positions holds the limit position (zeroed pages, mapped on demand). */
+  uint8_t *filled = nullptr;
+  /** By grid: how many of its vertices are filled (each grid is filled by one thread at a time). */
+  Array<int> grid_filled;
+
+  void free_data()
+  {
+    if (positions) {
+      MEM_delete_void(static_cast<void *>(positions));
+      positions = nullptr;
+    }
+    if (filled) {
+      MEM_delete_void(static_cast<void *>(filled));
+      filled = nullptr;
+    }
+    grid_filled = {};
+    generation = 0;
+    verts_num = 0;
+    grid_area = 0;
+  }
+};
+
+static std::mutex &limit_cache_registry_mutex()
+{
+  static std::mutex mutex;
+  return mutex;
+}
+static Set<SubdivCCGLimitCache *> &limit_cache_registry()
+{
+  static Set<SubdivCCGLimitCache *> registry;
+  return registry;
+}
+
+static void subdiv_ccg_limit_cache_destroy(SubdivCCGLimitCache *cache)
+{
+  if (cache == nullptr) {
+    return;
+  }
+  {
+    std::lock_guard lock(limit_cache_registry_mutex());
+    limit_cache_registry().remove(cache);
+  }
+  cache->free_data();
+}
+
+SubdivCCG::~SubdivCCG()
+{
+  subdiv_ccg_limit_cache_destroy(this->limit_cache.get());
+  this->limit_cache.reset();
+  if (this->subdiv != nullptr) {
+    free(this->subdiv);
+  }
+}
+
+bool BKE_subdiv_ccg_limit_positions_enabled()
+{
+#ifdef WITH_APPLE_CROSSPLATFORM
+  return !SHARIT_DEV_SWITCH("subdiv_nolimitcache_") && !SHARIT_DEV_SWITCH("gpu_sculpt_off_");
+#else
+  return true;
+#endif
+}
+
+Span<float3> BKE_subdiv_ccg_limit_positions_begin(const SubdivCCG &subdiv_ccg)
+{
+  if (!BKE_subdiv_ccg_limit_positions_enabled()) {
+    return {};
+  }
+  const uint64_t generation = bke::subdiv::eval_data_generation(subdiv_ccg.subdiv);
+  if (generation == 0) {
+    return {};
+  }
+  std::lock_guard lock(limit_cache_registry_mutex());
+  if (!subdiv_ccg.limit_cache) {
+    subdiv_ccg.limit_cache = std::make_unique<SubdivCCGLimitCache>();
+    limit_cache_registry().add(subdiv_ccg.limit_cache.get());
+  }
+  SubdivCCGLimitCache &cache = *subdiv_ccg.limit_cache;
+  const int64_t verts_num = subdiv_ccg.positions.size();
+  if (cache.positions == nullptr || cache.generation != generation ||
+      cache.verts_num != verts_num || cache.grid_area != subdiv_ccg.grid_area)
+  {
+    cache.free_data();
+    cache.positions = static_cast<float3 *>(
+        MEM_new_array_uninitialized(size_t(verts_num), sizeof(float3), __func__));
+    cache.filled = static_cast<uint8_t *>(
+        MEM_new_array_zeroed(size_t(verts_num), sizeof(uint8_t), __func__));
+    if (cache.positions == nullptr || cache.filled == nullptr) {
+      cache.free_data();
+      return {};
+    }
+    cache.grid_filled = Array<int>(subdiv_ccg.grids_num, 0);
+    cache.generation = generation;
+    cache.verts_num = verts_num;
+    cache.grid_area = subdiv_ccg.grid_area;
+  }
+  return Span<float3>(cache.positions, verts_num);
+}
+
+void BKE_subdiv_ccg_limit_positions_fill(const SubdivCCG &subdiv_ccg,
+                                         const int grid_index,
+                                         const Span<int> grid_verts)
+{
+  SubdivCCGLimitCache &cache = *subdiv_ccg.limit_cache;
+  BLI_assert(cache.positions != nullptr);
+  const int grid_area = cache.grid_area;
+  if (cache.grid_filled[grid_index] == grid_area) {
+    return;
+  }
+  const int64_t start = int64_t(grid_index) * grid_area;
+  Vector<int> todo;
+  auto consider = [&](const int i) {
+    if (cache.filled[start + i] == 0) {
+      todo.append(i);
+    }
+  };
+  if (grid_verts.is_empty()) {
+    for (const int i : IndexRange(grid_area)) {
+      consider(i);
+    }
+  }
+  else {
+    for (const int i : grid_verts) {
+      consider(i);
+    }
+  }
+  if (todo.is_empty()) {
+    return;
+  }
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  Array<bke::subdiv::PatchPoint> points(todo.size());
+  SubdivCCGCoord coord{};
+  coord.grid_index = grid_index;
+  for (const int64_t k : todo.index_range()) {
+    coord.x = todo[k] % key.grid_size;
+    coord.y = todo[k] / key.grid_size;
+    subdiv_ccg_coord_to_ptex_coord(
+        subdiv_ccg, coord, points[k].ptex_face, points[k].u, points[k].v);
+  }
+  Array<float3> values(todo.size());
+  /* Each point's value as #BKE_subdiv_ccg_eval_limit_positions gets it (one batch a grid). */
+  bke::subdiv::eval_limit_points_as_batch(subdiv_ccg.subdiv, points, grid_area, values);
+  for (const int64_t k : todo.index_range()) {
+    cache.positions[start + todo[k]] = values[k];
+    cache.filled[start + todo[k]] = 1;
+  }
+  cache.grid_filled[grid_index] += int(todo.size());
+}
+
+void BKE_subdiv_ccg_limit_positions_free(const SubdivCCG &subdiv_ccg)
+{
+  if (subdiv_ccg.limit_cache) {
+    std::lock_guard lock(limit_cache_registry_mutex());
+    subdiv_ccg.limit_cache->free_data();
+  }
+}
+
+void BKE_subdiv_ccg_limit_positions_free_all()
+{
+  std::lock_guard lock(limit_cache_registry_mutex());
+  for (SubdivCCGLimitCache *cache : limit_cache_registry()) {
+    cache->free_data();
+  }
+}
+
+int64_t BKE_subdiv_ccg_limit_positions_memory()
+{
+  std::lock_guard lock(limit_cache_registry_mutex());
+  int64_t bytes = 0;
+  for (const SubdivCCGLimitCache *cache : limit_cache_registry()) {
+    for (const int filled : cache->grid_filled) {
+      bytes += int64_t(filled) * int64_t(sizeof(float3) + 1);
+    }
+  }
+  return bytes;
+}
+
+/** \} */
 
 /** \} */
 

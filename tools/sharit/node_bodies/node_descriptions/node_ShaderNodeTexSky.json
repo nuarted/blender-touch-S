@@ -1,0 +1,67 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_tex_sky.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeTexSky_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "sky_type",
+          "text": "-"
+        },
+        {
+          "prop": "sun_direction",
+          "text": "-",
+          "when": "sky_type in {'PREETHAM', 'HOSEK_WILKIE'}"
+        },
+        {
+          "prop": "turbidity",
+          "when": "sky_type in {'PREETHAM', 'HOSEK_WILKIE'}"
+        },
+        {
+          "prop": "ground_albedo",
+          "when": "sky_type == 'HOSEK_WILKIE'"
+        },
+        {
+          "prop": "sun_disc",
+          "when": "sky_type not in {'PREETHAM', 'HOSEK_WILKIE'}"
+        },
+        {
+          "prop": "sun_size",
+          "when": "sky_type not in {'PREETHAM', 'HOSEK_WILKIE'} and sun_disc"
+        },
+        {
+          "prop": "sun_intensity",
+          "when": "sky_type not in {'PREETHAM', 'HOSEK_WILKIE'} and sun_disc"
+        },
+        {
+          "prop": "sun_elevation",
+          "when": "sky_type not in {'PREETHAM', 'HOSEK_WILKIE'}"
+        },
+        {
+          "prop": "sun_rotation",
+          "when": "sky_type not in {'PREETHAM', 'HOSEK_WILKIE'}"
+        },
+        {
+          "prop": "altitude",
+          "when": "sky_type not in {'PREETHAM', 'HOSEK_WILKIE'}"
+        },
+        {
+          "prop": "air_density",
+          "when": "sky_type not in {'PREETHAM', 'HOSEK_WILKIE'}"
+        },
+        {
+          "prop": "aerosol_density",
+          "when": "sky_type not in {'PREETHAM', 'HOSEK_WILKIE'}"
+        },
+        {
+          "prop": "ozone_density",
+          "when": "sky_type not in {'PREETHAM', 'HOSEK_WILKIE'}"
+        }
+      ]
+    }
+  ]
+}

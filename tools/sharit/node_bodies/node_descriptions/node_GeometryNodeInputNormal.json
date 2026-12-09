@@ -1,0 +1,17 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_input_normal.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeInputNormal_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "legacy_corner_normals"
+        }
+      ]
+    }
+  ]
+}

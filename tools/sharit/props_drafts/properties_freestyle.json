@@ -1,0 +1,440 @@
+{
+  "root": "view_layer",
+  "sections": [
+    {
+      "id": "RENDER_PT_freestyle", "title": "Freestyle", "data": "scene.render", "closed": true, "header_prop": "use_freestyle", "when": "engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "line_thickness_mode", "text": "Line Thickness Mode", "expand": true, "active": "use_freestyle"},
+        {"prop": "line_thickness", "when": "line_thickness_mode == 'ABSOLUTE'", "active": "use_freestyle"}
+      ]
+    },
+    {
+      "id": "VIEWLAYER_PT_freestyle", "title": "Freestyle", "data": "view_layer.freestyle_settings", "header_prop": "view_layer.use_freestyle", "header_active": "scene.render.use_freestyle", "when": "scene.render.use_freestyle and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "mode", "text": "Control Mode", "active": "view_layer.use_freestyle"},
+        {"prop": "use_view_map_cache", "text": "View Map Cache", "active": "view_layer.use_freestyle"},
+        {"prop": "as_render_pass", "text": "As Render Pass", "active": "view_layer.use_freestyle"}
+      ],
+      "children": [
+        {
+          "id": "VIEWLAYER_PT_freestyle_edge_detection", "title": "Edge Detection",
+          "rows": [
+            {"prop": "crease_angle", "active": "view_layer.use_freestyle"},
+            {"prop": "use_culling", "active": "view_layer.use_freestyle"},
+            {"prop": "use_smoothness", "active": "view_layer.use_freestyle"},
+            {"prop": "use_material_boundaries", "when": "mode == 'SCRIPT'", "active": "view_layer.use_freestyle"},
+            {"prop": "use_ridges_and_valleys", "when": "mode == 'SCRIPT'", "active": "view_layer.use_freestyle"},
+            {"prop": "use_suggestive_contours", "when": "mode == 'SCRIPT'", "active": "view_layer.use_freestyle"},
+            {"prop": "sphere_radius", "active": "view_layer.use_freestyle"},
+            {"prop": "kr_derivative_epsilon", "active": "view_layer.use_freestyle"}
+          ]
+        },
+        {
+          "id": "VIEWLAYER_PT_freestyle_style_modules", "title": "Style Modules", "when": "mode == 'SCRIPT'",
+          "rows": [
+            {"operator": "scene.freestyle_module_add", "text": "Add", "active": "view_layer.use_freestyle"}
+          ],
+          "children": [
+            {
+              "id": "SHARIT_PT_freestyle_module", "title": "Style Module", "each": "modules", "each_context": "freestyle_module",
+              "rows": [
+                {"prop": "use", "text": "-", "active": "view_layer.use_freestyle"},
+                {"prop": "script", "text": "-", "active": "view_layer.use_freestyle"},
+                {"operator": "scene.freestyle_module_open", "icon": "FILEBROWSER", "active": "view_layer.use_freestyle"},
+                {"operator": "scene.freestyle_module_remove", "icon": "X", "active": "view_layer.use_freestyle"},
+                {"operator": "scene.freestyle_module_move", "icon": "TRIA_UP", "props": {"direction": "UP"}, "active": "view_layer.use_freestyle"},
+                {"operator": "scene.freestyle_module_move", "icon": "TRIA_DOWN", "props": {"direction": "DOWN"}, "active": "view_layer.use_freestyle"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "VIEWLAYER_PT_freestyle_lineset", "title": "Freestyle Line Set", "data": "view_layer.freestyle_settings", "when": "scene.render.use_freestyle and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'} and view_layer.use_freestyle and view_layer.freestyle_settings.mode == 'EDITOR'",
+      "rows": [
+        {"list": "linesets", "text": "Line Sets", "active": "linesets.active_index", "toggles": [{"prop": "show_render", "icon_on": "RESTRICT_RENDER_OFF", "icon_off": "RESTRICT_RENDER_ON", "name": "Render"}], "add": "scene.freestyle_lineset_add", "remove": "scene.freestyle_lineset_remove", "menu": "RENDER_MT_lineset_context_menu", "move": "scene.freestyle_lineset_move", "move_prop": "direction"},
+        {"id_picker": "linesets.active.linestyle", "text": "-", "new": "scene.freestyle_linestyle_new", "when": "linesets.active"},
+        {"prop": "linesets.active.select_by_image_border", "text": "Image Border", "heading": "Select by", "when": "linesets.active"}
+      ],
+      "children": [
+        {
+          "id": "VIEWLAYER_PT_freestyle_lineset_visibilty", "title": "Visibility", "data": "view_layer.freestyle_settings.linesets.active", "header_prop": "select_by_visibility", "when": "linestyle",
+          "rows": [
+            {"prop": "visibility", "text": "Type", "active": "select_by_visibility"},
+            {"prop": "qi_start", "when": "visibility == 'RANGE'", "active": "select_by_visibility"},
+            {"prop": "qi_end", "when": "visibility == 'RANGE'", "active": "select_by_visibility"}
+          ]
+        },
+        {
+          "id": "VIEWLAYER_PT_freestyle_lineset_edgetype", "title": "Edge Type", "data": "view_layer.freestyle_settings.linesets.active", "header_prop": "select_by_edge_types", "when": "linestyle",
+          "rows": [
+            {"prop": "edge_type_negation", "text": "Negation", "expand": true, "active": "select_by_edge_types"},
+            {"prop": "edge_type_combination", "text": "Combination", "expand": true, "active": "select_by_edge_types"},
+            {"prop": "select_silhouette", "heading": "Type", "trailing": [{"prop": "exclude_silhouette", "icon_on": "X", "icon_off": "X", "name": "Exclude"}], "active": "select_by_edge_types"},
+            {"prop": "select_crease", "trailing": [{"prop": "exclude_crease", "icon_on": "X", "icon_off": "X", "name": "Exclude"}], "active": "select_by_edge_types"},
+            {"prop": "select_border", "trailing": [{"prop": "exclude_border", "icon_on": "X", "icon_off": "X", "name": "Exclude"}], "active": "select_by_edge_types"},
+            {"prop": "select_edge_mark", "trailing": [{"prop": "exclude_edge_mark", "icon_on": "X", "icon_off": "X", "name": "Exclude"}], "active": "select_by_edge_types"},
+            {"prop": "select_contour", "trailing": [{"prop": "exclude_contour", "icon_on": "X", "icon_off": "X", "name": "Exclude"}], "active": "select_by_edge_types"},
+            {"prop": "select_external_contour", "trailing": [{"prop": "exclude_external_contour", "icon_on": "X", "icon_off": "X", "name": "Exclude"}], "active": "select_by_edge_types"},
+            {"prop": "select_material_boundary", "trailing": [{"prop": "exclude_material_boundary", "icon_on": "X", "icon_off": "X", "name": "Exclude"}], "active": "select_by_edge_types"},
+            {"prop": "select_suggestive_contour", "trailing": [{"prop": "exclude_suggestive_contour", "icon_on": "X", "icon_off": "X", "name": "Exclude"}], "active": "select_by_edge_types"},
+            {"prop": "select_ridge_valley", "trailing": [{"prop": "exclude_ridge_valley", "icon_on": "X", "icon_off": "X", "name": "Exclude"}], "active": "select_by_edge_types"}
+          ]
+        },
+        {
+          "id": "VIEWLAYER_PT_freestyle_lineset_facemarks", "title": "Face Marks", "data": "view_layer.freestyle_settings.linesets.active", "closed": true, "header_prop": "select_by_face_marks", "when": "linestyle",
+          "rows": [
+            {"prop": "face_mark_negation", "text": "Negation", "expand": true, "active": "select_by_face_marks"},
+            {"prop": "face_mark_condition", "text": "Condition", "expand": true, "active": "select_by_face_marks"}
+          ]
+        },
+        {
+          "id": "VIEWLAYER_PT_freestyle_lineset_collection", "title": "Collection", "data": "view_layer.freestyle_settings.linesets.active", "closed": true, "header_prop": "select_by_collection", "when": "linestyle",
+          "rows": [
+            {"prop": "collection", "text": "Line Set Collection", "active": "select_by_collection"},
+            {"prop": "collection_negation", "text": "Negation", "expand": true, "active": "select_by_collection"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "VIEWLAYER_PT_freestyle_linestyle_strokes", "title": "Freestyle Strokes", "data": "view_layer.freestyle_settings.linesets.active.linestyle", "closed": true, "when": "scene.render.use_freestyle and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'} and view_layer.use_freestyle and view_layer.freestyle_settings.mode == 'EDITOR'",
+      "rows": [
+        {"label": "{view_layer.freestyle_settings.linesets.active.name} › {name}", "icon": "LINE_DATA"},
+        {"prop": "caps", "active": "view_layer.use_freestyle"}
+      ],
+      "children": [
+        {
+          "id": "VIEWLAYER_PT_freestyle_linestyle_strokes_chaining", "title": "Chaining", "header_prop": "use_chaining",
+          "rows": [
+            {"prop": "chaining", "text": "Method", "expand": true, "active": "use_chaining"},
+            {"prop": "rounds", "when": "chaining == 'SKETCHY'", "active": "use_chaining"},
+            {"prop": "use_same_object", "active": "use_chaining"}
+          ]
+        },
+        {
+          "id": "VIEWLAYER_PT_freestyle_linestyle_strokes_splitting", "title": "Splitting", "closed": true,
+          "rows": [
+            {"prop": "angle_min", "text": "Min 2D Angle", "leading": "use_angle_min"},
+            {"prop": "angle_max", "text": "Max 2D Angle", "leading": "use_angle_max"},
+            {"prop": "split_length", "text": "2D Length", "leading": "use_split_length"},
+            {"prop": "material_boundary"}
+          ],
+          "children": [
+            {
+              "id": "VIEWLAYER_PT_freestyle_linestyle_strokes_splitting_pattern", "title": "Split Pattern", "closed": true, "header_prop": "use_split_pattern",
+              "rows": [
+                {"prop": "split_dash1", "text": "Dash 1", "active": "use_split_pattern"},
+                {"prop": "split_dash2", "text": "2", "active": "use_split_pattern"},
+                {"prop": "split_dash3", "text": "3", "active": "use_split_pattern"},
+                {"prop": "split_gap1", "text": "Gap 1", "active": "use_split_pattern"},
+                {"prop": "split_gap2", "text": "2", "active": "use_split_pattern"},
+                {"prop": "split_gap3", "text": "3", "active": "use_split_pattern"}
+              ]
+            }
+          ]
+        },
+        {
+          "id": "VIEWLAYER_PT_freestyle_linestyle_strokes_sorting", "title": "Sorting", "closed": true, "header_prop": "use_sorting",
+          "rows": [
+            {"prop": "sort_key", "active": "use_sorting"},
+            {"prop": "integration_type", "active": "use_sorting and sort_key in {'DISTANCE_FROM_CAMERA', 'PROJECTED_X', 'PROJECTED_Y'}"},
+            {"prop": "sort_order", "text": "Sort Order", "expand": true, "active": "use_sorting"}
+          ]
+        },
+        {
+          "id": "VIEWLAYER_PT_freestyle_linestyle_strokes_selection", "title": "Selection", "closed": true,
+          "rows": [
+            {"prop": "length_min", "text": "Min 2D Length", "leading": "use_length_min"},
+            {"prop": "length_max", "text": "Max 2D Length", "leading": "use_length_max"},
+            {"prop": "chain_count", "text": "Chain Count", "leading": "use_chain_count"}
+          ]
+        },
+        {
+          "id": "VIEWLAYER_PT_freestyle_linestyle_strokes_dashedline", "title": "Dashed Line", "closed": true, "header_prop": "use_dashed_line",
+          "rows": [
+            {"prop": "dash1", "text": "Dash 1", "active": "use_dashed_line"},
+            {"prop": "dash2", "text": "2", "active": "use_dashed_line"},
+            {"prop": "dash3", "text": "3", "active": "use_dashed_line"},
+            {"prop": "gap1", "text": "Gap 1", "active": "use_dashed_line"},
+            {"prop": "gap2", "text": "2", "active": "use_dashed_line"},
+            {"prop": "gap3", "text": "3", "active": "use_dashed_line"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "VIEWLAYER_PT_freestyle_linestyle_color", "title": "Freestyle Color", "data": "view_layer.freestyle_settings.linesets.active.linestyle", "closed": true, "when": "scene.render.use_freestyle and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'} and view_layer.use_freestyle and view_layer.freestyle_settings.mode == 'EDITOR'",
+      "rows": [
+        {"label": "{view_layer.freestyle_settings.linesets.active.name} › {name}", "icon": "LINE_DATA"},
+        {"prop": "color", "text": "Base Color", "active": "view_layer.use_freestyle"},
+        {"operator": "scene.freestyle_color_modifier_add", "enum_menu": "type", "text": "Add Modifier", "active": "view_layer.use_freestyle"}
+      ],
+      "children": [
+        {
+          "id": "SHARIT_PT_freestyle_color_modifier", "title": "Color Modifier", "each": "color_modifiers", "each_context": "modifier",
+          "rows": [
+            {"prop": "name", "text": "-", "active": "view_layer.use_freestyle"},
+            {"prop": "use", "icon": "RESTRICT_RENDER_OFF", "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_copy", "icon": "DUPLICATE", "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_move", "icon": "TRIA_UP", "props": {"direction": "UP"}, "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_move", "icon": "TRIA_DOWN", "props": {"direction": "DOWN"}, "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_remove", "icon": "X", "active": "view_layer.use_freestyle"},
+            {"prop": "blend", "text": "Blend Mode", "active": "view_layer.use_freestyle"},
+            {"prop": "influence", "slider": true, "active": "view_layer.use_freestyle"},
+            {"ramp": "color_ramp", "when": "type == 'ALONG_STROKE'", "active": "view_layer.use_freestyle"},
+            {"prop": "target", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"ramp": "color_ramp", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_min", "text": "Range Min", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_max", "text": "Max", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"ramp": "color_ramp", "when": "type == 'DISTANCE_FROM_CAMERA'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_min", "text": "Range Min", "when": "type == 'DISTANCE_FROM_CAMERA'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_max", "text": "Max", "when": "type == 'DISTANCE_FROM_CAMERA'", "active": "view_layer.use_freestyle"},
+            {"prop": "material_attribute", "text": "Material Attribute", "when": "type == 'MATERIAL'", "active": "view_layer.use_freestyle"},
+            {"prop": "use_ramp", "when": "type == 'MATERIAL'", "active": "view_layer.use_freestyle and material_attribute in {'LINE', 'DIFF', 'SPEC'}"},
+            {"ramp": "color_ramp", "when": "type == 'MATERIAL' and (not (material_attribute in {'LINE', 'DIFF', 'SPEC'}) or use_ramp)", "active": "view_layer.use_freestyle"},
+            {"ramp": "color_ramp", "when": "type == 'TANGENT'", "active": "view_layer.use_freestyle"},
+            {"prop": "amplitude", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "period", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "seed", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"ramp": "color_ramp", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "angle_min", "text": "Angle Min", "when": "type == 'CREASE_ANGLE'", "active": "view_layer.use_freestyle"},
+            {"prop": "angle_max", "text": "Max", "when": "type == 'CREASE_ANGLE'", "active": "view_layer.use_freestyle"},
+            {"ramp": "color_ramp", "when": "type == 'CREASE_ANGLE'", "active": "view_layer.use_freestyle"},
+            {"prop": "curvature_min", "text": "Curvature Min", "when": "type == 'CURVATURE_3D'", "active": "view_layer.use_freestyle"},
+            {"prop": "curvature_max", "text": "Max", "when": "type == 'CURVATURE_3D'", "active": "view_layer.use_freestyle"},
+            {"ramp": "color_ramp", "when": "type == 'CURVATURE_3D'", "active": "view_layer.use_freestyle"},
+            {"label": "Enable Face Smoothness to use this modifier", "icon": "STATUS_ERROR", "when": "type == 'CURVATURE_3D' and not view_layer.freestyle_settings.use_smoothness"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "VIEWLAYER_PT_freestyle_linestyle_alpha", "title": "Freestyle Alpha", "data": "view_layer.freestyle_settings.linesets.active.linestyle", "closed": true, "when": "scene.render.use_freestyle and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'} and view_layer.use_freestyle and view_layer.freestyle_settings.mode == 'EDITOR'",
+      "rows": [
+        {"label": "{view_layer.freestyle_settings.linesets.active.name} › {name}", "icon": "LINE_DATA"},
+        {"prop": "alpha", "text": "Base Transparency", "slider": true, "active": "view_layer.use_freestyle"},
+        {"operator": "scene.freestyle_alpha_modifier_add", "enum_menu": "type", "text": "Add Modifier", "active": "view_layer.use_freestyle"}
+      ],
+      "children": [
+        {
+          "id": "SHARIT_PT_freestyle_alpha_modifier", "title": "Alpha Modifier", "each": "alpha_modifiers", "each_context": "modifier",
+          "rows": [
+            {"prop": "name", "text": "-", "active": "view_layer.use_freestyle"},
+            {"prop": "use", "icon": "RESTRICT_RENDER_OFF", "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_copy", "icon": "DUPLICATE", "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_move", "icon": "TRIA_UP", "props": {"direction": "UP"}, "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_move", "icon": "TRIA_DOWN", "props": {"direction": "DOWN"}, "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_remove", "icon": "X", "active": "view_layer.use_freestyle"},
+            {"prop": "blend", "text": "Blend Mode", "active": "view_layer.use_freestyle"},
+            {"prop": "influence", "slider": true, "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'ALONG_STROKE'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'ALONG_STROKE' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'ALONG_STROKE' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "target", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'DISTANCE_FROM_OBJECT' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_min", "text": "Range Min", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_max", "text": "Max", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'DISTANCE_FROM_OBJECT' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'DISTANCE_FROM_CAMERA'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'DISTANCE_FROM_CAMERA' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_min", "text": "Range Min", "when": "type == 'DISTANCE_FROM_CAMERA'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_max", "text": "Max", "when": "type == 'DISTANCE_FROM_CAMERA'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'DISTANCE_FROM_CAMERA' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "material_attribute", "text": "Material Attribute", "when": "type == 'MATERIAL'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'MATERIAL'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'MATERIAL' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'MATERIAL' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'TANGENT'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'TANGENT' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'TANGENT' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "amplitude", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "period", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "seed", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'NOISE' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'NOISE' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "angle_min", "text": "Angle Min", "when": "type == 'CREASE_ANGLE'", "active": "view_layer.use_freestyle"},
+            {"prop": "angle_max", "text": "Max", "when": "type == 'CREASE_ANGLE'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'CREASE_ANGLE'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'CREASE_ANGLE' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'CREASE_ANGLE' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'CURVATURE_3D'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'CURVATURE_3D' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'CURVATURE_3D' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "curvature_min", "text": "Curvature Min", "when": "type == 'CURVATURE_3D'", "active": "view_layer.use_freestyle"},
+            {"prop": "curvature_max", "text": "Max", "when": "type == 'CURVATURE_3D'", "active": "view_layer.use_freestyle"},
+            {"label": "Enable Face Smoothness to use this modifier", "icon": "STATUS_ERROR", "when": "type == 'CURVATURE_3D' and not view_layer.freestyle_settings.use_smoothness"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "VIEWLAYER_PT_freestyle_linestyle_thickness", "title": "Freestyle Thickness", "data": "view_layer.freestyle_settings.linesets.active.linestyle", "closed": true, "when": "scene.render.use_freestyle and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'} and view_layer.use_freestyle and view_layer.freestyle_settings.mode == 'EDITOR'",
+      "rows": [
+        {"label": "{view_layer.freestyle_settings.linesets.active.name} › {name}", "icon": "LINE_DATA"},
+        {"prop": "thickness", "text": "Base Thickness", "active": "view_layer.use_freestyle"},
+        {"prop": "thickness_position", "active": "view_layer.use_freestyle and chaining == 'PLAIN' and use_same_object"},
+        {"prop": "thickness_ratio", "slider": true, "when": "thickness_position == 'RELATIVE'", "active": "view_layer.use_freestyle and chaining == 'PLAIN' and use_same_object"},
+        {"operator": "scene.freestyle_thickness_modifier_add", "enum_menu": "type", "text": "Add Modifier", "active": "view_layer.use_freestyle"}
+      ],
+      "children": [
+        {
+          "id": "SHARIT_PT_freestyle_thickness_modifier", "title": "Thickness Modifier", "each": "thickness_modifiers", "each_context": "modifier",
+          "rows": [
+            {"prop": "name", "text": "-", "active": "view_layer.use_freestyle"},
+            {"prop": "use", "icon": "RESTRICT_RENDER_OFF", "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_copy", "icon": "DUPLICATE", "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_move", "icon": "TRIA_UP", "props": {"direction": "UP"}, "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_move", "icon": "TRIA_DOWN", "props": {"direction": "DOWN"}, "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_remove", "icon": "X", "active": "view_layer.use_freestyle"},
+            {"prop": "blend", "text": "Blend Mode", "active": "view_layer.use_freestyle"},
+            {"prop": "influence", "slider": true, "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'ALONG_STROKE'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'ALONG_STROKE' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"prop": "value_min", "text": "Value Min", "when": "type == 'ALONG_STROKE'", "active": "view_layer.use_freestyle"},
+            {"prop": "value_max", "text": "Max", "when": "type == 'ALONG_STROKE'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'ALONG_STROKE' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "target", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'DISTANCE_FROM_OBJECT' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_min", "text": "Range Min", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_max", "text": "Max", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"prop": "value_min", "text": "Value Min", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"prop": "value_max", "text": "Max", "when": "type == 'DISTANCE_FROM_OBJECT'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'DISTANCE_FROM_OBJECT' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'DISTANCE_FROM_CAMERA'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'DISTANCE_FROM_CAMERA' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_min", "text": "Range Min", "when": "type == 'DISTANCE_FROM_CAMERA'", "active": "view_layer.use_freestyle"},
+            {"prop": "range_max", "text": "Max", "when": "type == 'DISTANCE_FROM_CAMERA'", "active": "view_layer.use_freestyle"},
+            {"prop": "value_min", "text": "Value Min", "when": "type == 'DISTANCE_FROM_CAMERA'", "active": "view_layer.use_freestyle"},
+            {"prop": "value_max", "text": "Max", "when": "type == 'DISTANCE_FROM_CAMERA'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'DISTANCE_FROM_CAMERA' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "material_attribute", "text": "Material Attribute", "when": "type == 'MATERIAL'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'MATERIAL'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'MATERIAL' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"prop": "value_min", "text": "Value Min", "when": "type == 'MATERIAL'", "active": "view_layer.use_freestyle"},
+            {"prop": "value_max", "text": "Max", "when": "type == 'MATERIAL'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'MATERIAL' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "orientation", "when": "type == 'CALLIGRAPHY'", "active": "view_layer.use_freestyle"},
+            {"prop": "thickness_min", "text": "Thickness Min", "when": "type == 'CALLIGRAPHY'", "active": "view_layer.use_freestyle"},
+            {"prop": "thickness_max", "text": "Max", "when": "type == 'CALLIGRAPHY'", "active": "view_layer.use_freestyle"},
+            {"prop": "thickness_min", "text": "Thickness Min", "when": "type == 'TANGENT'", "active": "view_layer.use_freestyle"},
+            {"prop": "thickness_max", "text": "Max", "when": "type == 'TANGENT'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'TANGENT'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'TANGENT' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'TANGENT' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "amplitude", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "period", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "seed", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "use_asymmetric", "when": "type == 'NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "thickness_min", "text": "Thickness Min", "when": "type == 'CREASE_ANGLE'", "active": "view_layer.use_freestyle"},
+            {"prop": "thickness_max", "text": "Max", "when": "type == 'CREASE_ANGLE'", "active": "view_layer.use_freestyle"},
+            {"prop": "angle_min", "text": "Angle Min", "when": "type == 'CREASE_ANGLE'", "active": "view_layer.use_freestyle"},
+            {"prop": "angle_max", "text": "Max", "when": "type == 'CREASE_ANGLE'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'CREASE_ANGLE'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'CREASE_ANGLE' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'CREASE_ANGLE' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "thickness_min", "text": "Thickness Min", "when": "type == 'CURVATURE_3D'", "active": "view_layer.use_freestyle"},
+            {"prop": "thickness_max", "text": "Max", "when": "type == 'CURVATURE_3D'", "active": "view_layer.use_freestyle"},
+            {"prop": "curvature_min", "when": "type == 'CURVATURE_3D'", "active": "view_layer.use_freestyle"},
+            {"prop": "curvature_max", "when": "type == 'CURVATURE_3D'", "active": "view_layer.use_freestyle"},
+            {"prop": "mapping", "text": "Mapping", "when": "type == 'CURVATURE_3D'", "active": "view_layer.use_freestyle"},
+            {"prop": "invert", "when": "type == 'CURVATURE_3D' and mapping == 'LINEAR'", "active": "view_layer.use_freestyle"},
+            {"curve": "curve", "when": "type == 'CURVATURE_3D' and mapping == 'CURVE'", "active": "view_layer.use_freestyle"},
+            {"label": "Enable Face Smoothness to use this modifier", "icon": "STATUS_ERROR", "when": "type == 'CURVATURE_3D' and not view_layer.freestyle_settings.use_smoothness"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "VIEWLAYER_PT_freestyle_linestyle_geometry", "title": "Freestyle Geometry", "data": "view_layer.freestyle_settings.linesets.active.linestyle", "closed": true, "when": "scene.render.use_freestyle and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'} and view_layer.use_freestyle and view_layer.freestyle_settings.mode == 'EDITOR'",
+      "rows": [
+        {"label": "{view_layer.freestyle_settings.linesets.active.name} › {name}", "icon": "LINE_DATA"},
+        {"operator": "scene.freestyle_geometry_modifier_add", "enum_menu": "type", "text": "Add Modifier", "active": "view_layer.use_freestyle"}
+      ],
+      "children": [
+        {
+          "id": "SHARIT_PT_freestyle_geometry_modifier", "title": "Geometry Modifier", "each": "geometry_modifiers", "each_context": "modifier",
+          "rows": [
+            {"prop": "name", "text": "-", "active": "view_layer.use_freestyle"},
+            {"prop": "use", "icon": "RESTRICT_RENDER_OFF", "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_copy", "icon": "DUPLICATE", "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_move", "icon": "TRIA_UP", "props": {"direction": "UP"}, "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_move", "icon": "TRIA_DOWN", "props": {"direction": "DOWN"}, "active": "view_layer.use_freestyle"},
+            {"operator": "scene.freestyle_modifier_remove", "icon": "X", "active": "view_layer.use_freestyle"},
+            {"prop": "sampling", "when": "type == 'SAMPLING'", "active": "view_layer.use_freestyle"},
+            {"prop": "error", "when": "type == 'BEZIER_CURVE'", "active": "view_layer.use_freestyle"},
+            {"prop": "wavelength", "when": "type == 'SINUS_DISPLACEMENT'", "active": "view_layer.use_freestyle"},
+            {"prop": "amplitude", "when": "type == 'SINUS_DISPLACEMENT'", "active": "view_layer.use_freestyle"},
+            {"prop": "phase", "when": "type == 'SINUS_DISPLACEMENT'", "active": "view_layer.use_freestyle"},
+            {"prop": "amplitude", "when": "type == 'SPATIAL_NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "scale", "when": "type == 'SPATIAL_NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "octaves", "when": "type == 'SPATIAL_NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "smooth", "when": "type == 'SPATIAL_NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "use_pure_random", "when": "type == 'SPATIAL_NOISE'", "active": "view_layer.use_freestyle"},
+            {"prop": "frequency", "when": "type == 'PERLIN_NOISE_1D'", "active": "view_layer.use_freestyle"},
+            {"prop": "amplitude", "when": "type == 'PERLIN_NOISE_1D'", "active": "view_layer.use_freestyle"},
+            {"prop": "seed", "when": "type == 'PERLIN_NOISE_1D'", "active": "view_layer.use_freestyle"},
+            {"prop": "octaves", "when": "type == 'PERLIN_NOISE_1D'", "active": "view_layer.use_freestyle"},
+            {"prop": "angle", "when": "type == 'PERLIN_NOISE_1D'", "active": "view_layer.use_freestyle"},
+            {"prop": "frequency", "when": "type == 'PERLIN_NOISE_2D'", "active": "view_layer.use_freestyle"},
+            {"prop": "amplitude", "when": "type == 'PERLIN_NOISE_2D'", "active": "view_layer.use_freestyle"},
+            {"prop": "seed", "when": "type == 'PERLIN_NOISE_2D'", "active": "view_layer.use_freestyle"},
+            {"prop": "octaves", "when": "type == 'PERLIN_NOISE_2D'", "active": "view_layer.use_freestyle"},
+            {"prop": "angle", "when": "type == 'PERLIN_NOISE_2D'", "active": "view_layer.use_freestyle"},
+            {"prop": "backbone_length", "when": "type == 'BACKBONE_STRETCHER'", "active": "view_layer.use_freestyle"},
+            {"prop": "tip_length", "when": "type == 'TIP_REMOVER'", "active": "view_layer.use_freestyle"},
+            {"prop": "error", "when": "type == 'POLYGONIZATION'", "active": "view_layer.use_freestyle"},
+            {"prop": "offset", "when": "type == 'GUIDING_LINES'", "active": "view_layer.use_freestyle"},
+            {"prop": "shape", "expand": true, "when": "type == 'BLUEPRINT'", "active": "view_layer.use_freestyle"},
+            {"prop": "rounds", "when": "type == 'BLUEPRINT'", "active": "view_layer.use_freestyle"},
+            {"prop": "random_radius", "text": "Random Radius", "when": "type == 'BLUEPRINT' and shape in {'CIRCLES', 'ELLIPSES'}", "active": "view_layer.use_freestyle"},
+            {"prop": "random_center", "text": "Center", "when": "type == 'BLUEPRINT' and shape in {'CIRCLES', 'ELLIPSES'}", "active": "view_layer.use_freestyle"},
+            {"prop": "backbone_length", "text": "Backbone Length", "when": "type == 'BLUEPRINT' and shape == 'SQUARES'", "active": "view_layer.use_freestyle"},
+            {"prop": "random_backbone", "text": "Randomness", "when": "type == 'BLUEPRINT' and shape == 'SQUARES'", "active": "view_layer.use_freestyle"},
+            {"prop": "start", "when": "type == '2D_OFFSET'", "active": "view_layer.use_freestyle"},
+            {"prop": "end", "when": "type == '2D_OFFSET'", "active": "view_layer.use_freestyle"},
+            {"prop": "x", "when": "type == '2D_OFFSET'", "active": "view_layer.use_freestyle"},
+            {"prop": "y", "when": "type == '2D_OFFSET'", "active": "view_layer.use_freestyle"},
+            {"prop": "pivot", "when": "type == '2D_TRANSFORM'", "active": "view_layer.use_freestyle"},
+            {"prop": "pivot_u", "slider": true, "when": "type == '2D_TRANSFORM' and pivot == 'PARAM'", "active": "view_layer.use_freestyle"},
+            {"prop": "pivot_x", "text": "Pivot X", "when": "type == '2D_TRANSFORM' and pivot == 'ABSOLUTE'", "active": "view_layer.use_freestyle"},
+            {"prop": "pivot_y", "text": "Y", "when": "type == '2D_TRANSFORM' and pivot == 'ABSOLUTE'", "active": "view_layer.use_freestyle"},
+            {"prop": "scale_x", "text": "Scale X", "when": "type == '2D_TRANSFORM'", "active": "view_layer.use_freestyle"},
+            {"prop": "scale_y", "text": "Y", "when": "type == '2D_TRANSFORM'", "active": "view_layer.use_freestyle"},
+            {"prop": "angle", "when": "type == '2D_TRANSFORM'", "active": "view_layer.use_freestyle"},
+            {"prop": "tolerance", "when": "type == 'SIMPLIFICATION'", "active": "view_layer.use_freestyle"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "VIEWLAYER_PT_freestyle_linestyle_texture", "title": "Freestyle Texture", "data": "view_layer.freestyle_settings.linesets.active.linestyle", "closed": true, "when": "scene.render.use_freestyle and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'} and view_layer.use_freestyle and view_layer.freestyle_settings.mode == 'EDITOR'",
+      "rows": [
+        {"label": "{view_layer.freestyle_settings.linesets.active.name} › {name}", "icon": "LINE_DATA"},
+        {"prop": "use_nodes", "active": "view_layer.use_freestyle"},
+        {"prop": "texture_spacing", "text": "Spacing Along Stroke", "slider": true, "active": "view_layer.use_freestyle"},
+        {"id_picker": "active_texture", "text": "-", "new": "texture.new", "active": "view_layer.use_freestyle"}
+      ]
+    },
+    {
+      "id": "VIEWLAYER_PT_freestyle_animation", "title": "Freestyle Animation", "data": "view_layer", "closed": true, "when": "scene.render.use_freestyle and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "freestyle_settings.linesets.active.linestyle.animation_data.action", "text": "Action", "when": "freestyle_settings.linesets.active.linestyle.animation_data"},
+        {"prop": "freestyle_settings.linesets.active.linestyle.animation_data.action_slot", "text": "Slot", "when": "freestyle_settings.linesets.active.linestyle.animation_data and freestyle_settings.linesets.active.linestyle.animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "freestyle_settings.linesets.active.linestyle and not freestyle_settings.linesets.active.linestyle.animation_data"},
+        {"label": "No animatable data-block, please report as bug", "icon": "STATUS_ERROR", "when": "not freestyle_settings.linesets.active.linestyle"}
+      ]
+    },
+    {
+      "id": "MATERIAL_PT_freestyle_line", "title": "Freestyle Line", "data": "object.active_material", "closed": true, "when": "scene.render.use_freestyle and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "line_color"},
+        {"prop": "line_priority", "text": "Priority"}
+      ]
+    }
+  ]
+}

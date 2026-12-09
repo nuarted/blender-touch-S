@@ -1,0 +1,21 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (SH_NODE_MIX_RGB_LEGACY)",
+  "sections": [
+    {
+      "id": "ShaderNodeMixRGB_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "blend_type",
+          "text": "-"
+        },
+        {
+          "prop": "use_clamp"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_render_layers.cc",
+  "sections": [
+    {
+      "id": "CompositorNodeRLayers_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "scene",
+          "text": "-"
+        },
+        {
+          "prop": "layer",
+          "text": "-",
+          "when": "scene"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "Render button beside Layer (render.render with this layer and scene names as operator values)"
+  ]
+}

@@ -17,6 +17,7 @@
 #include "GPU_shader.hh"
 
 #include "GPU_index_buffer.hh"
+#include "GPU_sharit_free_check.hh"
 #include "GPU_vertex_buffer.hh"
 #include "gpu_backend.hh"
 #include "gpu_context_private.hh"
@@ -128,6 +129,7 @@ void GPU_batch_clear(Batch *batch)
 
 void GPU_batch_discard(Batch *batch)
 {
+  GPU_sharit_free_check_freed(batch, "batch");
   GPU_batch_clear(batch);
   delete batch;
 }

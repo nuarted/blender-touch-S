@@ -73,6 +73,9 @@
 #include "ED_object.hh"
 #include "ED_scene.hh"
 #include "ED_screen.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_frame.hh"
+#endif
 #include "ED_screen_types.hh"
 #include "ED_sequencer.hh"
 #include "ED_space_graph.hh"
@@ -999,6 +1002,17 @@ static bool actionzone_area_poll(bContext *C)
 #endif
         }
       }
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* Classic, a finger: anywhere in an editor, so #actionzone_invoke can pick the editor up
+       * (a held finger, or a drag on its header) or take a region edge near the finger; it
+       * passes everything else through. */
+      /* (Not in SHARiT Classic Touch's frame: there the frame and the dock arrange editors.) */
+      if (WM_ios_touch_ux() && !ed::sharit::frame_active() && WM_ios_touch_last_is_finger() &&
+          BKE_screen_find_area_xy(screen, SPACE_TYPE_ANY, xy))
+      {
+        return true;
+      }
+#endif
     }
   }
   return false;
@@ -1344,17 +1358,154 @@ bool ED_area_region_edge_at_xy(ScrArea *area, const int xy[2])
   const AZone *az = ED_area_actionzone_find_xy(area, xy);
   return az != nullptr && az->type == AZONE_REGION;
 }
+#ifdef WITH_APPLE_CROSSPLATFORM
+static void screen_area_touch_menu_create(bContext *C, ScrArea *area);
+/** The action zone started by a finger drag (a region resized by a finger doesn't collapse). */
+static bool g_azone_finger_drag = false;
+/** A held finger picked an editor up: the area join that follows only docks (no split, no
+ * join), see #area_join_update_data. */
+static bool g_area_dock_only = false;
+/** The editor a finger is moving (drawn lifted, see #ED_screen_ios_moving_area). */
+static const ScrArea *g_ios_moving_area = nullptr;
+
+const ScrArea *ED_screen_ios_moving_area()
+{
+  return g_ios_moving_area;
+}
+
+/**
+ * Classic, a finger drag: the nearest region edge (a sidebar, toolbar or tab column's resize
+ * edge) within 22 pt, so a finger can grab edges that are a few pixels wide for the mouse.
+ */
+static AZone *screen_actionzone_finger_region_edge(bScreen *screen, const int xy[2])
+{
+  const float pad = 0.5f * WM_ios_touch_target_px();
+  AZone *best = nullptr;
+  float best_dist = pad + 1.0f;
+  for (ScrArea &area : screen->areabase) {
+    for (AZone &zone : area.actionzones) {
+      if (zone.type != AZONE_REGION || zone.region == nullptr) {
+        continue;
+      }
+      const float dx = std::max({float(zone.x1 - xy[0]), 0.0f, float(xy[0] - zone.x2)});
+      const float dy = std::max({float(zone.y1 - xy[1]), 0.0f, float(xy[1] - zone.y2)});
+      const float dist = std::max(dx, dy);
+      if (dist <= pad && dist < best_dist) {
+        best_dist = dist;
+        best = &zone;
+      }
+    }
+  }
+  return best;
+}
+#endif
 
 static wmOperatorStatus actionzone_invoke(bContext *C, wmOperator *op, const wmEvent *event)
 {
   bScreen *screen = CTX_wm_screen(C);
   AZone *az = screen_actionzone_find_xy(screen, event->xy);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Classic's finger paths (pick-up, header drag, region-edge zone); not in SHARiT Classic
+   * Touch's frame. */
+  const bool finger_paths = WM_ios_touch_ux() && !ed::sharit::frame_active();
+  g_azone_finger_drag = finger_paths && (event->tablet.ios_touch & WM_IOS_TOUCH_FINGER) &&
+                        (event->tablet.ios_touch & WM_IOS_TOUCH_DRAG);
+  g_area_dock_only = false;
+  const bool finger = finger_paths && (event->tablet.ios_touch & WM_IOS_TOUCH_FINGER);
+  const bool near_edge = finger && ED_screen_ios_finger_edge(
+                                       CTX_wm_window(C), screen, event->xy[0], event->xy[1]);
+  /* Classic, a finger tap on an editor's corner handle: its menu (split, maximize, duplicate,
+   * move, close), at once. */
+  if (finger && !(event->tablet.ios_touch & WM_IOS_TOUCH_DRAG) && az && az->type == AZONE_AREA) {
+    if (ScrArea *corner_area = screen_actionzone_area(screen, az)) {
+      screen_area_touch_menu_create(C, corner_area);
+      return OPERATOR_FINISHED;
+    }
+  }
+  /* Where the finger pressed: a held finger (anywhere in an editor), or a drag from an empty
+   * part of an editor's header (its title bar), picks the editor up to move it. */
+  bool pick_up = false;
+  ScrArea *held_area = nullptr;
+  if (g_azone_finger_drag && !near_edge) {
+    held_area = BKE_screen_find_area_xy(screen, SPACE_TYPE_ANY, event->xy);
+    if (held_area && ED_area_is_global(held_area)) {
+      held_area = nullptr;
+    }
+    if (held_area && (event->tablet.ios_touch & WM_IOS_TOUCH_HELD)) {
+      pick_up = true;
+    }
+    else if (held_area) {
+      ARegion *region = ED_area_find_region_xy_visual(held_area, RGN_TYPE_ANY, event->xy);
+      rcti point;
+      BLI_rcti_init(&point, event->xy[0], event->xy[0], event->xy[1], event->xy[1]);
+      pick_up = region && ELEM(region->regiontype, RGN_TYPE_HEADER, RGN_TYPE_TOOL_HEADER) &&
+                ui::region_but_find_rect_over(region, &point) == nullptr;
+    }
+  }
+  /* A held finger on the top or status bar: nothing to move; its lift is the context menu. */
+  if (finger && (event->tablet.ios_touch & WM_IOS_TOUCH_HELD) && !near_edge && !pick_up) {
+    ScrArea *area_under = BKE_screen_find_area_xy(screen, SPACE_TYPE_ANY, event->xy);
+    if (area_under == nullptr || ED_area_is_global(area_under)) {
+      return OPERATOR_FINISHED;
+    }
+  }
+  if (finger && (event->tablet.ios_touch & WM_IOS_TOUCH_DRAG)) {
+    char line[160];
+    snprintf(line,
+             sizeof(line),
+             "press %d %d: %s%s%s",
+             event->xy[0],
+             event->xy[1],
+             (event->tablet.ios_touch & WM_IOS_TOUCH_HELD) ? "held " : "drag ",
+             near_edge ? "edge" : (pick_up ? "pick up editor" : "other"),
+             held_area ? "" : " (no editor)");
+    WM_ios_touch_log(line);
+  }
+  if (pick_up) {
+    {
+      for (AZone &zone : held_area->actionzones) {
+        if (zone.type == AZONE_AREA) {
+          az = &zone;
+          g_area_dock_only = true;
+          break;
+        }
+      }
+    }
+  }
+  else if (g_azone_finger_drag) {
+    /* An editor edge is handled by the area move (see below); otherwise the nearest region
+     * edge, as a finger can't hit a few pixels. */
+    if (!ED_screen_ios_finger_edge(CTX_wm_window(C), screen, event->xy[0], event->xy[1]) &&
+        (az == nullptr || az->type != AZONE_REGION))
+    {
+      if (AZone *finger_az = screen_actionzone_finger_region_edge(screen, event->xy)) {
+        az = finger_az;
+      }
+    }
+  }
+#endif
+
   /* Quick escape - Scroll azones only hide/unhide the scroll-bars,
    * they have their own handling. */
   if (az == nullptr || ELEM(az->type, AZONE_REGION_SCROLL)) {
     return OPERATOR_PASS_THROUGH;
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Classic, a finger drag: an editor edge within 22 pt always wins (the edge moves), and a
+   * finger never drags an area corner (split, join, move and dock are in the corner's menu, a
+   * tap away). The Apple Pencil and a mouse work as on the desktop. */
+  if (WM_ios_touch_ux() && (event->tablet.ios_touch & WM_IOS_TOUCH_FINGER) &&
+      (event->tablet.ios_touch & WM_IOS_TOUCH_DRAG) && !g_area_dock_only)
+  {
+    if (az->type == AZONE_AREA ||
+        ED_screen_ios_finger_edge(CTX_wm_window(C), screen, event->xy[0], event->xy[1]))
+    {
+      return OPERATOR_PASS_THROUGH;
+    }
+  }
+#endif
 
   /* ok we do the action-zone */
   sActionzoneData *sad = static_cast<sActionzoneData *>(
@@ -2131,6 +2282,11 @@ static bool area_move_reinit(bContext *C, wmOperator *op, bool extend, const int
 
 /* validate selection inside screen, set variables OK */
 /* return false: init failed */
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** The #wmTabletData.ios_touch of the event that invoked the area move. */
+static unsigned char g_area_move_ios_touch = 0;
+#endif
+
 static bool area_move_init(bContext *C, wmOperator *op, bool extend)
 {
   bScreen *screen = CTX_wm_screen(C);
@@ -2145,7 +2301,21 @@ static bool area_move_init(bContext *C, wmOperator *op, bool extend)
   /* setup */
   ScrEdge *actedge = screen_geom_find_active_scredge(win, screen, x, y);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Classic, a finger drag: the nearest edge within 22 pt, over whatever is under the finger. */
+  const bool finger_drag = WM_ios_touch_ux() && !ed::sharit::frame_active() &&
+                           (g_area_move_ios_touch & WM_IOS_TOUCH_FINGER) &&
+                           (g_area_move_ios_touch & WM_IOS_TOUCH_DRAG);
+  if (finger_drag) {
+    const int drag_axis = (g_area_move_ios_touch & WM_IOS_TOUCH_VERTICAL) ? 1 : 2;
+    if (ScrEdge *finger_edge = ED_screen_ios_finger_edge_ex(win, screen, x, y, drag_axis)) {
+      actedge = finger_edge;
+    }
+  }
+  if (area && !finger_drag) {
+#else
   if (area) {
+#endif
     /* Favor scroll bars and action zones over expanded edge zone. */
     const int xy[2] = {x, y};
     if (ED_area_actionzone_find_xy(area, xy)) {
@@ -2532,9 +2702,18 @@ static wmOperatorStatus area_move_invoke(bContext *C, wmOperator *op, const wmEv
   RNA_int_set(op->ptr, "x", event->xy[0]);
   RNA_int_set(op->ptr, "y", event->xy[1]);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  g_area_move_ios_touch = event->tablet.ios_touch;
+  const bool init_ok = area_move_init(C, op, event->modifier & KM_SHIFT);
+  g_area_move_ios_touch = 0;
+  if (!init_ok) {
+    return OPERATOR_PASS_THROUGH;
+  }
+#else
   if (!area_move_init(C, op, event->modifier & KM_SHIFT)) {
     return OPERATOR_PASS_THROUGH;
   }
+#endif
 
   sAreaMoveData *md = static_cast<sAreaMoveData *>(op->customdata);
 
@@ -2545,6 +2724,10 @@ static wmOperatorStatus area_move_invoke(bContext *C, wmOperator *op, const wmEv
   if (md->can_extend) {
     status.item_bool(IFACE_("Extend"), md->extending, ICON_EVENT_SHIFT);
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  WM_ios_haptic(1);
+#endif
 
   /* add temp handler */
   screen_modal_action_begin();
@@ -3320,6 +3503,9 @@ struct RegionMoveData {
   int orig_xy[2];
   int maxsize;
   AZEdge edge;
+  /** Started by a finger (Classic on iOS): the region stops at its smallest size instead of
+   * collapsing, which a finger did by accident. */
+  bool finger;
 };
 
 static bool is_split_edge(const int alignment, const AZEdge edge)
@@ -3365,6 +3551,10 @@ static wmOperatorStatus region_scale_invoke(bContext *C, wmOperator *op, const w
     op->customdata = rmd;
 
     rmd->az = az;
+#ifdef WITH_APPLE_CROSSPLATFORM
+    rmd->finger = g_azone_finger_drag;
+    WM_ios_haptic(1);
+#endif
     /* special case for region within region - this allows the scale of
      * the parent region if the azone edge is not the edge splitting
      * both regions */
@@ -3554,7 +3744,12 @@ static wmOperatorStatus region_scale_modal(bContext *C, wmOperator *op, const wm
         const int collapse_size = BKE_regiontype_uses_category_tabs(rmd->region->runtime->type) ?
                                       (UI_PANEL_CATEGORY_MIN_WIDTH / aspect_x) * 0.75f :
                                       UI_UNIT_X / aspect_x;
-        if (size_no_snap < collapse_size) {
+        if (size_no_snap < collapse_size && rmd->finger &&
+            !(rmd->region->flag & RGN_FLAG_HIDDEN))
+        {
+          rmd->region->sizex = std::max(int(rmd->region->sizex), int(collapse_size));
+        }
+        else if (size_no_snap < collapse_size) {
           rmd->region->sizex = rmd->origval;
           if (!(rmd->region->flag & RGN_FLAG_HIDDEN)) {
             region_scale_toggle_hidden(C, rmd);
@@ -3609,7 +3804,12 @@ static wmOperatorStatus region_scale_modal(bContext *C, wmOperator *op, const wm
         /* NOTE: `UI_UNIT_Y / 4` means you need to drag the footer and execute region
          * almost all the way down for it to become hidden, this is done
          * otherwise its too easy to do this by accident. */
-        if (size_no_snap < (UI_UNIT_Y / 4) / aspect_y) {
+        if (size_no_snap < (UI_UNIT_Y / 4) / aspect_y && rmd->finger &&
+            !(rmd->region->flag & RGN_FLAG_HIDDEN))
+        {
+          rmd->region->sizey = std::max(int(rmd->region->sizey), int((UI_UNIT_Y / 4) / aspect_y));
+        }
+        else if (size_no_snap < (UI_UNIT_Y / 4) / aspect_y) {
           rmd->region->sizey = rmd->origval;
           if (!(rmd->region->flag & RGN_FLAG_HIDDEN)) {
             region_scale_toggle_hidden(C, rmd);
@@ -4654,6 +4854,8 @@ struct sAreaJoinData {
   bool close_win;             /* Close the source window when done. */
   void *draw_callback;        /* call #screen_draw_join_highlight */
   void *draw_dock_callback;   /* call #screen_draw_dock_highlight, overlay on draw_dock_win. */
+  /** Classic, a held finger moves the editor: dock only, never split or join. */
+  bool dock_only;
 };
 
 static void area_join_draw_cb(const wmWindow *win, void *userdata)
@@ -4804,6 +5006,9 @@ static bool area_join_apply(bContext *C, wmOperator *op)
 /* finish operation */
 static void area_join_exit(bContext *C, wmOperator *op)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  g_ios_moving_area = nullptr;
+#endif
   sAreaJoinData *jd = static_cast<sAreaJoinData *>(op->customdata);
 
   if (jd) {
@@ -4869,6 +5074,11 @@ static wmOperatorStatus area_join_invoke(bContext *C, wmOperator *op, const wmEv
     sAreaJoinData *jd = static_cast<sAreaJoinData *>(op->customdata);
     jd->start_x = sad->x;
     jd->start_y = sad->y;
+#ifdef WITH_APPLE_CROSSPLATFORM
+    jd->dock_only = g_area_dock_only;
+    g_area_dock_only = false;
+    g_ios_moving_area = jd->dock_only ? jd->sa1 : nullptr;
+#endif
     jd->draw_callback = WM_draw_cb_activate(CTX_wm_window(C), area_join_draw_cb, op);
 
     WM_event_add_modal_handler(C, op);
@@ -4900,6 +5110,10 @@ static wmOperatorStatus area_join_invoke(bContext *C, wmOperator *op, const wmEv
 /* Apply the docking of the area. */
 void static area_docking_apply(bContext *C, wmOperator *op)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  WM_ios_haptic(3);
+  WM_ios_touch_log("editor docked");
+#endif
   sAreaJoinData *jd = static_cast<sAreaJoinData *>(op->customdata);
 
   int offset1;
@@ -5278,6 +5492,19 @@ static void area_join_update_data(bContext *C, sAreaJoinData *jd, const wmEvent 
     jd->end_time = jd->start_time + AREA_DOCK_FADEIN;
   }
 
+  if (jd->dock_only) {
+    /* Moving the editor: only a docking place in another editor counts. */
+    jd->split_fac = 0.0f;
+    if (jd->sa1 == area || jd->dock_target == AreaDockTarget::None) {
+      jd->dir = SCREEN_DIR_NONE;
+      jd->dock_target = (jd->sa1 == area) ? AreaDockTarget::None : jd->dock_target;
+    }
+    if (jd->sa1 == area) {
+      jd->sa2 = area;
+      return;
+    }
+  }
+
   if (jd->sa1 == area) {
     const int drag_threshold = 20 * UI_SCALE_FAC;
     jd->sa2 = area;
@@ -5303,6 +5530,9 @@ static void area_join_update_data(bContext *C, sAreaJoinData *jd, const wmEvent 
   jd->win2 = WM_window_find_by_area(CTX_wm_manager(C), jd->sa2);
   jd->dir = area_getorientation(jd->sa1, jd->sa2);
   jd->dock_target = area_docking_target(jd, event);
+  if (jd->dock_only && jd->dock_target == AreaDockTarget::None) {
+    jd->dir = SCREEN_DIR_NONE;
+  }
 }
 
 static void area_join_cancel(bContext *C, wmOperator *op)

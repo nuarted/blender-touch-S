@@ -1,0 +1,150 @@
+{
+  "root": "object",
+  "sections": [
+    {
+      "id": "VIEW3D_PT_active_tool_duplicate", "title": "Active Tool", "closed": false, "hide_header": true, "data": "scene.tool_settings.curves_sculpt",
+      "rows": [
+        {"label": "@tool", "tool_icon": true},
+        {"separator": true}
+      ],
+      "children": [
+        {
+          "id": "VIEW3D_PT_active_tool_duplicate_annotation", "title": "", "hide_header": true, "data": "py:C.active_annotation_layer", "data_type": "AnnotationLayer", "from": "space_toolsystem_toolbar.py:188", "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'}",
+          "rows": [
+            {"prop": "color", "text": "Annotation"},
+            {"prop": "scene.annotation.layers.active_note", "text": "-"}
+          ]
+        },
+        {
+          "id": "VIEW3D_PT_active_tool_duplicate_rest", "title": "", "hide_header": true,
+          "rows": [
+            {"prop": "scene.tool_settings.annotation_stroke_placement_view3d", "text": "Placement", "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'}"},
+            {"prop": "scene.tool_settings.use_annotation_stroke_endpoints", "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'} and scene.tool_settings.annotation_stroke_placement_view3d == 'SURFACE'"},
+            {"prop": "scene.tool_settings.use_annotation_project_only_selected", "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'} and scene.tool_settings.annotation_stroke_placement_view3d == 'SURFACE'"},
+            {"prop": "tool_op:GPENCIL_OT_annotate.arrowstyle_start", "text": "Style Start", "when": "tool == 'builtin.annotate_line'"},
+            {"prop": "tool_op:GPENCIL_OT_annotate.arrowstyle_end", "text": "End", "when": "tool == 'builtin.annotate_line'"},
+            {"prop": "tool_op:GPENCIL_OT_annotate.use_stabilizer", "text": "Stabilize Stroke", "when": "tool == 'builtin.annotate'"},
+            {"prop": "tool_op:GPENCIL_OT_annotate.stabilizer_radius", "text": "Radius", "slider": true, "when": "tool == 'builtin.annotate'", "active": "tool_op:GPENCIL_OT_annotate.use_stabilizer"},
+            {"prop": "tool_op:GPENCIL_OT_annotate.stabilizer_factor", "text": "Factor", "slider": true, "when": "tool == 'builtin.annotate'", "active": "tool_op:GPENCIL_OT_annotate.use_stabilizer"},
+            {"prop": "preferences.edit.grease_pencil_eraser_radius", "text": "Radius", "when": "tool == 'builtin.annotate_eraser'"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "VIEW3D_PT_tools_brush_select", "title": "Brush Asset", "closed": false, "data": "scene.tool_settings.curves_sculpt", "when": "tool in {'builtin.brush', 'builtin_brush.selection_paint', 'builtin_brush.density', 'builtin_brush.add', 'builtin_brush.delete'}",
+      "rows": [
+        {"operator": "wm.call_asset_shelf_popover", "text": "Brush", "icon": "BRUSH_DATA", "props": {"name": "VIEW3D_AST_brush_sculpt_curves"}},
+        {"prop": "brush.name", "text": "-", "when": "brush"},
+        {"operator": "wm.call_menu", "text": "Brush Specials", "icon": "DOWNARROW_HLT", "props": {"name": "VIEW3D_MT_brush_context_menu"}, "when": "brush"}
+      ]
+    },
+    {
+      "id": "VIEW3D_PT_tools_brush_settings", "title": "Brush Settings", "closed": false, "data": "scene.tool_settings.curves_sculpt.brush", "when": "tool in {'builtin.brush', 'builtin_brush.selection_paint', 'builtin_brush.density', 'builtin_brush.add', 'builtin_brush.delete'} and scene.tool_settings.curves_sculpt.brush",
+      "rows": [
+        {"prop": "size", "text": "Size", "slider": true, "when": "not use_unified_size", "trailing": [{"prop": "use_unified_size", "icon_on": "BRUSHES_ALL", "icon_off": "BRUSHES_ALL"}, {"prop": "use_pressure_size", "icon_on": "STYLUS_PRESSURE", "icon_off": "STYLUS_PRESSURE"}, {"prop": "scene.tool_settings.curves_sculpt.show_size_curve", "icon_on": "DOWNARROW_HLT", "icon_off": "RIGHTARROW"}]},
+        {"prop": "scene.tool_settings.curves_sculpt.unified_paint_settings.size", "text": "Size", "slider": true, "when": "use_unified_size", "trailing": [{"prop": "use_unified_size", "icon_on": "BRUSHES_ALL", "icon_off": "BRUSHES_ALL"}, {"prop": "use_pressure_size", "icon_on": "STYLUS_PRESSURE", "icon_off": "STYLUS_PRESSURE"}, {"prop": "scene.tool_settings.curves_sculpt.show_size_curve", "icon_on": "DOWNARROW_HLT", "icon_off": "RIGHTARROW"}]},
+        {"curve": "curve_size", "when": "scene.tool_settings.curves_sculpt.show_size_curve", "active": "use_pressure_size"},
+        {"prop": "strength", "slider": true, "when": "curves_sculpt_brush_type not in {'SLIDE', 'ADD', 'DELETE'} and not use_unified_strength", "trailing": [{"prop": "use_unified_strength", "icon_on": "BRUSHES_ALL", "icon_off": "BRUSHES_ALL"}, {"prop": "use_pressure_strength", "icon_on": "STYLUS_PRESSURE", "icon_off": "STYLUS_PRESSURE"}, {"prop": "scene.tool_settings.curves_sculpt.show_strength_curve", "icon_on": "DOWNARROW_HLT", "icon_off": "RIGHTARROW"}]},
+        {"prop": "scene.tool_settings.curves_sculpt.unified_paint_settings.strength", "slider": true, "when": "curves_sculpt_brush_type not in {'SLIDE', 'ADD', 'DELETE'} and use_unified_strength", "trailing": [{"prop": "use_unified_strength", "icon_on": "BRUSHES_ALL", "icon_off": "BRUSHES_ALL"}, {"prop": "use_pressure_strength", "icon_on": "STYLUS_PRESSURE", "icon_off": "STYLUS_PRESSURE"}, {"prop": "scene.tool_settings.curves_sculpt.show_strength_curve", "icon_on": "DOWNARROW_HLT", "icon_off": "RIGHTARROW"}]},
+        {"prop": "strength", "slider": true, "when": "curves_sculpt_brush_type == 'SLIDE' and not use_unified_strength", "trailing": [{"prop": "use_unified_strength", "icon_on": "BRUSHES_ALL", "icon_off": "BRUSHES_ALL"}]},
+        {"prop": "scene.tool_settings.curves_sculpt.unified_paint_settings.strength", "slider": true, "when": "curves_sculpt_brush_type == 'SLIDE' and use_unified_strength", "trailing": [{"prop": "use_unified_strength", "icon_on": "BRUSHES_ALL", "icon_off": "BRUSHES_ALL"}]},
+        {"curve": "curve_strength", "when": "curves_sculpt_brush_type not in {'SLIDE', 'ADD', 'DELETE'} and scene.tool_settings.curves_sculpt.show_strength_curve", "active": "use_pressure_strength"},
+        {"separator": true, "when": "curves_sculpt_brush_type not in {'ADD', 'DELETE'}"},
+        {"prop": "direction", "expand": true, "when": "curves_sculpt_brush_type in {'GROW_SHRINK', 'SELECTION_PAINT'}"},
+        {"prop": "curves_sculpt_settings.add_amount", "when": "curves_sculpt_brush_type == 'ADD'"},
+        {"prop": "curves_sculpt_settings.density_add_attempts", "text": "Count Max", "when": "curves_sculpt_brush_type == 'DENSITY'"},
+        {"prop": "curves_sculpt_settings.use_length_interpolate", "text": "Length", "heading": "Interpolate", "when": "curves_sculpt_brush_type in {'ADD', 'DENSITY'}"},
+        {"prop": "curves_sculpt_settings.use_radius_interpolate", "text": "Radius", "when": "curves_sculpt_brush_type in {'ADD', 'DENSITY'}"},
+        {"prop": "curves_sculpt_settings.use_shape_interpolate", "text": "Shape", "when": "curves_sculpt_brush_type in {'ADD', 'DENSITY'}"},
+        {"prop": "curves_sculpt_settings.use_point_count_interpolate", "text": "Point Count", "when": "curves_sculpt_brush_type in {'ADD', 'DENSITY'}"},
+        {"prop": "curves_sculpt_settings.curve_length", "text": "Length", "when": "curves_sculpt_brush_type in {'ADD', 'DENSITY'}", "active": "not curves_sculpt_settings.use_length_interpolate"},
+        {"prop": "curves_sculpt_settings.curve_radius", "text": "Radius", "when": "curves_sculpt_brush_type in {'ADD', 'DENSITY'}", "active": "not curves_sculpt_settings.use_radius_interpolate"},
+        {"prop": "curves_sculpt_settings.points_per_curve", "text": "Points", "when": "curves_sculpt_brush_type in {'ADD', 'DENSITY'}", "active": "not curves_sculpt_settings.use_point_count_interpolate"},
+        {"prop": "curves_sculpt_settings.use_uniform_scale", "when": "curves_sculpt_brush_type == 'GROW_SHRINK'"},
+        {"prop": "curves_sculpt_settings.minimum_length", "when": "curves_sculpt_brush_type == 'GROW_SHRINK'"}
+      ],
+      "children": [
+        {
+          "id": "VIEW3D_PT_tools_brush_stroke", "title": "Stroke", "closed": true, "when": "tool in {'builtin.brush', 'builtin_brush.selection_paint', 'builtin_brush.density', 'builtin_brush.add', 'builtin_brush.delete'}",
+          "rows": [
+            {"prop": "stroke_method"},
+            {"separator": true},
+            {"prop": "use_edge_to_edge", "text": "Edge to Edge", "when": "stroke_method == 'ANCHORED'"},
+            {"prop": "rate", "text": "Rate", "slider": true, "when": "stroke_method == 'AIRBRUSH'"},
+            {"prop": "spacing", "text": "Spacing", "when": "stroke_method == 'SPACE'", "trailing": [{"prop": "use_pressure_spacing", "icon_on": "STYLUS_PRESSURE", "icon_off": "STYLUS_PRESSURE"}, {"prop": "scene.tool_settings.curves_sculpt.show_spacing_curve", "icon_on": "DOWNARROW_HLT", "icon_off": "RIGHTARROW"}]},
+            {"curve": "curve_spacing", "when": "stroke_method == 'SPACE' and scene.tool_settings.curves_sculpt.show_spacing_curve", "active": "use_pressure_spacing"},
+            {"prop": "spacing", "text": "Spacing", "when": "stroke_method in {'LINE', 'CURVE'}"},
+            {"separator": true, "when": "stroke_method == 'CURVE'"},
+            {"id_picker": "paint_curve", "text": "-", "new": "paintcurve.new", "when": "stroke_method == 'CURVE'"},
+            {"operator": "paintcurve.draw", "when": "stroke_method == 'CURVE'"},
+            {"separator": true, "when": "stroke_method == 'CURVE'"},
+            {"separator": true, "when": "stroke_method in {'SPACE', 'LINE', 'CURVE'}"},
+            {"prop": "dash_ratio", "text": "Dash Ratio", "when": "stroke_method in {'SPACE', 'LINE', 'CURVE'}"},
+            {"prop": "dash_samples", "text": "Dash Length", "when": "stroke_method in {'SPACE', 'LINE', 'CURVE'}"},
+            {"separator": true},
+            {"prop": "jitter", "slider": true, "when": "jitter_unit == 'BRUSH'", "trailing": [{"prop": "use_pressure_jitter", "icon_on": "STYLUS_PRESSURE", "icon_off": "STYLUS_PRESSURE"}, {"prop": "scene.tool_settings.curves_sculpt.show_jitter_curve", "icon_on": "DOWNARROW_HLT", "icon_off": "RIGHTARROW"}]},
+            {"prop": "jitter_absolute", "when": "jitter_unit != 'BRUSH'", "trailing": [{"prop": "use_pressure_jitter", "icon_on": "STYLUS_PRESSURE", "icon_off": "STYLUS_PRESSURE"}, {"prop": "scene.tool_settings.curves_sculpt.show_jitter_curve", "icon_on": "DOWNARROW_HLT", "icon_off": "RIGHTARROW"}]},
+            {"curve": "curve_jitter", "when": "scene.tool_settings.curves_sculpt.show_jitter_curve", "active": "use_pressure_jitter"},
+            {"prop": "jitter_unit", "expand": true},
+            {"separator": true},
+            {"prop": "input_samples", "slider": true, "when": "not use_unified_input_samples", "trailing": [{"prop": "use_unified_input_samples", "icon_on": "BRUSHES_ALL", "icon_off": "BRUSHES_ALL"}]},
+            {"prop": "scene.tool_settings.curves_sculpt.unified_paint_settings.input_samples", "slider": true, "when": "use_unified_input_samples", "trailing": [{"prop": "use_unified_input_samples", "icon_on": "BRUSHES_ALL", "icon_off": "BRUSHES_ALL"}]}
+          ],
+          "children": [
+            {
+              "id": "VIEW3D_PT_tools_brush_stroke_smooth_stroke", "title": "Stabilize Stroke", "closed": true, "when": "tool in {'builtin.brush', 'builtin_brush.selection_paint', 'builtin_brush.density', 'builtin_brush.add', 'builtin_brush.delete'} and scene.tool_settings.curves_sculpt.brush.brush_capabilities.has_smooth_stroke", "header_prop": "use_smooth_stroke",
+              "rows": [
+                {"prop": "smooth_stroke_radius", "text": "Radius", "slider": true, "active": "use_smooth_stroke"},
+                {"prop": "smooth_stroke_factor", "text": "Factor", "slider": true, "active": "use_smooth_stroke"}
+              ]
+            }
+          ]
+        },
+        {
+          "id": "VIEW3D_PT_tools_brush_falloff", "title": "Falloff", "closed": true, "when": "tool in {'builtin.brush', 'builtin_brush.selection_paint', 'builtin_brush.density', 'builtin_brush.add', 'builtin_brush.delete'} and scene.tool_settings.curves_sculpt.brush.curve_distance_falloff and scene.tool_settings.curves_sculpt.brush.curves_sculpt_brush_type not in {'ADD', 'DELETE', 'CUT'}",
+          "rows": [
+            {"prop": "curve_distance_falloff_preset", "text": "-"},
+            {"curve": "curve_distance_falloff", "when": "curve_distance_falloff_preset == 'CUSTOM'"}
+          ]
+        },
+        {
+          "id": "VIEW3D_PT_tools_brush_display", "title": "Cursor", "closed": true, "header_prop": "scene.tool_settings.curves_sculpt.show_brush",
+          "rows": [
+            {"prop": "cursor_color_add", "text": "Cursor Color", "active": "scene.tool_settings.curves_sculpt.show_brush"},
+            {"separator": true},
+            {"prop": "cursor_overlay_alpha", "text": "Falloff Opacity", "active": "scene.tool_settings.curves_sculpt.show_brush", "trailing": [{"prop": "use_cursor_overlay_override", "icon_on": "BRUSH_DATA", "icon_off": "BRUSH_DATA"}, {"prop": "use_cursor_overlay", "icon_on": "HIDE_OFF", "icon_off": "HIDE_ON"}]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "VIEW3D_PT_curves_sculpt_symmetry", "title": "Symmetry", "closed": true, "when": "object.type == 'CURVES'",
+      "rows": [
+        {"prop": "object.data.use_mirror_x", "with": ["object.data.use_mirror_y", "object.data.use_mirror_z"], "labels": ["X", "Y", "Z"], "toggle": true, "text": "Mirror"}
+      ]
+    },
+    {
+      "id": "WORKSPACE_PT_main", "title": "Workspace", "closed": true, "data": "workspace",
+      "rows": [
+        {"prop": "use_pin_scene"},
+        {"prop": "object_mode", "text": "Mode"},
+        {"prop": "sequencer_scene"},
+        {"prop": "use_scene_time_sync"}
+      ],
+      "children": [
+        {
+          "id": "WORKSPACE_PT_addons", "title": "Filter Add-ons", "closed": false, "header_prop": "use_filter_by_owner",
+          "rows": []
+        },
+        {
+          "id": "WORKSPACE_PT_custom_props", "title": "Custom Properties", "closed": true, "when": "workspace",
+          "rows": [
+            {"operator": "wm.properties_add", "text": "New", "icon": "ADD", "props": {"data_path": "workspace"}},
+            {"auto": "custom"}
+          ]
+        }
+      ]
+    }
+  ]
+}

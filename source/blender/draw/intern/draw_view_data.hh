@@ -24,6 +24,7 @@
 #include "engines/image/image_engine.h"
 #include "engines/overlay/overlay_engine.h"
 #include "engines/select/select_engine.hh"
+#include "engines/sharit_sculpt/sharit_sculpt_engine.h"
 #include "engines/workbench/workbench_engine.h"
 
 namespace blender {
@@ -74,6 +75,8 @@ struct DRWViewData {
   /** Engines running for this viewport. nullptr if not enabled. */
   eevee::Engine eevee;
   workbench::Engine workbench;
+  /** SHARiT: Sculpt Mode's matcap renderer, instead of Workbench (see #sharit_sculpt). */
+  draw::sharit_sculpt::Engine sharit_sculpt;
   draw::external::Engine external;
   image_engine::Engine image;
   draw::gpencil::Engine grease_pencil;
@@ -110,6 +113,7 @@ struct DRWViewData {
 
     callback(eevee);
     callback(workbench);
+    callback(sharit_sculpt);
     callback(external);
     callback(image);
 #ifdef WITH_DRAW_DEBUG

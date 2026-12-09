@@ -1,0 +1,22 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_attribute.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeAttribute_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "attribute_type",
+          "text": "-"
+        },
+        {
+          "prop": "attribute_name",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

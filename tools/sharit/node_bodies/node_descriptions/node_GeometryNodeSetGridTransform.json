@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_set_grid_transform.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeSetGridTransform_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

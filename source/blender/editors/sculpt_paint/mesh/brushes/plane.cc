@@ -42,6 +42,12 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_undo.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 
 inline namespace plane_cc {
@@ -52,6 +58,8 @@ struct LocalData {
   Vector<float> factors;
   Vector<float> distances;
   Vector<float3> translations;
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts_in_local_box). */
+  Vector<int> node_verts;
 };
 
 static void calc_local_positions(const float4x4 &mat,
@@ -266,44 +274,87 @@ static void calc_grids(const Depsgraph &depsgraph,
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
 
   const Span<int> grids = node.grids();
-  const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+  /* Everything after the hide and mask factors. Front faces and auto-masking only on the whole
+   * node (the vertices a dab can reach are taken only without them). */
+  auto calc_translations_from = [&](const Span<float3> positions,
+                                    const MutableSpan<float> factors,
+                                    const MutableSpan<float3> translations,
+                                    const bool whole_node) {
+    filter_region_clip_factors(ss, positions, factors);
 
-  tls.factors.resize(positions.size());
-  const MutableSpan<float> factors = tls.factors;
-  fill_factor_from_hide_and_mask(subdiv_ccg, grids, factors);
-  filter_region_clip_factors(ss, positions, factors);
+    if (whole_node && (brush.flag & BRUSH_FRONTFACE)) {
+      calc_front_face(cache.view_normal_symm, subdiv_ccg, grids, factors);
+    }
 
-  if (brush.flag & BRUSH_FRONTFACE) {
-    calc_front_face(cache.view_normal_symm, subdiv_ccg, grids, factors);
+    tls.local_positions.resize(positions.size());
+    const MutableSpan<float3> local_positions = tls.local_positions;
+    math::transform_points(positions, mat, local_positions, false);
+
+    tls.distances.resize(positions.size());
+    const MutableSpan<float> distances = tls.distances;
+    calc_local_distances(height, depth, local_positions, distances);
+    filter_distances_with_radius(1.0f, distances, factors);
+
+    apply_hardness_to_distances(1.0f, cache.hardness, distances);
+    BKE_brush_calc_curve_factors(eBrushCurvePreset(brush.curve_distance_falloff_preset),
+                                 brush.curve_distance_falloff,
+                                 distances,
+                                 1.0f,
+                                 factors);
+
+    if (whole_node) {
+      auto_mask::calc_grids_factors(
+          depsgraph, object, cache.automasking.get(), node, grids, factors);
+    }
+
+    calc_brush_texture_factors(PaintMode::Sculpt, ss, brush, positions, factors);
+
+    scale_factors_by_height_and_depth(height, depth, local_positions, factors);
+    calc_translations(
+        plane_normal, cache.radius, strength, local_positions, factors, translations);
+
+    clip_and_lock_translations(sd, ss, positions, translations);
+  };
+
+  /* Only the vertices the dab can reach: within one radius of the plane's center across it,
+   * and the height above it and the depth below (local units are the radius). */
+  if (sparse_grid_verts_in_local_box(ss,
+                                     brush,
+                                     node,
+                                     mat,
+                                     float3(-1.0f, -1.0f, -std::max(depth, 0.0f)),
+                                     float3(1.0f, 1.0f, std::max(height, 0.0f)),
+                                     tls.node_verts))
+  {
+    const Span<int> node_verts = tls.node_verts;
+    Array<float3> dense;
+    if (bke::pbvh::sculpt_debug_verify()) {
+      /* The full computation, not applied, to check the sparse one against. */
+      const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+      tls.factors.resize(positions.size());
+      fill_factor_from_hide_and_mask(subdiv_ccg, grids, tls.factors);
+      dense.reinitialize(positions.size());
+      calc_translations_from(positions, tls.factors, dense, true);
+    }
+    const MutableSpan positions = gather_grids_positions_sparse(
+        subdiv_ccg, grids, node_verts, tls.positions);
+    tls.factors.resize(positions.size());
+    fill_factor_from_hide_and_mask_sparse(subdiv_ccg, grids, node_verts, tls.factors);
+    tls.translations.resize(positions.size());
+    calc_translations_from(positions, tls.factors, tls.translations, false);
+    if (!dense.is_empty()) {
+      verify_sparse_translations("plane", dense, node_verts, tls.translations);
+    }
+    apply_translations_sparse(tls.translations, grids, node_verts, subdiv_ccg);
+    return;
   }
 
-  tls.local_positions.resize(positions.size());
-  const MutableSpan<float3> local_positions = tls.local_positions;
-  math::transform_points(positions, mat, local_positions, false);
-
-  tls.distances.resize(positions.size());
-  const MutableSpan<float> distances = tls.distances;
-  calc_local_distances(height, depth, local_positions, distances);
-  filter_distances_with_radius(1.0f, distances, factors);
-
-  apply_hardness_to_distances(1.0f, cache.hardness, distances);
-  BKE_brush_calc_curve_factors(eBrushCurvePreset(brush.curve_distance_falloff_preset),
-                               brush.curve_distance_falloff,
-                               distances,
-                               1.0f,
-                               factors);
-
-  auto_mask::calc_grids_factors(depsgraph, object, cache.automasking.get(), node, grids, factors);
-
-  calc_brush_texture_factors(PaintMode::Sculpt, ss, brush, positions, factors);
-
+  const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+  tls.factors.resize(positions.size());
+  fill_factor_from_hide_and_mask(subdiv_ccg, grids, tls.factors);
   tls.translations.resize(positions.size());
-  const MutableSpan<float3> translations = tls.translations;
-  scale_factors_by_height_and_depth(height, depth, local_positions, factors);
-  calc_translations(plane_normal, cache.radius, strength, local_positions, factors, translations);
-
-  clip_and_lock_translations(sd, ss, positions, translations);
-  apply_translations(translations, grids, subdiv_ccg);
+  calc_translations_from(positions, tls.factors, tls.translations, true);
+  apply_translations(tls.translations, grids, subdiv_ccg);
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,
@@ -363,6 +414,134 @@ static void calc_bmesh(const Depsgraph &depsgraph,
 
 }  // namespace plane_cc
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: a dense mesh's dab whose plane was left to the brush pass (#plane::calc_node_mask): the
+ * area sample, the plane and the brush in one GPU submission
+ * (#gpu_sculpt::mesh_plane_fused_dab). `node_mask` holds the nodes the brush was expected to
+ * reach; the ones the plane really reaches are found once it is known, as the usual search does.
+ */
+static void do_plane_brush_fused(const Depsgraph &depsgraph,
+                                 const Sculpt &sd,
+                                 Object &object,
+                                 const IndexMask &node_mask)
+{
+  SculptSession &ss = *object.runtime->sculpt_session;
+  StrokeCache &cache = *ss.cache;
+  bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
+  const Brush &brush = *BKE_paint_brush_for_read(&sd.paint);
+  const bool use_original = !cache.accum;
+  IndexMaskMemory memory;
+  const Span<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
+  const float margin = gpu_sculpt::mesh_plane_fused_margin();
+  /* The sample's nodes and the plane's, as #plane::calc_node_mask picks them. The expected nodes
+   * were searched wider than the brush around the cursor, so the sample's are among them, and so
+   * are the plane's while its center is within that margin of the cursor: those are picked from
+   * the expected ones without walking the tree again. */
+  const IndexMask sample_mask =
+      margin > 0.0f ?
+          IndexMask::from_predicate(node_mask,
+                                    memory,
+                                    [&](const int i) {
+                                      return node_in_sphere(nodes[i],
+                                                            cache.location_symm,
+                                                            cache.radius_squared,
+                                                            use_original);
+                                    }) :
+          gather_nodes(pbvh,
+                       eBrushFalloffShape(brush.falloff_shape),
+                       use_original,
+                       cache.location_symm,
+                       cache.radius_squared,
+                       cache.view_normal_symm,
+                       memory);
+  const auto reached = [&](const float3 &plane_center) {
+    if (margin > 0.0f &&
+        math::distance(plane_center, cache.location_symm) <= cache.radius * margin * 0.999f)
+    {
+      return IndexMask::from_predicate(node_mask, memory, [&](const int i) {
+        return node_in_sphere(nodes[i], plane_center, cache.radius_squared, use_original);
+      });
+    }
+    return bke::pbvh::search_nodes(pbvh, memory, [&](const bke::pbvh::Node &node) {
+      if (node_fully_masked_or_hidden(node)) {
+        return false;
+      }
+      return node_in_sphere(node, plane_center, cache.radius_squared, use_original);
+    });
+  };
+  /* The brush pass's settings, as #do_plane_brush. */
+  const bool flip = cache.initial_direction_flipped;
+  const float displace = cache.radius * brush_plane_offset_get(brush, ss) * (flip ? -1.0f : 1.0f);
+  float strength = cache.bstrength;
+  float height = brush.plane_height;
+  float depth = brush.plane_depth;
+  if (flip) {
+    switch (brush.plane_inversion_mode) {
+      case BRUSH_PLANE_INVERT_DISPLACEMENT: {
+        strength *= -1.0f;
+        break;
+      }
+      case BRUSH_PLANE_SWAP_HEIGHT_AND_DEPTH: {
+        std::swap(height, depth);
+        break;
+      }
+    }
+  }
+  gpu_sculpt::MeshFusedResult result;
+  IndexMask exact;
+  const bool fused = gpu_sculpt::mesh_plane_fused_dab(
+      depsgraph,
+      sd,
+      object,
+      brush,
+      gpu_sculpt::MeshFusedKind::Plane,
+      sample_mask,
+      node_mask,
+      displace,
+      strength,
+      height,
+      depth,
+      result,
+      [&](const gpu_sculpt::MeshFusedResult &r) {
+        if (r.valid) {
+          exact = reached(r.area_co);
+        }
+      });
+  float3 plane_normal;
+  float3 plane_center;
+  if (fused) {
+    /* As #calc_brush_plane leaves them. */
+    cache.sculpt_normal = result.area_no;
+    cache.last_center = result.area_co;
+    plane_normal = result.area_no;
+    plane_center = result.area_co;
+  }
+  else {
+    calc_brush_plane(depsgraph, brush, object, sample_mask, plane_normal, plane_center);
+  }
+  if (fused && result.valid) {
+    /* Nodes the plane reaches outside the expected ones get the usual dab with the same plane. */
+    const IndexMask missed = IndexMask::from_difference(exact, node_mask, memory);
+    if (!missed.is_empty()) {
+      gpu_sculpt::mesh_plane_fused_missed();
+      undo::push_nodes(depsgraph, object, missed, undo::Type::Position);
+      do_plane_brush(depsgraph, sd, object, missed, plane_normal, plane_center);
+    }
+    pbvh.tag_positions_changed(IndexMask::from_intersection(exact, node_mask, memory));
+    pbvh.flush_bounds_to_parents();
+    return;
+  }
+  /* Not fused, or no plane to work with: the usual dab over the nodes the plane reaches. */
+  exact = reached(plane_center);
+  const IndexMask missed = IndexMask::from_difference(exact, node_mask, memory);
+  if (!missed.is_empty()) {
+    undo::push_nodes(depsgraph, object, missed, undo::Type::Position);
+  }
+  do_plane_brush(depsgraph, sd, object, exact, plane_normal, plane_center);
+}
+#endif
+
 void do_plane_brush(const Depsgraph &depsgraph,
                     const Sculpt &sd,
                     Object &object,
@@ -374,6 +553,14 @@ void do_plane_brush(const Depsgraph &depsgraph,
   const SculptSession &ss = *object.runtime->sculpt_session;
   bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
   const Brush &brush = *BKE_paint_brush_for_read(&sd.paint);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the plane was left to this pass (the plane passed in is a placeholder). */
+  if (gpu_sculpt::mesh_plane_fused_take(object)) {
+    do_plane_brush_fused(depsgraph, sd, object, node_mask);
+    return;
+  }
+#endif
 
   if (math::is_zero(ss.cache->grab_delta_symm)) {
     return;
@@ -421,6 +608,14 @@ void do_plane_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::mesh_plane_brush(
+              depsgraph, sd, object, brush, mat, normal, strength, height, depth, node_mask))
+      {
+        break;
+      }
+#endif
       const Mesh &mesh = *id_cast<Mesh *>(object.data);
       const MeshAttributeData attribute_data(mesh);
       const PositionDeformData position_data(depsgraph, object);
@@ -449,6 +644,13 @@ void do_plane_brush(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::grids_plane_brush(
+              sd, object, brush, mat, normal, strength, height, depth, node_mask)) {
+        break;
+      }
+#endif
       SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
       MutableSpan<float3> positions = subdiv_ccg.positions;
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
@@ -489,13 +691,60 @@ CursorSampleResult calc_node_mask(const Depsgraph &depsgraph,
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(ob);
 
   const bool use_original = !ss.cache->accum;
-  const IndexMask initial_node_mask = gather_nodes(pbvh,
-                                                   eBrushFalloffShape(brush.falloff_shape),
-                                                   use_original,
-                                                   ss.cache->location_symm,
-                                                   ss.cache->radius_squared,
-                                                   ss.cache->view_normal_symm,
-                                                   memory);
+  IndexMask initial_node_mask;
+  bool have_initial_node_mask = false;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: a dense mesh's dab in one GPU submission makes the plane with its brush pass
+   * (#do_plane_brush_fused), so the nodes can't follow from it here: the ones the brush is
+   * expected to reach, a little wider than those around the cursor (the plane's center is the
+   * sample's, usually close to it). */
+  if (pbvh.type() == bke::pbvh::Type::Mesh && ss.cache->vc && ss.cache->vc->scene &&
+      ss.cache->vc->scene->toolsettings && ss.cache->vc->scene->toolsettings->sculpt)
+  {
+    const Sculpt &sd = *ss.cache->vc->scene->toolsettings->sculpt;
+    if (gpu_sculpt::mesh_plane_fused_wanted(
+            sd, ob, brush, gpu_sculpt::MeshFusedKind::Plane, nullptr))
+    {
+      const float reach = ss.cache->radius * (1.0f + gpu_sculpt::mesh_plane_fused_margin());
+      const IndexMask expected = gather_nodes(pbvh,
+                                              eBrushFalloffShape(brush.falloff_shape),
+                                              use_original,
+                                              ss.cache->location_symm,
+                                              reach * reach,
+                                              ss.cache->view_normal_symm,
+                                              memory);
+      if (gpu_sculpt::mesh_plane_fused_wanted(
+              sd, ob, brush, gpu_sculpt::MeshFusedKind::Plane, &expected))
+      {
+        gpu_sculpt::mesh_plane_fused_defer(ob);
+        CursorSampleResult result;
+        result.node_mask = expected;
+        /* Placeholders (#do_plane_brush_fused makes the real ones). */
+        result.plane_center = ss.cache->location_symm;
+        result.plane_normal = float3(0.0f);
+        result.plane_deferred = true;
+        return result;
+      }
+      /* Not fused after all (the dab is small): the nodes around the cursor are among the
+       * expected ones. */
+      const Span<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
+      initial_node_mask = IndexMask::from_predicate(expected, memory, [&](const int i) {
+        return node_in_sphere(
+            nodes[i], ss.cache->location_symm, ss.cache->radius_squared, use_original);
+      });
+      have_initial_node_mask = true;
+    }
+  }
+#endif
+  if (!have_initial_node_mask) {
+    initial_node_mask = gather_nodes(pbvh,
+                                     eBrushFalloffShape(brush.falloff_shape),
+                                     use_original,
+                                     ss.cache->location_symm,
+                                     ss.cache->radius_squared,
+                                     ss.cache->view_normal_symm,
+                                     memory);
+  }
 
   float3 plane_center;
   float3 plane_normal;

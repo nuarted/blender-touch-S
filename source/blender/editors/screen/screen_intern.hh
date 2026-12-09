@@ -100,6 +100,10 @@ enum class AreaDockTarget {
 
 /* Less expansion needed for global edges. */
 #define BORDERPADDING_GLOBAL (3.0f * UI_SCALE_FAC)
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT: the band around an editor edge a touch can grab (#BORDERPADDING plus 14 pt). */
+#  define BORDERPADDING_TOUCH int(BORDERPADDING + 14.0f * UI_SCALE_FAC)
+#endif
 
 #define AREA_CLOSE_FADEOUT 0.15f     /* seconds */
 #define AREA_DOCK_FADEOUT 0.15f      /* seconds */
@@ -223,6 +227,13 @@ ScrEdge *screen_geom_area_map_find_active_scredge(const ScrAreaMap *area_map,
 /**
  * Need win size to make sure not to include edges along screen edge.
  */
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** A button under the point in any editor (the wide touch band leaves it its tap). */
+bool screen_geom_ios_point_on_button(const wmWindow *win,
+                                     const bScreen *screen,
+                                     int mx,
+                                     int my);
+#endif
 ScrEdge *screen_geom_find_active_scredge(const wmWindow *win,
                                          const bScreen *screen,
                                          int mx,

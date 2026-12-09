@@ -123,6 +123,19 @@ class TOPBAR_HT_upper_bar(Header):
             layout.template_reports_banner()
             layout.template_running_jobs()
 
+        if _sharit_classic_desktop_ios(context):
+            # SHARiT on iOS, Classic Desktop: the Scene and View Layer pickers folded into one
+            # compact button (both names) whose popover holds them in full, with their new,
+            # delete and pin; the workspace tabs get the width back. Then Preferences from a gear
+            # at the far right, as in Classic Touch and SHARiT (no longer in the Edit menu here).
+            layout.popover(
+                panel="TOPBAR_PT_sharit_scene",
+                text="{:s} › {:s}".format(scene.name, window.view_layer.name),
+                icon='SCENE_DATA',
+                translate=False,
+            )
+            layout.operator("screen.userpref_show", text="", icon='PREFERENCES')
+            return
         # Touch: the name fields sit at a four unit floor whatever the name is, and "Scene" and
         # "ViewLayer" are far shorter than that. Upright those two floors are most of the width
         # the rest of the bar needs, so both are held to a width that takes the difference out of
@@ -142,6 +155,32 @@ class TOPBAR_HT_upper_bar(Header):
         row = layout.row(align=True)
         if upright:
             row.ui_units_x = 7
+        row.template_search(
+            window, "view_layer",
+            scene, "view_layers",
+            new="scene.view_layer_add",
+            unlink="scene.view_layer_remove",
+        )
+
+
+class TOPBAR_PT_sharit_scene(Panel):
+    # SHARiT on iOS, Classic Desktop: the top bar's Scene and View Layer pickers in full, opened
+    # from one compact button (see TOPBAR_HT_upper_bar.draw_right).
+    bl_space_type = 'TOPBAR'
+    bl_region_type = 'HEADER'
+    bl_label = "Scene and View Layer"
+    bl_ui_units_x = 16
+
+    def draw(self, context):
+        layout = self.layout
+        window = context.window
+        scene = window.scene
+        layout.label(text="Scene")
+        # Active workspace view-layer is retrieved through window, not through workspace.
+        layout.template_ID(window, "scene", new="scene.new", unlink="scene.delete")
+        layout.separator()
+        layout.label(text="View Layer")
+        row = layout.row(align=True)
         row.template_search(
             window, "view_layer",
             scene, "view_layers",
@@ -192,6 +231,21 @@ class TOPBAR_PT_tool_fallback(Panel):
             ToolSelectPanelHelper.draw_active_tool_fallback(context, layout, tool)
 
 
+# SHARiT on iOS, Classic interface: the orange S mark is the app menu, a large button that holds
+# File, Edit, Render, Window and Help (the top bar keeps the room for workspaces).
+
+
+def _sharit_classic_ios(context):
+    import sys
+    import platform
+    is_ios = sys.platform == "ios" or platform.machine().startswith(("iPhone", "iPad"))
+    return is_ios and context.preferences.view.interface_style in {'CLASSIC', 'TOUCH'}
+
+
+def _sharit_classic_desktop_ios(context):
+    return _sharit_classic_ios(context) and context.preferences.view.interface_style == 'CLASSIC'
+
+
 class TOPBAR_MT_editor_menus(Menu):
     bl_idname = "TOPBAR_MT_editor_menus"
     bl_label = ""
@@ -199,11 +253,23 @@ class TOPBAR_MT_editor_menus(Menu):
     def draw(self, context):
         layout = self.layout
 
+        if getattr(context.area, "show_menus", False) and _sharit_classic_ios(context):
+            row = layout.row()
+            row.scale_x = 1.6
+            row.scale_y = 1.35
+            # The orange S is drawn by the button itself (interface_widgets.cc), from vectors.
+            row.menu("TOPBAR_MT_blender", text="", icon='BLENDER')
+            if _sharit_classic_desktop_ios(context):
+                # -=S=- (the user, 12-06): Touch's Menus button beside the S, with the same menus
+                # (File, Edit, Render, Window, Help), now that the S menu holds only the app's.
+                row.menu("TOPBAR_MT_sharit_menus", text="", icon='COLLAPSEMENU')
+            return
+
         # Allow calling this menu directly (this might not be a header area).
         if getattr(context.area, "show_menus", False):
             layout.menu("TOPBAR_MT_blender", text="", icon='BLENDER')
         else:
-            layout.menu("TOPBAR_MT_blender", text="Blender")
+            layout.menu("TOPBAR_MT_blender", text="-=S=-")
 
         layout.menu("TOPBAR_MT_file")
         layout.menu("TOPBAR_MT_edit")
@@ -218,11 +284,15 @@ class TOPBAR_MT_editor_menus(Menu):
 
 
 class TOPBAR_MT_blender(Menu):
-    bl_label = "Blender"
+    bl_label = "-=S=-"
 
-    def draw(self, _context):
+    def draw(self, context):
         layout = self.layout
 
+        # -=S=- (the user, 12-06): the app menu holds only Splash Screen, About, Install
+        # Application Template and System. File, Edit, Render, Window and Help are in Touch's
+        # Menus (the window bar's menu button) and in Classic Desktop's, beside the S
+        # (`TOPBAR_MT_sharit_menus`); the interface switch is in Preferences.
         layout.operator("wm.splash")
         layout.operator("wm.splash_about")
 
@@ -233,6 +303,45 @@ class TOPBAR_MT_blender(Menu):
         layout.separator()
 
         layout.menu("TOPBAR_MT_blender_system")
+
+
+class TOPBAR_MT_sharit_menus(Menu):
+    # -=S=- (the user, 12-06): Classic Desktop's Menus button beside the S, as Touch's window bar
+    # has (`sharit_touch_layout.mm`): File, Edit, Render, Window and Help. (Touch's Puck Size,
+    # Reports and Statistics are Touch's own: Desktop has no puck, and its status bar shows those.)
+    bl_label = "Menus"
+
+    def draw(self, _context):
+        layout = self.layout
+        layout.menu("TOPBAR_MT_file")
+        layout.menu("TOPBAR_MT_edit")
+        layout.menu("TOPBAR_MT_render")
+        if bpy.data.project:
+            layout.menu("TOPBAR_MT_project")
+        layout.menu("TOPBAR_MT_window")
+        layout.menu("TOPBAR_MT_help")
+
+
+class TOPBAR_MT_sharit_interface(Menu):
+    # SHARiT on iOS: the three interfaces, the one in use checked. Another one asks first, then
+    # saves the file and restarts the interface in it (see `wm_ios_native_ui.cc`).
+    bl_label = "Interface"
+
+    @classmethod
+    def poll(cls, _context):
+        return hasattr(bpy.types, "WM_OT_ios_switch_interface")
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator_context = 'INVOKE_DEFAULT'
+        current = context.preferences.view.interface_style
+        for style, name in (('CLASSIC', "Desktop"), ('TOUCH', "Touch"), ('NATIVE_IOS', "-=S=-")):
+            props = layout.operator(
+                "wm.ios_switch_interface",
+                text=name,
+                icon='CHECKMARK' if style == current else 'BLANK1',
+            )
+            props.style = style
 
 
 class TOPBAR_MT_file_cleanup(Menu):
@@ -261,8 +370,18 @@ class TOPBAR_MT_file(Menu):
 
         layout.separator()
 
-        layout.operator_context = 'EXEC_AREA' if context.blend_data.is_saved else 'INVOKE_AREA'
-        layout.operator("wm.save_mainfile", text="Save", icon='FILE_TICK').show_save_modified_images_dialog = True
+        # iOS Workaround: Provide a clean alternative to write errors caused by sandbox restrictions.
+        # Blender's iOS Python is cross-built as "darwin", so detect the device model instead.
+        import os
+        import sys
+        import platform
+        is_ios = sys.platform == "ios" or platform.machine().startswith(("iPhone", "iPad"))
+        file_is_writable = os.access(bpy.data.filepath, os.W_OK) if is_ios else True
+
+        sub = layout.row()
+        sub.enabled = file_is_writable
+        sub.operator_context = 'EXEC_AREA' if context.blend_data.is_saved else 'INVOKE_AREA'
+        sub.operator("wm.save_mainfile", text="Save", icon='FILE_TICK').show_save_modified_images_dialog = True
 
         layout.operator_context = 'INVOKE_AREA'
         layout.operator("wm.save_as_mainfile", text="Save As...").show_save_modified_images_dialog = True
@@ -272,7 +391,7 @@ class TOPBAR_MT_file(Menu):
         save_copy.show_save_modified_images_dialog = True
 
         sub = layout.row()
-        sub.enabled = context.blend_data.is_saved
+        sub.enabled = context.blend_data.is_saved and file_is_writable
         sub.operator_context = 'EXEC_AREA'
         save_incremental = sub.operator("wm.save_mainfile", text="Save Incremental")
         save_incremental.incremental = True
@@ -389,6 +508,24 @@ class TOPBAR_MT_file_recover(Menu):
         layout.operator("wm.recover_last_session", text="Last Session")
         layout.operator("wm.recover_auto_save", text="Auto Save...")
 
+        # SHARiT on iOS: the copies kept from a session iOS ended with unsaved changes.
+        if _sharit_classic_ios(_context):
+            import os
+            import time
+            directory = os.path.join(bpy.utils.user_resource('CONFIG'), "recovery")
+            for name, text in (("recovery", "Unsaved Work"), ("earlier", "Earlier Unsaved Work")):
+                filepath = os.path.join(directory, name + ".blend")
+                if not os.path.exists(filepath):
+                    continue
+                try:
+                    with open(os.path.join(directory, name + ".txt")) as info:
+                        when = time.strftime("%b %-d, %-I:%M %p", time.localtime(int(info.read().split("\n")[1])))
+                    text = "{:s} ({:s})".format(text, when)
+                except Exception:
+                    pass
+                layout.operator_context = 'EXEC_DEFAULT'
+                layout.operator("wm.recover_auto_save", text=text, translate=False).filepath = filepath
+
 
 class TOPBAR_MT_file_defaults(Menu):
     bl_label = "Defaults"
@@ -413,7 +550,7 @@ class TOPBAR_MT_file_defaults(Menu):
         layout.operator("wm.save_homefile")
         if app_template:
             display_name = bpy.path.display_name(iface_(app_template))
-            props = layout.operator("wm.read_factory_settings", text="Load Factory Blender Settings")
+            props = layout.operator("wm.read_factory_settings", text="Load Factory -=S=- Settings")
             props.app_template = app_template
             props = layout.operator(
                 "wm.read_factory_settings",
@@ -542,6 +679,15 @@ class TOPBAR_MT_file_import(Menu):
             )
 
 
+def _sharit_usd_share_exists():
+    # -=S=- (usd U4): Share as USDZ is built with USD on the iPad only.
+    try:
+        bpy.ops.wm.usd_share.get_rna_type()
+    except (AttributeError, KeyError):
+        return False
+    return True
+
+
 class TOPBAR_MT_file_export(Menu):
     bl_idname = "TOPBAR_MT_file_export"
     bl_label = "Export"
@@ -549,6 +695,12 @@ class TOPBAR_MT_file_export(Menu):
 
     def draw(self, context):
         FileHandler = bpy.types.FileHandler
+
+        # -=S=- hook (usd U4): Touch's Export menu starts with Share as USDZ (its share sheet
+        # opens from the Export button).
+        if context.preferences.view.interface_style == 'TOUCH' and _sharit_usd_share_exists():
+            self.layout.operator("wm.usd_share", text="Share as USDZ\u2026", icon='EXPORT')
+            self.layout.separator()
 
         row = self.layout.row()
         row.operator("wm.collection_export_all")
@@ -734,9 +886,11 @@ class TOPBAR_MT_edit(Menu):
         tool_settings = context.tool_settings
         layout.prop(tool_settings, "lock_object_mode")
 
-        layout.separator()
+        # (SHARiT on iOS, Classic Desktop: the gear at the top bar's right end instead.)
+        if not _sharit_classic_desktop_ios(context):
+            layout.separator()
 
-        layout.operator("screen.userpref_show", text="Preferences...", icon='PREFERENCES')
+            layout.operator("screen.userpref_show", text="Preferences...", icon='PREFERENCES')
 
 
 class TOPBAR_MT_project(Menu):
@@ -802,11 +956,11 @@ class TOPBAR_MT_help(Menu):
 
         show_developer = context.preferences.view.show_developer_ui
 
-        layout.operator("wm.url_open_preset", text="Manual", icon='URL').type = 'MANUAL'
-        layout.operator("wm.url_open", text="Support").url = "https://www.blender.org/support"
-        layout.operator("wm.url_open", text="User Communities").url = "https://www.blender.org/community/"
-        layout.operator("wm.url_open", text="Get Involved").url = "https://www.blender.org/get-involved/"
-        layout.operator("wm.url_open_preset", text="Release Notes").type = 'RELEASE_NOTES'
+        # SHARiT: Blender's own pages are labeled as Blender's; support goes to SHARiT, not blender.org.
+        layout.operator("wm.url_open_preset", text="Blender Manual", icon='URL').type = 'MANUAL'
+        layout.operator("wm.url_open_preset", text="-=S=- Website").type = 'SHARIT'
+        layout.operator("wm.url_open_preset", text="Source Code").type = 'SHARIT_SOURCE'
+        layout.operator("wm.url_open_preset", text="Blender Release Notes").type = 'RELEASE_NOTES'
 
         layout.separator()
 
@@ -1047,9 +1201,12 @@ classes = (
     TOPBAR_MT_workspace_menu,
     TOPBAR_MT_editor_menus,
     TOPBAR_MT_blender,
+    TOPBAR_MT_sharit_menus,
+    TOPBAR_MT_sharit_interface,
     TOPBAR_MT_blender_system,
     TOPBAR_MT_file,
     TOPBAR_MT_file_new,
+    TOPBAR_PT_sharit_scene,
     TOPBAR_MT_file_recover,
     TOPBAR_MT_file_defaults,
     TOPBAR_MT_file_project,

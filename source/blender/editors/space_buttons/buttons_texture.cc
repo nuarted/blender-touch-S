@@ -47,6 +47,9 @@
 #include "UI_interface_layout.hh"
 #include "UI_resources.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_buttons.hh" /* SHARiT: the native user menu's pick (the file's end). */
+#endif
 #include "ED_node.hh"
 #include "ED_screen.hh"
 
@@ -706,5 +709,19 @@ void uiTemplateTextureShow(ui::Layout *layout,
     button_disable(but, "No texture user found");
   }
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT (Touch): a pick in the native Texture tab's user menu, as this menu's buttons make it
+ * (`index` among the users gathered for `sbuts`). */
+void ED_buttons_texture_user_select(bContext *C, SpaceProperties *sbuts, const int index)
+{
+  ButsContextTexture *ct = static_cast<ButsContextTexture *>(sbuts->texuser);
+  ButsTextureUser *user = ct ? static_cast<ButsTextureUser *>(BLI_findlink(&ct->users, index)) :
+                               nullptr;
+  if (user) {
+    template_texture_select(C, user, nullptr);
+  }
+}
+#endif
 
 }  // namespace blender

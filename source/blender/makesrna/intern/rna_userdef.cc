@@ -9,6 +9,7 @@
 #include <climits>
 #include <cstdlib>
 
+#include "BLI_sharit_support.hh" /* -=S=- */
 #include "DNA_scene_types.h"
 #include "DNA_sequence_types.h"
 #include "DNA_userdef_types.h"
@@ -78,6 +79,10 @@ const EnumPropertyItem rna_enum_preference_section_items[] = {
     RNA_ENUM_ITEM_SEPR,
     {USER_SECTION_DEVELOPER_TOOLS, "DEVELOPER_TOOLS", 0, "Developer Tools", ""},
     {USER_SECTION_EXPERIMENTAL, "EXPERIMENTAL", 0, "Experimental", ""},
+    /* SHARiT: support for the project, last in the list. */
+    RNA_ENUM_ITEM_SEPR,
+    /* -=S=- (the user, 12-07): "Buy Me Coffee", not "Donate" (`BLI_sharit_support.hh`). */
+    {USER_SECTION_DONATE, "DONATE", 0, SHARIT_SUPPORT_LABEL, "Support its development"},
     {0, nullptr, 0, nullptr, nullptr},
 };
 
@@ -429,6 +434,13 @@ static void rna_userdef_font_update(Main * /*bmain*/, Scene * /*scene*/, Pointer
   BLF_cache_clear();
   ui::reinit_font();
   ui::update_text_styles();
+}
+
+/* The native iOS interface uses the system font for Blender's text too. */
+static void rna_userdef_interface_style_update(Main *bmain, Scene *scene, PointerRNA *ptr)
+{
+  rna_userdef_font_update(bmain, scene, ptr);
+  rna_userdef_update(bmain, scene, ptr);
 }
 
 static void rna_userdef_language_update(Main *bmain, Scene * /*scene*/, PointerRNA * /*ptr*/)
@@ -5062,6 +5074,58 @@ static void rna_def_userdef_solidlight(BlenderRNA *brna)
   RNA_def_property_update(prop, 0, "rna_UserDef_viewport_lights_update");
 }
 
+static void rna_def_userdef_gamepad_navigation(BlenderRNA *brna)
+{
+  StructRNA *srna;
+  PropertyRNA *prop;
+
+  srna = RNA_def_struct(brna, "GamepadNavigation", nullptr);
+  RNA_def_struct_sdna(srna, "GamepadNavigation");
+  RNA_def_struct_ui_text(
+      srna, "Gamepad Navigation", "Game controller navigation settings for the 3D Viewport");
+
+  prop = RNA_def_property(srna, "use_gamepad", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "flag", USER_GAMEPAD_NAV_ENABLED);
+  RNA_def_property_ui_text(
+      prop, "Gamepad Navigation", "Let a connected game controller move the 3D Viewport");
+
+  prop = RNA_def_property(srna, "orbit_speed", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 5.0f, 720.0f);
+  RNA_def_property_ui_range(prop, 5.0f, 720.0f, 100, 0);
+  RNA_def_property_ui_text(
+      prop, "Orbit Speed", "Orbit speed in degrees per second with the stick pushed fully");
+
+  prop = RNA_def_property(srna, "zoom_speed", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.1f, 10.0f);
+  RNA_def_property_ui_range(prop, 0.1f, 10.0f, 10, 2);
+  RNA_def_property_ui_text(prop, "Zoom Speed", "How fast the D-pad zooms (higher is faster)");
+
+  prop = RNA_def_property(srna, "pan_speed", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.05f, 5.0f);
+  RNA_def_property_ui_range(prop, 0.05f, 5.0f, 10, 2);
+  RNA_def_property_ui_text(
+      prop, "Pan Speed", "Pan speed per second, relative to the current zoom distance");
+
+  prop = RNA_def_property(srna, "deadzone", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 0.6f);
+  RNA_def_property_ui_text(
+      prop, "Stick Dead Zone", "Ignore small stick movements below this amount");
+
+  prop = RNA_def_property(srna, "invert_x", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "flag", USER_GAMEPAD_NAV_INVERT_X);
+  RNA_def_property_ui_text(prop, "Invert Horizontal", "Reverse the left/right orbit direction");
+
+  prop = RNA_def_property(srna, "invert_y", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "flag", USER_GAMEPAD_NAV_INVERT_Y);
+  RNA_def_property_ui_text(prop, "Invert Vertical", "Reverse the up/down orbit direction");
+
+  prop = RNA_def_property(srna, "use_orbit_selection", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "flag", USER_GAMEPAD_NAV_ORBIT_SELECTION);
+  RNA_def_property_ui_text(prop,
+                           "Orbit Around Selection",
+                           "Orbit around the selected objects instead of the view center");
+}
+
 static void rna_def_userdef_walk_navigation(BlenderRNA *brna)
 {
   StructRNA *srna;
@@ -5271,6 +5335,43 @@ static void rna_def_userdef_view(BlenderRNA *brna)
   RNA_def_struct_sdna(srna, "UserDef");
   RNA_def_struct_nested(brna, srna, "Preferences");
   RNA_def_struct_ui_text(srna, "View & Controls", "Preferences related to viewing data");
+
+  static const EnumPropertyItem interface_style_items[] = {
+      /* SHARiT on iOS: the names the user reads are short (hand test 11-22: "you cant read the
+       * interface styles they are too long ... Desktop, Touch, SHARiT"); the identifiers stay. */
+      {USER_INTERFACE_STYLE_CLASSIC,
+       "CLASSIC",
+       0,
+       "Desktop",
+       "Blender's own interface, one to one, for a mouse and keyboard"},
+      {USER_INTERFACE_STYLE_TOUCH,
+       "TOUCH",
+       0,
+       "Touch",
+       "Blender's interface redesigned for touch: the editor fills the screen, with floating "
+       "controls and a dock"},
+      {USER_INTERFACE_STYLE_NATIVE_IOS,
+       "NATIVE_IOS",
+       0,
+       "-=S=-",
+       "The app's own interface: native iPadOS controls over the 3D Viewport"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "interface_style", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_sdna(prop, nullptr, "interface_style.style");
+  RNA_def_property_enum_items(prop, interface_style_items);
+  RNA_def_property_ui_text(prop, "Interface Style", "Which interface the app shows");
+  RNA_def_property_update(prop, 0, "rna_userdef_interface_style_update");
+
+  /* -=S=- (editors, 12-06): Touch's puck shown or hidden, a choice kept with the preferences. */
+  prop = RNA_def_property(srna, "show_touch_puck", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_negative_sdna(
+      prop, nullptr, "interface_style.flag", USER_INTERFACE_STYLE_HIDE_PUCK);
+  RNA_def_property_ui_text(prop,
+                           "Puck",
+                           "Show the puck in the Touch interface: Shift, Alt, Ctrl and the Quick "
+                           "Menu, at the lower left");
+  RNA_def_property_update(prop, 0, "rna_userdef_update");
 
   /* View. */
   prop = RNA_def_property(srna, "ui_scale", PROP_FLOAT, PROP_NONE);
@@ -6929,6 +7030,13 @@ static void rna_def_userdef_input(BlenderRNA *brna)
   RNA_def_property_struct_type(prop, "WalkNavigation");
   RNA_def_property_ui_text(prop, "Walk Navigation", "Settings for walk navigation mode");
 
+  prop = RNA_def_property(srna, "gamepad_navigation", PROP_POINTER, PROP_NONE);
+  RNA_def_property_pointer_sdna(prop, nullptr, "gamepad_navigation");
+  RNA_def_property_flag(prop, PROP_NEVER_NULL);
+  RNA_def_property_struct_type(prop, "GamepadNavigation");
+  RNA_def_property_ui_text(
+      prop, "Gamepad Navigation", "Settings for navigating the 3D Viewport with a game controller");
+
   prop = RNA_def_property(srna, "view_rotate_sensitivity_turntable", PROP_FLOAT, PROP_ANGLE);
   RNA_def_property_range(prop, DEG2RADF(0.001f), DEG2RADF(15.0f));
   RNA_def_property_ui_range(prop, DEG2RADF(0.001f), DEG2RADF(15.0f), 1.0f, 2);
@@ -8204,6 +8312,7 @@ void RNA_def_userdef(BlenderRNA *brna)
   rna_def_userdef_dothemes(brna);
   rna_def_userdef_solidlight(brna);
   rna_def_userdef_walk_navigation(brna);
+  rna_def_userdef_gamepad_navigation(brna);
   rna_def_userdef_xr_navigation(brna);
 
   srna = RNA_def_struct(brna, "Preferences", nullptr);

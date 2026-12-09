@@ -576,6 +576,10 @@ static std::optional<float3> ndof_orbit_center_calc_from_zbuf(Depsgraph *depsgra
     BLI_rcti_init_pt_radius(&sample_rect, view_center, 0.05f * region->winx);
   }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: after SHARiT's frame (memoryless depth) the depth texture is drawn first. */
+  ED_view3d_depth_ensure(depsgraph, region, static_cast<View3D *>(area->spacedata.first));
+#endif
   const std::optional<float3> min_depth_pt = ndof_get_min_depth_pt(region, sample_rect);
   if (!min_depth_pt) {
     return std::nullopt;

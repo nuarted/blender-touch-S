@@ -9,8 +9,10 @@
 #include "editors/sculpt_paint/paint_cursor.hh"
 
 #include "DNA_mesh_types.h"
+#include "DNA_userdef_types.h"
 
 #include "BKE_brush.hh"
+#include "BKE_colortools.hh"
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
@@ -19,6 +21,7 @@
 #include "BLI_math_axis_angle.hh"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_matrix_c.hh"
+#include "BLI_math_vector.hh"
 #include "BLI_math_vector_c.hh"
 
 #include "ED_view3d.hh"
@@ -26,6 +29,17 @@
 #include "GPU_immediate.hh"
 #include "GPU_matrix.hh"
 #include "GPU_state.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "GPU_shader.hh"
+#  include "GPU_texture.hh"
+#  include "GPU_viewport.hh"
+#  include "gpu/intern/gpu_shader_create_info.hh"
+
+#  include "ED_screen.hh"
+#  include "engines/sharit_sculpt/sharit_frame.hh"
+
+#include "BLI_sharit_dev_switch.hh"
+#endif
 
 #include "PRF_profile.hh"
 
@@ -245,8 +259,23 @@ static void geometry_preview_lines_draw(const Depsgraph &depsgraph,
   }
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+static void falloff_gradient_draw(const Brush &brush,
+                                  float radius,
+                                  float strength,
+                                  const float2 &offset = float2(0.0f));
+static void falloff_surface_draw(const PaintCursorContext &pcontext,
+                                 const float3 &location,
+                                 float radius,
+                                 const float3 &normal);
+#endif
+
 void mesh_cursor_active_draw(PaintCursorContext &pcontext)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* No falloff gradient while stroking: SHARiT's frame needn't write the mesh's depth. */
+  draw::sharit_frame::depth_wanted_set(false);
+#endif
   PRF_scope(ProfileCategory::Draw);
   BLI_assert(pcontext.ss != nullptr);
 
@@ -283,6 +312,28 @@ void mesh_cursor_active_draw(PaintCursorContext &pcontext)
                             nullptr);
   GPU_matrix_push();
   GPU_matrix_mul(pcontext.vc.obact->object_to_world().ptr());
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Native iOS interface: while sculpting the falloff gradient and the dot go away and only the
+   * ring stays, faint (a quarter of its opacity), so the stroke itself is clear. */
+  if (sharit_cursor_look(pcontext) &&
+      !BKE_brush_has_cube_tip(&brush, pcontext.mode) && ss.cache->radius > 0.0f &&
+      math::length_squared(ss.cache->sculpt_normal) > 1e-12f)
+  {
+    WMIOSSculptLook look;
+    WM_ios_sculpt_look(&look);
+    GPU_matrix_push();
+    GPU_matrix_translate_3fv(ss.cache->location);
+    const math::AxisAngle between_vecs(float3(0.0f, 0.0f, 1.0f),
+                                       math::normalize(ss.cache->sculpt_normal));
+    GPU_matrix_mul(math::from_rotation<float4x4>(between_vecs).ptr());
+    immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha * 0.25f);
+    GPU_line_width(look.ring_width);
+    imm_draw_circle_wire_3d(pcontext.pos, 0.0f, 0.0f, ss.cache->radius, 80);
+    GPU_line_width(1.0f);
+    GPU_matrix_pop();
+  }
+#endif
 
   switch (brush.sculpt_brush_type) {
     case SCULPT_BRUSH_TYPE_GRAB:
@@ -441,6 +492,30 @@ static void point_with_symmetry_draw(const PaintMode paint_mode,
 
 static void inactive_cursor_draw(PaintCursorContext &pcontext)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Native iOS interface: off the mesh the cursor looks as it does on it (falloff gradient,
+   * ring, center dot), flat on the screen; no strength circle. */
+  if (sharit_cursor_look(pcontext) &&
+      !BKE_brush_has_cube_tip(pcontext.brush, pcontext.mode))
+  {
+    WMIOSSculptLook look;
+    WM_ios_sculpt_look(&look);
+    if (pcontext.mode == PaintMode::Sculpt && pcontext.is_brush_active) {
+      falloff_gradient_draw(*pcontext.brush,
+                            pcontext.final_radius,
+                            BKE_brush_alpha_get(pcontext.paint, pcontext.brush),
+                            pcontext.translation);
+    }
+    immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha);
+    GPU_line_width(look.ring_width);
+    imm_draw_circle_wire_3d(
+        pcontext.pos, pcontext.translation[0], pcontext.translation[1], pcontext.final_radius, 80);
+    GPU_line_width(1.0f);
+    immUniformColor4f(0.0f, 0.0f, 0.0f, 1.0f);
+    imm_draw_circle_fill_3d(pcontext.pos, pcontext.translation[0], pcontext.translation[1], 3, 10);
+    return;
+  }
+#endif
   const bool has_cube_tip = BKE_brush_has_cube_tip(pcontext.brush, pcontext.mode);
   const float roundness = has_cube_tip ? pcontext.brush->tip_roundness : 1.0f;
   const float tip_scale_x = has_cube_tip ? pcontext.brush->tip_scale_x : 1.0f;
@@ -558,11 +633,28 @@ static void screen_space_overlays_draw(const PaintCursorContext &pcontext)
   const Brush &brush = *pcontext.brush;
   Object &active_object = *pcontext.vc.obact;
 
-  const float3 active_vertex_co = get_active_vertex_position(pcontext);
+  float3 active_vertex_co = get_active_vertex_position(pcontext);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Native iOS interface: the center dot sits where the Pencil meets the surface, so it glides
+   * with the cursor instead of jumping between vertices (the Grab brush's active vertex stays,
+   * it is the one that moves). */
+  if (sharit_cursor_look(pcontext) &&
+      !(brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_GRAB &&
+        (brush.flag & BRUSH_GRAB_ACTIVE_VERTEX)))
+  {
+    active_vertex_co = pcontext.location;
+  }
+#endif
 
   /* Cursor location symmetry points. */
   if (math::distance(active_vertex_co, pcontext.location) < pcontext.radius) {
     immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha);
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* Native iOS interface: a solid black center dot. */
+    if (sharit_cursor_look(pcontext)) {
+      immUniformColor4f(0.0f, 0.0f, 0.0f, 1.0f);
+    }
+#endif
     point_with_symmetry_draw(pcontext.mode,
                              brush,
                              pcontext.pos,
@@ -717,6 +809,395 @@ static void cursor_space_drawing_setup(const PaintCursorContext &pcontext)
   GPU_matrix_mul(cursor_rot.ptr());
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * Native iOS interface: the brush's reach shown on the surface as an orange gradient, strongest
+ * at the center and fading out with the brush falloff (like proportional editing's highlight),
+ * drawn in cursor space under the brush outline. Leaves the uniform color shader bound.
+ */
+static void falloff_gradient_draw(const Brush &brush,
+                                  const float radius,
+                                  const float strength,
+                                  const float2 &offset)
+{
+  if (radius <= 0.0f) {
+    return;
+  }
+  const float hardness = std::clamp(brush.hardness, 0.0f, 0.999f);
+  /* A custom falloff curve's table is made on first use (a brush just picked may not have it:
+   * the Blur brush's curve, read without it, crashed the app). */
+  BKE_curvemapping_init(brush.curve_distance_falloff);
+  auto falloff = [&](const float t) {
+    /* Same remapping the sculpt brushes use: full strength inside the hardness radius. */
+    if (t <= hardness) {
+      return 1.0f;
+    }
+    const float p = (t - hardness) / (1.0f - hardness);
+    return std::clamp(BKE_brush_curve_strength(&brush, p, 1.0f), 0.0f, 1.0f);
+  };
+
+  constexpr int rings = 24;
+  constexpr int segments = 72;
+  WMIOSSculptLook look;
+  WM_ios_sculpt_look(&look);
+  const float3 inner_col(look.falloff_center);
+  const float3 outer_col(look.falloff_edge);
+  /* Strength shows as the gradient's opacity: clear at 0, the set opacity at full strength. */
+  const float max_alpha = look.falloff_opacity * std::clamp(strength, 0.0f, 1.0f);
+  if (max_alpha <= 0.0f) {
+    return;
+  }
+
+  immUnbindProgram();
+  GPUVertFormat *format = immVertexFormat();
+  const uint pos = GPU_vertformat_attr_add(format, "pos", gpu::VertAttrType::SFLOAT_32_32_32);
+  const uint col = GPU_vertformat_attr_add(format, "color", gpu::VertAttrType::SFLOAT_32_32_32_32);
+  immBindBuiltinProgram(GPU_SHADER_3D_SMOOTH_COLOR);
+
+  /* Same as on the surface: part flat color, part tint (multiplied: what's under it shows). */
+  const float shading = std::clamp(look.falloff_shading, 0.0f, 1.0f);
+  auto draw_pass = [&](const bool tint, const float pass_alpha) {
+    immBegin(GPU_PRIM_TRIS, rings * segments * 6);
+    auto vertex = [&](const float t, const float angle) {
+      const float3 c = math::interpolate(inner_col, outer_col, t);
+      const float a = pass_alpha * falloff(t);
+      if (tint) {
+        const float3 m = math::interpolate(float3(1.0f), c, a);
+        immAttr4f(col, m.x, m.y, m.z, 1.0f);
+      }
+      else {
+        immAttr4f(col, c.x, c.y, c.z, a);
+      }
+      immVertex3f(pos,
+                  offset.x + std::cos(angle) * radius * t,
+                  offset.y + std::sin(angle) * radius * t,
+                  0.0f);
+    };
+    for (int r = 0; r < rings; r++) {
+      const float t0 = float(r) / rings;
+      const float t1 = float(r + 1) / rings;
+      for (int s = 0; s < segments; s++) {
+        const float a0 = 2.0f * float(M_PI) * s / segments;
+        const float a1 = 2.0f * float(M_PI) * (s + 1) / segments;
+        vertex(t0, a0);
+        vertex(t1, a0);
+        vertex(t1, a1);
+        vertex(t0, a0);
+        vertex(t1, a1);
+        vertex(t0, a1);
+      }
+    }
+    immEnd();
+  };
+  const GPUBlend old_blend = GPU_blend_get();
+  if (shading > 0.0f) {
+    GPU_blend(GPU_BLEND_MULTIPLY);
+    draw_pass(true, max_alpha * shading);
+  }
+  if (shading < 1.0f) {
+    GPU_blend(GPU_BLEND_ALPHA);
+    draw_pass(false, max_alpha * (1.0f - shading));
+  }
+  GPU_blend(old_blend);
+  immUnbindProgram();
+
+  /* Back to the outline drawing's shader and format ("pos" is the first attribute again). */
+  const uint outline_pos = GPU_vertformat_attr_add(
+      immVertexFormat(), "pos", gpu::VertAttrType::SFLOAT_32_32_32);
+  BLI_assert(outline_pos == 0);
+  UNUSED_VARS_NDEBUG(outline_pos);
+  immBindBuiltinProgram(GPU_SHADER_3D_UNIFORM_COLOR);
+}
+
+/* Native iOS interface: the falloff gradient laid onto the surface itself. A screen space square
+ * around the brush reads the 3D Viewport's depth, finds the surface point under each pixel and
+ * colors it by its distance from the brush center (the brush's falloff, sphere or tube), so the
+ * gradient follows every bump and crease instead of floating as a flat disc. */
+
+static constexpr int FALLOFF_LUT_SIZE = 17;
+
+/* In SHARiT's own frame (`draw/engines/sharit_sculpt/sharit_frame.hh`) there is no depth texture:
+ * the frame's mesh writes its depth (window depth 0..1, 1 off the mesh) to color attachment 2,
+ * read here as a subpass input at the fragment's own pixel. The square goes through the bound
+ * matrices (region pixel space), so it gets the frame's flip to the drawable's rows. */
+static const char *falloff_surface_frame_vert = R"(
+void main()
+{
+  region_co = pos;
+  gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0);
+}
+)";
+
+static const char *falloff_surface_vert = R"(
+void main()
+{
+  region_co = pos;
+  gl_Position = vec4(pos / region_size * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+
+static const char *falloff_surface_frag = R"(
+void main()
+{
+  ivec2 texel = ivec2(region_co);
+  if (texel.x < 0 || texel.y < 0 || texel.x >= int(region_size.x) || texel.y >= int(region_size.y)) {
+    discard;
+    return;
+  }
+#ifdef SHARIT_FRAME
+  float depth = mesh_depth;
+  if (debug_depth != 0) {
+    /* Development (`sharit_cursor_depth_view_`): green where the frame's depth has the mesh, red
+     * where it reads 1 (nothing written). */
+    frag_color = depth < 1.0 ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0);
+    return;
+  }
+#else
+  float depth = texelFetch(depth_tx, texel, 0).r;
+#endif
+  if (depth >= 1.0) {
+    discard;
+    return;
+  }
+  vec2 ndc = (vec2(texel) + 0.5) / region_size * 2.0 - 1.0;
+  vec4 p = ndc_to_object * vec4(ndc, depth * 2.0 - 1.0, 1.0);
+  vec3 offset = p.xyz / p.w - center;
+  if (use_tube != 0) {
+    offset -= view_dir * dot(offset, view_dir);
+  }
+  float t = length(offset) / radius;
+  if (t >= 1.0) {
+    discard;
+    return;
+  }
+  float x = t * float(LUT_LAST);
+  int i = min(int(x), LUT_LAST - 1);
+  float falloff = mix(falloff_lut[i], falloff_lut[i + 1], x - float(i));
+  vec3 color = mix(center_color.rgb, edge_color.rgb, t);
+  float alpha = max_alpha * falloff;
+  if (tint != 0) {
+    /* Multiplied over the surface: its lights and darks stay. */
+    frag_color = vec4(mix(vec3(1.0), color, alpha), 1.0);
+  }
+  else {
+    frag_color = vec4(color, alpha);
+  }
+}
+)";
+
+static gpu::Shader *falloff_surface_shader(const bool in_frame = false)
+{
+  static gpu::Shader *shaders[2] = {nullptr, nullptr};
+  static bool tried[2] = {false, false};
+  gpu::Shader *&shader = shaders[in_frame ? 1 : 0];
+  if (tried[in_frame ? 1 : 0]) {
+    return shader;
+  }
+  tried[in_frame ? 1 : 0] = true;
+  using namespace gpu::shader;
+  /* One interface and one create-info for each variant: each is filled once (filling a shared one
+   * again declared `region_co` twice, and the second variant failed to compile). */
+  static StageInterfaceInfo ifaces[2] = {StageInterfaceInfo("ios_falloff_surface_iface", ""),
+                                         StageInterfaceInfo("ios_falloff_surface_frame_iface", "")};
+  StageInterfaceInfo &iface = ifaces[in_frame ? 1 : 0];
+  iface.smooth(Type::float2_t, "region_co");
+  static ShaderCreateInfo infos[2] = {ShaderCreateInfo("ios_falloff_surface"),
+                                      ShaderCreateInfo("ios_falloff_surface_frame")};
+  ShaderCreateInfo &info = infos[in_frame ? 1 : 0];
+  info.vertex_in(0, Type::float2_t, "pos");
+  info.vertex_out(iface);
+  info.fragment_out(0, Type::float4_t, "frag_color");
+  if (in_frame) {
+    info.subpass_in(2, Type::float_t, ImageType::Float2D, "mesh_depth", 0);
+    info.push_constant(Type::int_t, "debug_depth");
+    info.push_constant(Type::float4x4_t, "ModelViewProjectionMatrix");
+    info.define("SHARIT_FRAME");
+  }
+  else {
+    info.sampler(0, ImageType::Depth2D, "depth_tx");
+  }
+  info.push_constant(Type::float4x4_t, "ndc_to_object");
+  info.push_constant(Type::float4_t, "center_color");
+  info.push_constant(Type::float4_t, "edge_color");
+  info.push_constant(Type::float3_t, "center");
+  info.push_constant(Type::float_t, "radius");
+  info.push_constant(Type::float3_t, "view_dir");
+  info.push_constant(Type::int_t, "use_tube");
+  info.push_constant(Type::float2_t, "region_size");
+  info.push_constant(Type::float_t, "max_alpha");
+  info.push_constant(Type::int_t, "tint");
+  info.push_constant(Type::float_t, "falloff_lut", FALLOFF_LUT_SIZE);
+  static_assert(FALLOFF_LUT_SIZE == 17, "LUT_LAST below");
+  info.define("LUT_LAST", "16");
+  info.vertex_source("gpu_shader_python_base.glsl");
+  info.vertex_source_generated = in_frame ? falloff_surface_frame_vert : falloff_surface_vert;
+  info.fragment_source("gpu_shader_python_base.glsl");
+  info.fragment_source_generated = falloff_surface_frag;
+  shader = GPU_shader_create_from_info_python(reinterpret_cast<const GPUShaderCreateInfo *>(&info));
+  return shader;
+}
+
+/** The surface gradient can't be drawn (no shader): the flat disc stands in. */
+static bool falloff_surface_unavailable()
+{
+  return falloff_surface_shader() == nullptr;
+}
+
+static void falloff_surface_draw(const PaintCursorContext &pcontext,
+                                 const float3 &location,
+                                 const float radius,
+                                 const float3 & /*normal*/)
+{
+  ARegion *region = pcontext.region;
+  RegionView3D *rv3d = pcontext.vc.rv3d;
+  const Brush &brush = *pcontext.brush;
+  if (radius <= 0.0f || rv3d == nullptr || region == nullptr) {
+    return;
+  }
+  WMIOSSculptLook look;
+  WM_ios_sculpt_look(&look);
+  const float strength = std::clamp(BKE_brush_alpha_get(pcontext.paint, &brush), 0.0f, 1.0f);
+  /* Strength shows as the gradient's opacity: clear at 0, the set opacity at full strength. */
+  const float max_alpha = look.falloff_opacity * strength;
+  if (max_alpha <= 0.0f) {
+    return;
+  }
+  /* In SHARiT's frame the depth is the frame's (a subpass input: the paint cursor asks for it,
+   * #mesh_cursor_inactive_draw); elsewhere the viewport's depth texture. */
+  const bool in_frame = draw::sharit_frame::is_drawing(region);
+  /* Development (`sharit_cursor_log_`): what the frame path sees, a line a draw. */
+  const bool log = SHARIT_DEV_SWITCH("sharit_cursor_log_");
+  if (log) {
+    char line[160];
+    snprintf(line,
+             sizeof(line),
+             "cursor gradient: in_frame %d depth_written %d frame_shader %d",
+             int(in_frame),
+             int(in_frame && draw::sharit_frame::depth_written()),
+             int(in_frame && falloff_surface_shader(true) != nullptr));
+    bke::pbvh::sculpt_debug_log(line);
+  }
+  if (in_frame && !draw::sharit_frame::depth_written()) {
+    /* The frame before this one didn't ask for the depth (the cursor just came onto the mesh):
+     * the next one has it. */
+    ED_region_tag_redraw(region);
+    return;
+  }
+  gpu::Shader *shader = falloff_surface_shader(in_frame);
+  GPUViewport *viewport = in_frame ? nullptr : WM_draw_region_get_viewport(region);
+  gpu::Texture *depth = viewport ? GPU_viewport_depth_texture(viewport) : nullptr;
+  if (shader == nullptr || (depth == nullptr && !in_frame)) {
+    return;
+  }
+
+  /* Where the brush sphere lands on screen (region pixels), with room for perspective. */
+  const float4x4 &object_to_world = pcontext.vc.obact->object_to_world();
+  const float3 world_center = math::transform_point(object_to_world, location);
+  float2 screen_center;
+  if (ED_view3d_project_float_global(region, world_center, screen_center, V3D_PROJ_TEST_NOP) !=
+      V3D_PROJ_RET_OK)
+  {
+    return;
+  }
+  const float pixel_size = ED_view3d_pixel_size_no_ui_scale(rv3d, world_center);
+  if (pixel_size <= 0.0f) {
+    return;
+  }
+  const float world_radius = radius * mat4_to_scale(object_to_world.ptr());
+  const float half = world_radius / pixel_size * 1.6f + 4.0f;
+
+  /* Same remapping the sculpt brushes use: full strength inside the hardness radius. */
+  const float hardness = std::clamp(brush.hardness, 0.0f, 0.999f);
+  /* (The custom curve's table, as in #falloff_gradient_draw.) */
+  BKE_curvemapping_init(brush.curve_distance_falloff);
+  float lut[FALLOFF_LUT_SIZE];
+  for (int i = 0; i < FALLOFF_LUT_SIZE; i++) {
+    const float t = float(i) / float(FALLOFF_LUT_SIZE - 1);
+    if (t <= hardness) {
+      lut[i] = 1.0f;
+      continue;
+    }
+    const float p = (t - hardness) / (1.0f - hardness);
+    lut[i] = std::clamp(BKE_brush_curve_strength(&brush, p, 1.0f), 0.0f, 1.0f);
+  }
+
+  const float3 center_color(look.falloff_center);
+  const float3 edge_color(look.falloff_edge);
+  /* Shading: the share of the gradient that tints the surface (multiplied, its lights and darks
+   * show through) instead of covering it with flat color. */
+  const float shading = std::clamp(look.falloff_shading, 0.0f, 1.0f);
+
+  const float4x4 persmat(rv3d->persmat);
+  const float4x4 ndc_to_object = math::invert(persmat * object_to_world);
+  const float3 world_view_dir = math::normalize(float3(rv3d->viewinv[2]));
+  const float3 view_dir = math::normalize(
+      math::transform_direction(math::invert(object_to_world), world_view_dir));
+  const float2 region_size(region->winx, region->winy);
+
+  const GPUBlend old_blend = GPU_blend_get();
+  const GPUDepthTest old_depth_test = GPU_depth_test_get();
+  GPU_blend(GPU_BLEND_ALPHA);
+  GPU_depth_test(GPU_DEPTH_NONE);
+
+  immUnbindProgram();
+  GPUVertFormat *format = immVertexFormat();
+  const uint pos = GPU_vertformat_attr_add(format, "pos", gpu::VertAttrType::SFLOAT_32_32);
+  immBindShader(shader);
+  GPU_shader_uniform_mat4(shader, "ndc_to_object", ndc_to_object.ptr());
+  GPU_shader_uniform_4f(shader, "center_color", center_color.x, center_color.y, center_color.z, 1.0f);
+  GPU_shader_uniform_4f(shader, "edge_color", edge_color.x, edge_color.y, edge_color.z, 1.0f);
+  GPU_shader_uniform_3fv(shader, "center", location);
+  GPU_shader_uniform_1f(shader, "radius", radius);
+  GPU_shader_uniform_3fv(shader, "view_dir", view_dir);
+  GPU_shader_uniform_1i(shader, "use_tube", brush.falloff_shape == PAINT_FALLOFF_SHAPE_TUBE);
+  GPU_shader_uniform_2fv(shader, "region_size", region_size);
+  GPU_shader_uniform_1f_array(shader, "falloff_lut", FALLOFF_LUT_SIZE, lut);
+  if (in_frame) {
+    GPU_shader_uniform_1i(
+        shader, "debug_depth", SHARIT_DEV_SWITCH("sharit_cursor_depth_view_") ? 1 : 0);
+  }
+  if (depth) {
+    GPU_texture_bind(depth, GPU_shader_get_sampler_binding(shader, "depth_tx"));
+  }
+
+  auto draw_square = [&]() {
+    immBegin(GPU_PRIM_TRI_STRIP, 4);
+    immVertex2f(pos, screen_center.x - half, screen_center.y - half);
+    immVertex2f(pos, screen_center.x + half, screen_center.y - half);
+    immVertex2f(pos, screen_center.x - half, screen_center.y + half);
+    immVertex2f(pos, screen_center.x + half, screen_center.y + half);
+    immEnd();
+  };
+  if (shading > 0.0f) {
+    GPU_blend(GPU_BLEND_MULTIPLY);
+    GPU_shader_uniform_1i(shader, "tint", 1);
+    GPU_shader_uniform_1f(shader, "max_alpha", max_alpha * shading);
+    draw_square();
+  }
+  if (shading < 1.0f) {
+    GPU_blend(GPU_BLEND_ALPHA);
+    GPU_shader_uniform_1i(shader, "tint", 0);
+    GPU_shader_uniform_1f(shader, "max_alpha", max_alpha * (1.0f - shading));
+    draw_square();
+  }
+  if (depth) {
+    GPU_texture_unbind(depth);
+  }
+  immUnbindProgram();
+
+  GPU_blend(old_blend);
+  GPU_depth_test(old_depth_test);
+
+  /* Back to the cursor drawing's shader and format ("pos" is the first attribute again). */
+  const uint outline_pos = GPU_vertformat_attr_add(
+      immVertexFormat(), "pos", gpu::VertAttrType::SFLOAT_32_32_32);
+  BLI_assert(outline_pos == 0);
+  UNUSED_VARS_NDEBUG(outline_pos);
+  immBindBuiltinProgram(GPU_SHADER_3D_UNIFORM_COLOR);
+  immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha);
+}
+#endif
+
 static void main_inactive_cursor_draw(const PaintCursorContext &pcontext)
 {
   bool has_cube_tip = BKE_brush_has_cube_tip(pcontext.brush, pcontext.mode);
@@ -724,8 +1205,30 @@ static void main_inactive_cursor_draw(const PaintCursorContext &pcontext)
   const float tip_scale_x = has_cube_tip ? pcontext.brush->tip_scale_x : 1.0f;
   const float alpha = std::clamp(BKE_brush_alpha_get(pcontext.paint, pcontext.brush), 0.0f, 1.0f);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  const bool native_look = sharit_cursor_look(pcontext);
+  /* The flat disc only when the surface gradient can't be drawn (see #falloff_surface_draw). */
+  if (native_look && !has_cube_tip && pcontext.mode == PaintMode::Sculpt &&
+      pcontext.is_brush_active && falloff_surface_unavailable())
+  {
+    falloff_gradient_draw(
+        *pcontext.brush, pcontext.radius, BKE_brush_alpha_get(pcontext.paint, pcontext.brush));
+  }
+#endif
+
   immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Native iOS interface: a bolder ring (it is half transparent). */
+  float ring_width = 2.0f;
+  if (native_look) {
+    WMIOSSculptLook look;
+    WM_ios_sculpt_look(&look);
+    ring_width = look.ring_width;
+  }
+  GPU_line_width(ring_width);
+#else
   GPU_line_width(2.0f);
+#endif
 
   gpu::imm_draw_rounded_box_wire_3d(
       pcontext.pos,
@@ -735,6 +1238,12 @@ static void main_inactive_cursor_draw(const PaintCursorContext &pcontext)
       float2(pcontext.radius * roundness, pcontext.radius * roundness * tip_scale_x),
       80);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Native iOS interface: no inner (strength) ring, the gradient shows the brush. */
+  if (sharit_cursor_look(pcontext) && !has_cube_tip) {
+    return;
+  }
+#endif
   GPU_line_width(1.0f);
   immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha * 0.5f);
   gpu::imm_draw_rounded_box_wire_3d(
@@ -808,6 +1317,23 @@ static void cursor_space_overlays_draw(const PaintCursorContext &pcontext)
 void mesh_cursor_inactive_draw(PaintCursorContext &pcontext)
 {
   PRF_scope(ProfileCategory::Draw);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's frame writes the mesh's depth for the next frame's falloff gradient when asked
+   * (#falloff_surface_draw reads it there). */
+  const bool depth_wanted = sharit_cursor_look(pcontext) &&
+                            !BKE_brush_has_cube_tip(pcontext.brush, pcontext.mode) &&
+                            pcontext.mode == PaintMode::Sculpt && pcontext.is_brush_active;
+  draw::sharit_frame::depth_wanted_set(depth_wanted);
+  if (SHARIT_DEV_SWITCH("sharit_cursor_log_")) {
+    char line[128];
+    snprintf(line,
+             sizeof(line),
+             "cursor inactive draw: depth_wanted %d over_mesh %d",
+             int(depth_wanted),
+             int(pcontext.is_cursor_over_mesh));
+    bke::pbvh::sculpt_debug_log(line);
+  }
+#endif
   if (!pcontext.is_cursor_over_mesh) {
     inactive_cursor_draw(pcontext);
     return;
@@ -821,6 +1347,16 @@ void mesh_cursor_inactive_draw(PaintCursorContext &pcontext)
 
   /* Setup drawing. */
   wmViewport(&pcontext.region->winrct);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Native iOS interface: the falloff gradient on the surface, under the dot and the ring. */
+  if (sharit_cursor_look(pcontext) &&
+      !BKE_brush_has_cube_tip(pcontext.brush, pcontext.mode) && pcontext.mode == PaintMode::Sculpt &&
+      pcontext.is_brush_active)
+  {
+    falloff_surface_draw(pcontext, pcontext.location, pcontext.radius, pcontext.normal);
+  }
+#endif
 
   /* Drawing of Cursor overlays in 2D screen space. */
   screen_space_overlays_draw(pcontext);

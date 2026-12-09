@@ -61,6 +61,9 @@
 #include "ED_util.hh"
 #include "ED_view3d_offscreen.hh"
 #include "ED_viewer_path.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_frame.hh"
+#endif
 
 #include "ANIM_bone_collections.hh"
 
@@ -1465,15 +1468,97 @@ static void draw_performance_stats(Depsgraph *depsgraph,
   draw_time_stat(labels[TOTAL], total_time);
 }
 
-void view3d_draw_region_info(const bContext *C, ARegion *region)
+/**
+ * The info text of `view3d_draw_region_info` (the view's name, the selection, the grid unit, the
+ * engines' info, the performance figures and the statistics), as Blender's overlay settings
+ * choose. SHARiT (Touch): also run alone by SHARiT's frame (#ED_view3d_region_info_native), whose
+ * pass doesn't draw Blender's text, for the native readouts. \a engine_info: the engines' own
+ * lines (shader compilation), read from the draw manager's context, which exists only inside
+ * Blender's draw of the region: not from SHARiT's frame (whose sculpt renderer has none).
+ */
+static void view3d_draw_region_info_text(const bContext *C,
+                                         ARegion *region,
+                                         const rcti *rect,
+                                         const bool engine_info = true)
 {
-  RegionView3D *rv3d = static_cast<RegionView3D *>(region->regiondata);
   View3D *v3d = CTX_wm_view3d(C);
   Scene *scene = CTX_data_scene(C);
   wmWindowManager *wm = CTX_wm_manager(C);
   Main *bmain = CTX_data_main(C);
   ViewLayer *view_layer = CTX_data_view_layer(C);
   Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);
+
+  if ((v3d->flag2 & V3D_HIDE_OVERLAYS) == 0) {
+    int xoffset = rect->xmin + (0.5f * U.widget_unit);
+    int yoffset = rect->ymax - (0.1f * U.widget_unit);
+
+    const uiFontStyle *fstyle = UI_FSTYLE_WIDGET;
+    ui::fontstyle_set(fstyle);
+    BLF_default_size(fstyle->points);
+    BLF_set_default();
+
+    const int font_id = BLF_default();
+    float text_color[4], shadow_color[4];
+    ED_view3d_text_colors_get(scene, v3d, text_color, shadow_color);
+    BLF_color4fv(font_id, text_color);
+    BLF_enable(font_id, BLF_SHADOW);
+    BLF_shadow_offset(font_id, 0, 0);
+    BLF_shadow(font_id, FontShadowType::Outline, shadow_color);
+
+    /* If in Quad-view only draw on the top-left region. */
+    bool region_ok = (region->alignment != RGN_ALIGN_QSPLIT ||
+                      region->runtime->quadview_index == bke::ARegionQuadviewIndex::TopLeft);
+
+    if ((v3d->overlay.flag & V3D_OVERLAY_HIDE_TEXT) == 0) {
+      if ((U.uiflag & USER_SHOW_FPS) && ED_screen_animation_no_scrub(wm) && region_ok) {
+        ED_scene_draw_fps(scene, xoffset, &yoffset);
+        BLF_color4fv(font_id, text_color);
+      }
+      else if (U.uiflag & USER_SHOW_VIEWPORTNAME) {
+        draw_viewport_name(region, v3d, xoffset, &yoffset);
+      }
+
+      if (U.uiflag & USER_DRAWVIEWINFO && region_ok) {
+        BKE_view_layer_synced_ensure(*bmain, scene, view_layer);
+        Object *ob = BKE_view_layer_active_object_get(view_layer);
+        draw_selected_name(*bmain, v3d, scene, view_layer, ob, xoffset, &yoffset);
+        BLF_color4fv(font_id, text_color);
+      }
+
+      if (v3d->gridflag & (V3D_SHOW_FLOOR | V3D_SHOW_X | V3D_SHOW_Y | V3D_SHOW_Z) && region_ok) {
+        /* draw below the viewport name */
+        draw_grid_unit_name(scene, region, v3d, xoffset, &yoffset);
+      }
+
+      if (region_ok && engine_info) {
+        DRW_draw_region_engine_info(xoffset, &yoffset, VIEW3D_OVERLAY_LINEHEIGHT);
+      }
+    }
+
+    if (v3d->overlay.flag & V3D_OVERLAY_PERFORMANCE && region_ok) {
+      draw_performance_stats(
+          depsgraph, scene, v3d, text_color, xoffset, &yoffset, VIEW3D_OVERLAY_LINEHEIGHT);
+    }
+
+    if (v3d->overlay.flag & V3D_OVERLAY_STATS && region_ok) {
+      View3D *v3d_local = v3d->localvd ? v3d : nullptr;
+      ED_info_draw_stats(
+          bmain, scene, view_layer, v3d_local, xoffset, &yoffset, VIEW3D_OVERLAY_LINEHEIGHT);
+    }
+
+    /* Set the size back to the default hard-coded size. Otherwise anyone drawing after this,
+     * without setting explicit size, will draw with widget size. That is probably ideal,
+     * but size should be set at the calling site not just carried over from here. */
+    BLF_default_size(UI_DEFAULT_TEXT_POINTS);
+    BLF_disable(font_id, BLF_SHADOW);
+  }
+
+}
+
+void view3d_draw_region_info(const bContext *C, ARegion *region)
+{
+  RegionView3D *rv3d = static_cast<RegionView3D *>(region->regiondata);
+  View3D *v3d = CTX_wm_view3d(C);
 
 #ifdef WITH_INPUT_NDOF
   if (U.ndof_flag & NDOF_SHOW_GUIDE_ORBIT_AXIS) {
@@ -1532,73 +1617,36 @@ void view3d_draw_region_info(const bContext *C, ARegion *region)
     }
   }
 
-  if ((v3d->flag2 & V3D_HIDE_OVERLAYS) == 0) {
-    int xoffset = rect->xmin + (0.5f * U.widget_unit);
-    int yoffset = rect->ymax - (0.1f * U.widget_unit);
-
-    const uiFontStyle *fstyle = UI_FSTYLE_WIDGET;
-    ui::fontstyle_set(fstyle);
-    BLF_default_size(fstyle->points);
-    BLF_set_default();
-
-    const int font_id = BLF_default();
-    float text_color[4], shadow_color[4];
-    ED_view3d_text_colors_get(scene, v3d, text_color, shadow_color);
-    BLF_color4fv(font_id, text_color);
-    BLF_enable(font_id, BLF_SHADOW);
-    BLF_shadow_offset(font_id, 0, 0);
-    BLF_shadow(font_id, FontShadowType::Outline, shadow_color);
-
-    /* If in Quad-view only draw on the top-left region. */
-    bool region_ok = (region->alignment != RGN_ALIGN_QSPLIT ||
-                      region->runtime->quadview_index == bke::ARegionQuadviewIndex::TopLeft);
-
-    if ((v3d->overlay.flag & V3D_OVERLAY_HIDE_TEXT) == 0) {
-      if ((U.uiflag & USER_SHOW_FPS) && ED_screen_animation_no_scrub(wm) && region_ok) {
-        ED_scene_draw_fps(scene, xoffset, &yoffset);
-        BLF_color4fv(font_id, text_color);
-      }
-      else if (U.uiflag & USER_SHOW_VIEWPORTNAME) {
-        draw_viewport_name(region, v3d, xoffset, &yoffset);
-      }
-
-      if (U.uiflag & USER_DRAWVIEWINFO && region_ok) {
-        BKE_view_layer_synced_ensure(*bmain, scene, view_layer);
-        Object *ob = BKE_view_layer_active_object_get(view_layer);
-        draw_selected_name(*bmain, v3d, scene, view_layer, ob, xoffset, &yoffset);
-        BLF_color4fv(font_id, text_color);
-      }
-
-      if (v3d->gridflag & (V3D_SHOW_FLOOR | V3D_SHOW_X | V3D_SHOW_Y | V3D_SHOW_Z) && region_ok) {
-        /* draw below the viewport name */
-        draw_grid_unit_name(scene, region, v3d, xoffset, &yoffset);
-      }
-
-      if (region_ok) {
-        DRW_draw_region_engine_info(xoffset, &yoffset, VIEW3D_OVERLAY_LINEHEIGHT);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (Touch): the main view's info text (its name, the selection, the grid unit, the
+   * engine's info, the statistics) read as Blender writes it, for native readouts. */
+  /* (A scope guard: the capture ends however this function returns.) */
+  struct SharitInfoNative {
+    const ARegion *region;
+    bool native;
+    ~SharitInfoNative()
+    {
+      if (native) {
+        ed::sharit::view3d_info_native_end(region);
       }
     }
-
-    if (v3d->overlay.flag & V3D_OVERLAY_PERFORMANCE && region_ok) {
-      draw_performance_stats(
-          depsgraph, scene, v3d, text_color, xoffset, &yoffset, VIEW3D_OVERLAY_LINEHEIGHT);
-    }
-
-    if (v3d->overlay.flag & V3D_OVERLAY_STATS && region_ok) {
-      View3D *v3d_local = v3d->localvd ? v3d : nullptr;
-      ED_info_draw_stats(
-          bmain, scene, view_layer, v3d_local, xoffset, &yoffset, VIEW3D_OVERLAY_LINEHEIGHT);
-    }
-
-    /* Set the size back to the default hard-coded size. Otherwise anyone drawing after this,
-     * without setting explicit size, will draw with widget size. That is probably ideal,
-     * but size should be set at the calling site not just carried over from here. */
-    BLF_default_size(UI_DEFAULT_TEXT_POINTS);
-    BLF_disable(font_id, BLF_SHADOW);
-  }
-
+  } sharit_info_native{region, ed::sharit::view3d_info_native_begin(region)};
+#endif
+  view3d_draw_region_info_text(C, region, rect);
   BLF_batch_draw_end();
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+bool ED_view3d_region_info_native(const bContext *C, ARegion *region)
+{
+  if (!ed::sharit::view3d_info_native_begin(region)) {
+    return false;
+  }
+  view3d_draw_region_info_text(C, region, ED_region_visible_rect(region), false);
+  ed::sharit::view3d_info_native_end(region);
+  return true;
+}
+#endif
 
 /** \} */
 

@@ -373,10 +373,16 @@ static bool gizmo_prepare_drawing(wmGizmoMap *gzmap,
  * Update gizmos of \a gzmap to prepare for drawing. Adds all gizmos that
  * should be drawn to list \a draw_gizmos, note that added items need freeing.
  */
+/**
+ * \param draw_background: SHARiT (outside WITH_APPLE_CROSSPLATFORM, behavior-neutral: true by
+ * default, as Blender always drew it): false for #WM_gizmomap_prepare, which prepares without
+ * drawing (a group's `draw_background` draws). Keep it when merging an upgrade.
+ */
 static void gizmomap_prepare_drawing(wmGizmoMap *gzmap,
                                      const bContext *C,
                                      ListBaseT<LinkData> *draw_gizmos,
-                                     const eWM_GizmoFlagMapDrawStep drawstep)
+                                     const eWM_GizmoFlagMapDrawStep drawstep,
+                                     const bool draw_background = true)
 {
   if (!gzmap || gzmap->groups.is_empty()) {
     return;
@@ -435,7 +441,7 @@ static void gizmomap_prepare_drawing(wmGizmoMap *gzmap,
       gizmo_prepare_drawing(gzmap, &gz, C, draw_gizmos, drawstep);
     }
 
-    if (gzgroup.type->draw_background) {
+    if (draw_background && gzgroup.type->draw_background) {
       gzgroup.type->draw_background(C, &gzgroup);
     }
   }
@@ -518,6 +524,26 @@ void WM_gizmomap_draw(wmGizmoMap *gzmap,
   gizmos_draw_list(gzmap, C, &draw_gizmos);
   BLI_assert(draw_gizmos.is_empty());
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+void WM_gizmomap_prepare(wmGizmoMap *gzmap,
+                         const bContext *C,
+                         const eWM_GizmoFlagMapDrawStep drawstep,
+                         Vector<wmGizmo *> *r_visible)
+{
+  if (!WM_gizmo_context_check_drawstep(C, drawstep)) {
+    return;
+  }
+  ListBaseT<LinkData> draw_gizmos = {nullptr};
+  gizmomap_prepare_drawing(gzmap, C, &draw_gizmos, drawstep, false);
+  for (LinkData &link : draw_gizmos) {
+    if (r_visible) {
+      r_visible->append(static_cast<wmGizmo *>(link.data));
+    }
+  }
+  BLI_freelistN(&draw_gizmos);
+}
+#endif
 
 static void gizmo_draw_select_3d_loop(const bContext *C,
                                       wmGizmo **visible_gizmos,
@@ -719,6 +745,10 @@ static wmGizmo *gizmo_find_intersected_3d(bContext *C,
     if (viewport == nullptr) {
       return nullptr;
     }
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT: after SHARiT's frame (memoryless depth) the depth texture is drawn first. */
+    ED_view3d_depth_ensure(CTX_data_ensure_evaluated_depsgraph(C), CTX_wm_region(C), CTX_wm_view3d(C));
+#endif
     gpu::Texture *depth_tx = GPU_viewport_depth_texture(viewport);
     gpu::FrameBuffer *depth_read_fb = nullptr;
     GPU_framebuffer_ensure_config(&depth_read_fb,

@@ -1,0 +1,22 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_relative_to_pixel.cc",
+  "sections": [
+    {
+      "id": "CompositorNodeRelativeToPixel_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        },
+        {
+          "prop": "reference_dimension",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

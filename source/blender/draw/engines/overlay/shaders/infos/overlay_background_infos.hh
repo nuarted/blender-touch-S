@@ -30,6 +30,13 @@ ADDITIONAL_INFO(overlay_fullscreen)
 ADDITIONAL_INFO(draw_globals)
 GPU_SHADER_CREATE_END()
 
+/* iPad: the fill on the freshly cleared output, written without blending (same pixels). */
+GPU_SHADER_CREATE_INFO(overlay_background_cleared)
+DO_STATIC_COMPILATION()
+DEFINE("BACKGROUND_ON_CLEARED_OUTPUT")
+ADDITIONAL_INFO(overlay_background)
+GPU_SHADER_CREATE_END()
+
 GPU_SHADER_CREATE_INFO(overlay_clipbound)
 DO_STATIC_COMPILATION()
 PUSH_CONSTANT(float4, ucolor)

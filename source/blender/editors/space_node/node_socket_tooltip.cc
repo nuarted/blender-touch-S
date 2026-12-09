@@ -1114,6 +1114,14 @@ void build_socket_tooltip(ui::TooltipData &tip_data,
   builder.build();
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+std::string node_socket_tooltip_text(bContext &C, const bNodeTree &tree, const bNodeSocket &socket)
+{
+  return ui::tooltip_text_get(
+      [&](ui::TooltipData &data) { build_socket_tooltip(data, C, nullptr, tree, socket); });
+}
+#endif
+
 }  // namespace ed::space_node
 
 }  // namespace blender

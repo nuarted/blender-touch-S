@@ -1,0 +1,192 @@
+{
+  "root": "object",
+  "needs": "object.data",
+  "sections": [
+    {
+      "id": "DATA_PT_context_lightprobe",
+      "hide_header": true,
+      "when": "object.type == 'LIGHT_PROBE' and engine in {'BLENDER_EEVEE', 'CYCLES'}",
+      "rows": [
+        {"id_picker": "data", "text": "-"}
+      ]
+    },
+    {
+      "id": "DATA_PT_lightprobe",
+      "title": "Probe",
+      "data": "object.data",
+      "when": "object.type == 'LIGHT_PROBE' and engine == 'CYCLES'",
+      "rows": [
+        {"prop": "influence_distance", "text": "Distance", "when": "type == 'VOLUME'"},
+        {"prop": "falloff", "when": "type == 'VOLUME'"},
+        {"prop": "intensity", "when": "type == 'VOLUME'"},
+        {"prop": "resolution_x", "when": "type == 'VOLUME'"},
+        {"prop": "resolution_y", "text": "Y", "when": "type == 'VOLUME'"},
+        {"prop": "resolution_z", "text": "Z", "when": "type == 'VOLUME'"},
+        {"prop": "influence_distance", "text": "Distance", "when": "type == 'PLANE'"},
+        {"prop": "falloff", "when": "type == 'PLANE'"},
+        {"prop": "influence_type", "when": "type == 'SPHERE'"},
+        {"prop": "influence_distance", "text": "Radius", "when": "type == 'SPHERE' and influence_type == 'ELIPSOID'"},
+        {"prop": "influence_distance", "text": "Size", "when": "type == 'SPHERE' and influence_type != 'ELIPSOID'"},
+        {"prop": "falloff", "when": "type == 'SPHERE'"},
+        {"prop": "intensity", "when": "type == 'SPHERE'"},
+        {"prop": "clip_start", "text": "Clipping Offset", "when": "type == 'PLANE'"},
+        {"prop": "clip_start", "text": "Clipping Start", "when": "type != 'PLANE'"},
+        {"prop": "clip_end", "text": "End", "when": "type != 'PLANE'"}
+      ],
+      "children": [
+        {
+          "id": "DATA_PT_lightprobe_visibility",
+          "title": "Visibility",
+          "rows": [
+            {"prop": "visibility_buffer_bias", "text": "Bias", "when": "type == 'VOLUME'"},
+            {"prop": "visibility_bleed_bias", "text": "Bleed Bias", "when": "type == 'VOLUME'"},
+            {"prop": "visibility_blur", "text": "Blur", "when": "type == 'VOLUME'"},
+            {"prop": "visibility_collection", "trailing": [{"prop": "invert_visibility_collection", "icon_on": "ARROW_LEFTRIGHT", "icon_off": "ARROW_LEFTRIGHT", "name": "Invert Collection"}]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "DATA_PT_lightprobe_eevee",
+      "title": "Probe",
+      "data": "object.data",
+      "when": "object.type == 'LIGHT_PROBE' and engine == 'BLENDER_EEVEE'",
+      "rows": [
+        {"prop": "intensity", "when": "type == 'VOLUME'"},
+        {"separator": true, "when": "type == 'VOLUME'"},
+        {"prop": "normal_bias", "when": "type == 'VOLUME'"},
+        {"prop": "view_bias", "when": "type == 'VOLUME'"},
+        {"prop": "facing_bias", "when": "type == 'VOLUME'"},
+        {"separator": true, "when": "type == 'VOLUME'"},
+        {"prop": "validity_threshold", "when": "type == 'VOLUME'"},
+        {"prop": "dilation_threshold", "when": "type == 'VOLUME'"},
+        {"prop": "dilation_radius", "text": "Radius", "when": "type == 'VOLUME'"},
+        {"separator": true, "when": "type == 'VOLUME'"},
+        {"prop": "influence_type", "when": "type == 'SPHERE'"},
+        {"prop": "influence_distance", "text": "Radius", "when": "type == 'SPHERE' and influence_type == 'ELIPSOID'"},
+        {"prop": "influence_distance", "text": "Size", "when": "type == 'SPHERE' and influence_type != 'ELIPSOID'"},
+        {"prop": "falloff", "when": "type == 'SPHERE'"},
+        {"prop": "influence_distance", "text": "Distance", "when": "type == 'PLANE'"},
+        {"prop": "parallax_distance", "text": "Parallax", "when": "type == 'PLANE'"}
+      ]
+    },
+    {
+      "id": "DATA_PT_lightprobe_capture",
+      "title": "Capture",
+      "data": "object.data",
+      "when": "object.type == 'LIGHT_PROBE' and engine == 'BLENDER_EEVEE' and object.data.type in {'SPHERE', 'PLANE'}",
+      "rows": [
+        {"prop": "clip_start", "text": "Clipping Start", "when": "type == 'SPHERE'"},
+        {"prop": "clip_end", "text": "End", "when": "type == 'SPHERE'"},
+        {"prop": "clip_start", "text": "Clipping Offset", "when": "type == 'PLANE'"}
+      ]
+    },
+    {
+      "id": "DATA_PT_lightprobe_bake",
+      "title": "Bake",
+      "data": "object.data",
+      "when": "object.type == 'LIGHT_PROBE' and engine == 'BLENDER_EEVEE' and object.data.type == 'VOLUME'",
+      "rows": [
+        {"buttons": [{"operator": "object.lightprobe_cache_bake", "props": {"subset": "ACTIVE"}}, {"operator": "object.lightprobe_cache_free", "text": "-", "icon": "TRASH", "props": {"subset": "ACTIVE"}}]}
+      ],
+      "children": [
+        {
+          "id": "DATA_PT_lightprobe_bake_resolution",
+          "title": "Resolution",
+          "rows": [
+            {"prop": "resolution_x"},
+            {"prop": "resolution_y", "text": "Y"},
+            {"prop": "resolution_z", "text": "Z"},
+            {"prop": "bake_samples"},
+            {"prop": "surfel_density"}
+          ]
+        },
+        {
+          "id": "DATA_PT_lightprobe_bake_capture",
+          "title": "Capture",
+          "rows": [
+            {"prop": "capture_distance", "text": "Distance"},
+            {"prop": "capture_world", "text": "World", "heading": "Contributions"},
+            {"prop": "capture_indirect", "text": "Indirect Light"},
+            {"prop": "capture_emission", "text": "Emission"}
+          ],
+          "children": [
+            {
+              "id": "DATA_PT_lightprobe_bake_clamping",
+              "title": "Clamping",
+              "closed": true,
+              "rows": [
+                {"prop": "clamp_direct", "text": "Direct Light"},
+                {"prop": "clamp_indirect", "text": "Indirect Light"}
+              ]
+            },
+            {
+              "id": "DATA_PT_lightprobe_bake_offset",
+              "title": "Offset",
+              "closed": true,
+              "rows": [
+                {"prop": "surface_bias"},
+                {"prop": "escape_bias"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "DATA_PT_lightprobe_parallax",
+      "title": "Custom Parallax",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'LIGHT_PROBE' and engine in {'BLENDER_EEVEE', 'CYCLES'} and object.data.type == 'SPHERE'",
+      "header_prop": "use_custom_parallax",
+      "rows": [
+        {"prop": "parallax_type", "active": "use_custom_parallax"},
+        {"prop": "parallax_distance", "text": "Radius", "when": "parallax_type == 'ELIPSOID'", "active": "use_custom_parallax"},
+        {"prop": "parallax_distance", "text": "Size", "when": "parallax_type != 'ELIPSOID'", "active": "use_custom_parallax"}
+      ]
+    },
+    {
+      "id": "DATA_PT_lightprobe_display",
+      "title": "Viewport Display",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'LIGHT_PROBE' and engine == 'CYCLES'",
+      "rows": [
+        {"prop": "object.empty_display_size", "text": "Arrow Size", "when": "type == 'PLANE'"},
+        {"prop": "show_influence", "when": "type == 'PLANE'"},
+        {"prop": "show_influence", "when": "type in {'VOLUME', 'SPHERE'}"},
+        {"prop": "show_clip", "when": "type in {'VOLUME', 'SPHERE'}"},
+        {"prop": "show_parallax", "when": "type == 'SPHERE'", "active": "use_custom_parallax"}
+      ]
+    },
+    {
+      "id": "DATA_PT_lightprobe_display_eevee",
+      "title": "Viewport Display",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'LIGHT_PROBE' and engine == 'BLENDER_EEVEE'",
+      "rows": [
+        {"prop": "data_display_size", "text": "Size", "heading": "Data", "leading": "use_data_display", "slider": true, "when": "type in {'VOLUME', 'SPHERE'}"},
+        {"prop": "show_clip", "when": "type in {'VOLUME', 'SPHERE'}"},
+        {"prop": "show_influence", "when": "type in {'VOLUME', 'SPHERE'}"},
+        {"prop": "show_parallax", "when": "type == 'SPHERE'", "active": "use_custom_parallax"},
+        {"prop": "object.empty_display_size", "text": "Arrow Size", "when": "type == 'PLANE'"},
+        {"prop": "use_data_display", "text": "Capture", "when": "type == 'PLANE'"},
+        {"prop": "show_influence", "when": "type == 'PLANE'"}
+      ]
+    },
+    {
+      "id": "DATA_PT_lightprobe_animation",
+      "title": "Animation",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'LIGHT_PROBE' and engine == 'BLENDER_EEVEE'",
+      "rows": [
+        {"prop": "animation_data.action", "when": "animation_data"},
+        {"prop": "animation_data.action_slot", "text": "Slot", "when": "animation_data and animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "not animation_data"}
+      ]
+    }
+  ]
+}

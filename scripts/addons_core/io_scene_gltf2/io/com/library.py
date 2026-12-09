@@ -7,12 +7,28 @@ import sys
 from pathlib import Path
 
 
+def framework_path(lib_name, app_dir) -> Path | None:
+    """
+    -=S=- (iPad): the library packaged as a framework in the app's `Frameworks` folder
+    (`Frameworks/lib<name>.framework/lib<name>`), as the App Store build keeps every library;
+    None when there is none (development builds keep it in `Assets/lib`).
+    """
+    name = 'lib{}'.format(lib_name)
+    path = Path(app_dir, 'Frameworks', name + '.framework', name)
+    return path if path.is_file() else None
+
+
 def dll_path(lib_name, lib_display_name) -> Path | None:
     """
     Get the library path, either beside the add-on or in Blender's shared library directory.
     :return: library path, None when the location could not be determined.
     """
     import bpy
+
+    # -=S=-: on the iPad an App Store build has the library as a framework.
+    if sys.platform == 'darwin' and bpy.app.binary_path and (
+            framework := framework_path(lib_name, os.path.dirname(bpy.app.binary_path))):
+        return framework
 
     if sys.platform == 'win32':
         library_name = '{}.dll'.format(lib_name)

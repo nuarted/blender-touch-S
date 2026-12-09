@@ -1,0 +1,21 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_output_linestyle.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeOutputLineStyle_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "blend_type",
+          "text": "-"
+        },
+        {
+          "prop": "use_clamp"
+        }
+      ]
+    }
+  ]
+}

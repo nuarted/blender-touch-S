@@ -361,6 +361,36 @@ void node_socket_color_get(const bContext &C,
                            float r_color[4]);
 
 void node_draw_space(const bContext &C, ARegion &region);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT (Touch, native node canvas): Blender's node layout pass without any drawing, so each
+ * node's `draw_bounds`, socket locations and panel extents stay right for Blender's operators
+ * and hit-testing while SHARiT's canvas draws (`ED_sharit_node.hh`). For P1-P2; replaced by the
+ * native layout engine in P3.
+ */
+void node_layout_only(const bContext &C, ARegion &region);
+/**
+ * SHARiT: a line Blender shows over a node while overlays show (its execution time, its named
+ * attributes, what its type says about itself), as text: the row `node_get_extra_info` made.
+ */
+struct NodeExtraInfoText {
+  std::string text;
+  int icon = 0;
+};
+/**
+ * The lines of every node of `ntree` as #node_layout_only collected them at this redraw, indexed
+ * by `bNode::index()`; empty when the last layout was another tree's.
+ */
+Span<Vector<NodeExtraInfoText>> node_extra_info_texts(const bNodeTree &ntree);
+/**
+ * The tooltips of the lines over `node`, one per line in the same order (empty where a line has
+ * none), made now: for a tap (a finger has no hover). Not kept per redraw, since a tooltip may
+ * be built by a function of the row's.
+ */
+Vector<std::string> node_extra_info_tooltips(const bContext &C,
+                                             const SpaceNode &snode,
+                                             const bNode &node);
+#endif
 
 void node_socket_add_tooltip(const bNodeTree &ntree, const bNodeSocket &sock, ui::Layout &layout);
 
@@ -676,6 +706,10 @@ void build_socket_tooltip(ui::TooltipData &tip_data,
                           ui::Button *but,
                           const bNodeTree &tree,
                           const bNodeSocket &socket);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT: Blender's tooltip of `socket` as plain lines (#build_socket_tooltip without a button). */
+std::string node_socket_tooltip_text(bContext &C, const bNodeTree &tree, const bNodeSocket &socket);
+#endif
 
 /** node_tree_interface_ui.cc */
 

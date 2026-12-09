@@ -1,0 +1,1292 @@
+{
+ "root": "main_space",
+ "context": "main_editor",
+ "sections": [
+  {
+   "id": "SHARIT_PT_clip_categories_tracking",
+   "title": "",
+   "hide_header": true,
+   "data": "main_space",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING'",
+   "rows": [
+    {
+     "categories": "clip_tracking",
+     "segments": [
+      {
+       "category": "TRACK",
+       "text": "Track"
+      },
+      {
+       "category": "SOLVE",
+       "text": "Solve"
+      },
+      {
+       "category": "STABILIZATION",
+       "text": "Stabilization"
+      },
+      {
+       "category": "FOOTAGE",
+       "text": "Footage"
+      },
+      {
+       "category": "VIEW",
+       "text": "View"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "SHARIT_PT_clip_categories_mask",
+   "title": "",
+   "hide_header": true,
+   "data": "main_space",
+   "when": "main_space.mode == 'MASK'",
+   "rows": [
+    {
+     "categories": "clip_mask",
+     "segments": [
+      {
+       "category": "MASK",
+       "text": "Mask"
+      },
+      {
+       "category": "FOOTAGE",
+       "text": "Footage"
+      },
+      {
+       "category": "VIEW",
+       "text": "View"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_clip",
+   "title": "Clip",
+   "data": "main_space",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking in {'', 'TRACK'}",
+   "rows": [
+    {
+     "operator": "clip.set_scene_frames"
+    },
+    {
+     "operator": "clip.prefetch",
+     "text": "Prefetch"
+    },
+    {
+     "operator": "clip.reload",
+     "text": "Reload"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_marker",
+   "title": "Marker",
+   "data": "main_space",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking in {'', 'TRACK'}",
+   "rows": [
+    {
+     "operator": "clip.add_marker_at_click",
+     "text": "Add"
+    },
+    {
+     "operator": "clip.delete_track",
+     "text": "Delete"
+    },
+    {
+     "operator": "clip.detect_features"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tracking_settings",
+   "title": "Tracking Settings",
+   "data": "main_space.clip.tracking.settings",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking in {'', 'TRACK'}",
+   "header_preset": {
+    "subdir": "tracking_settings",
+    "menu": "CLIP_PT_tracking_settings_presets",
+    "add": "clip.tracking_settings_preset_add"
+   },
+   "rows": [
+    {
+     "prop": "default_pattern_size"
+    },
+    {
+     "prop": "default_search_size"
+    },
+    {
+     "separator": true
+    },
+    {
+     "prop": "default_motion_model"
+    },
+    {
+     "prop": "default_pattern_match",
+     "text": "Match"
+    },
+    {
+     "prop": "use_default_brute"
+    },
+    {
+     "prop": "use_default_normalization"
+    },
+    {
+     "prop": "use_default_red_channel",
+     "with": [
+      "use_default_green_channel",
+      "use_default_blue_channel"
+     ],
+     "labels": [
+      "R",
+      "G",
+      "B"
+     ],
+     "text": "-"
+    },
+    {
+     "separator": true
+    },
+    {
+     "operator": "clip.track_settings_as_default",
+     "text": "Copy from Active Track"
+    }
+   ],
+   "children": [
+    {
+     "id": "CLIP_PT_tracking_settings_extras",
+     "title": "Tracking Settings Extra",
+     "closed": true,
+     "data": "main_space.clip.tracking.settings",
+     "rows": [
+      {
+       "prop": "default_weight",
+       "slider": true
+      },
+      {
+       "prop": "default_correlation_min"
+      },
+      {
+       "prop": "default_margin"
+      },
+      {
+       "prop": "use_default_mask"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_tracking",
+   "title": "Track",
+   "closed": true,
+   "data": "main_space",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking in {'', 'TRACK'}",
+   "rows": [
+    {
+     "label": "Track:"
+    },
+    {
+     "operator": "clip.track_markers",
+     "text": "Backwards One Frame",
+     "icon": "TRACKING_BACKWARDS_SINGLE",
+     "props": {
+      "backwards": true,
+      "sequence": false
+     }
+    },
+    {
+     "operator": "clip.track_markers",
+     "text": "Backwards",
+     "icon": "TRACKING_BACKWARDS",
+     "props": {
+      "backwards": true,
+      "sequence": true
+     }
+    },
+    {
+     "operator": "clip.track_markers",
+     "text": "Forwards",
+     "icon": "TRACKING_FORWARDS",
+     "props": {
+      "backwards": false,
+      "sequence": true
+     }
+    },
+    {
+     "operator": "clip.track_markers",
+     "text": "Forwards One Frame",
+     "icon": "TRACKING_FORWARDS_SINGLE",
+     "props": {
+      "backwards": false,
+      "sequence": false
+     }
+    },
+    {
+     "label": "Clear:"
+    },
+    {
+     "operator": "clip.clear_track_path",
+     "text": "Before",
+     "icon": "TRACKING_CLEAR_BACKWARDS",
+     "props": {
+      "action": "UPTO"
+     }
+    },
+    {
+     "operator": "clip.clear_track_path",
+     "text": "After",
+     "icon": "TRACKING_CLEAR_FORWARDS",
+     "props": {
+      "action": "REMAINED"
+     }
+    },
+    {
+     "label": "Refine:"
+    },
+    {
+     "operator": "clip.refine_markers",
+     "text": "Backwards",
+     "icon": "TRACKING_REFINE_BACKWARDS",
+     "props": {
+      "backwards": true
+     }
+    },
+    {
+     "operator": "clip.refine_markers",
+     "text": "Forwards",
+     "icon": "TRACKING_REFINE_FORWARDS",
+     "props": {
+      "backwards": false
+     }
+    },
+    {
+     "label": "Merge:"
+    },
+    {
+     "operator": "clip.join_tracks",
+     "text": "Join Tracks"
+    },
+    {
+     "operator": "clip.average_tracks",
+     "text": "Average Tracks"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_track",
+   "title": "Active Track",
+   "data": "main_space.clip.tracking",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking in {'', 'TRACK'}",
+   "rows": [
+    {
+     "label": "No active track",
+     "when": "not tracks.active",
+     "active": "False"
+    },
+    {
+     "prop": "tracks.active.name",
+     "text": "Name",
+     "when": "tracks.active",
+     "trailing": [
+      {
+       "prop": "tracks.active.lock",
+       "icon_on": "LOCKED",
+       "icon_off": "UNLOCKED",
+       "name": "Lock"
+      }
+     ]
+    },
+    {
+     "prop": "tracks.active.use_red_channel",
+     "with": [
+      "tracks.active.use_green_channel",
+      "tracks.active.use_blue_channel"
+     ],
+     "labels": [
+      "R",
+      "G",
+      "B"
+     ],
+     "text": "-",
+     "when": "tracks.active"
+    },
+    {
+     "prop": "tracks.active.use_grayscale_preview",
+     "text": "B/W",
+     "when": "tracks.active"
+    },
+    {
+     "prop": "tracks.active.use_alpha_preview",
+     "when": "tracks.active"
+    },
+    {
+     "prop": "tracks.active.weight",
+     "slider": true,
+     "when": "tracks.active"
+    },
+    {
+     "prop": "tracks.active.weight_stab",
+     "slider": true,
+     "when": "tracks.active"
+    },
+    {
+     "label": "Average Error: {tracks.active.average_error:.2f} px",
+     "when": "tracks.active and tracks.active.has_bundle"
+    },
+    {
+     "prop": "tracks.active.use_custom_color",
+     "when": "tracks.active"
+    },
+    {
+     "operator": "clip.track_copy_color",
+     "icon": "COPY_ID"
+    },
+    {
+     "prop": "tracks.active.color",
+     "text": "-",
+     "when": "tracks.active and tracks.active.use_custom_color"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_objects",
+   "title": "Objects",
+   "closed": true,
+   "data": "main_space.clip.tracking",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking in {'', 'TRACK'}",
+   "rows": [
+    {
+     "list": "objects",
+     "text": "Objects",
+     "active": "active_object_index",
+     "rows": 2,
+     "add": "clip.tracking_object_new",
+     "remove": "clip.tracking_object_remove"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_plane_track",
+   "title": "Plane Track",
+   "closed": true,
+   "data": "main_space.clip.tracking",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking in {'', 'TRACK'}",
+   "rows": [
+    {
+     "label": "No active plane track",
+     "when": "not plane_tracks.active",
+     "active": "False"
+    },
+    {
+     "prop": "plane_tracks.active.name",
+     "when": "plane_tracks.active"
+    },
+    {
+     "prop": "plane_tracks.active.use_auto_keying",
+     "when": "plane_tracks.active"
+    },
+    {
+     "id_picker": "plane_tracks.active.image",
+     "new": "image.new",
+     "text": "Image",
+     "when": "plane_tracks.active"
+    },
+    {
+     "menu": "CLIP_MT_plane_track_image_context_menu",
+     "text": "Image Specials",
+     "when": "plane_tracks.active"
+    },
+    {
+     "prop": "plane_tracks.active.image_opacity",
+     "slider": true,
+     "text": "Opacity",
+     "when": "plane_tracks.active",
+     "active": "plane_tracks.active.image"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_track_settings",
+   "title": "Active Track Settings",
+   "closed": true,
+   "data": "main_space.clip.tracking",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking in {'', 'TRACK'}",
+   "rows": [
+    {
+     "label": "No active track",
+     "when": "not tracks.active",
+     "active": "False"
+    },
+    {
+     "prop": "tracks.active.motion_model",
+     "when": "tracks.active"
+    },
+    {
+     "prop": "tracks.active.pattern_match",
+     "text": "Match",
+     "when": "tracks.active"
+    },
+    {
+     "prop": "tracks.active.use_brute",
+     "when": "tracks.active"
+    },
+    {
+     "prop": "tracks.active.use_normalization",
+     "when": "tracks.active"
+    }
+   ],
+   "children": [
+    {
+     "id": "CLIP_PT_track_settings_extras",
+     "title": "Tracking Settings Extras",
+     "closed": true,
+     "data": "main_space.clip.tracking",
+     "when": "tracks.active",
+     "rows": [
+      {
+       "prop": "tracks.active.correlation_min"
+      },
+      {
+       "prop": "tracks.active.margin"
+      },
+      {
+       "prop": "tracks.active.use_mask"
+      },
+      {
+       "prop": "tracks.active.frames_limit"
+      },
+      {
+       "prop": "settings.speed"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tracking_camera",
+   "title": "Camera",
+   "closed": true,
+   "data": "main_space.clip.tracking.camera",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking in {'', 'TRACK'}",
+   "header_preset": {
+    "subdir": "tracking_camera",
+    "menu": "CLIP_PT_camera_presets",
+    "add": "clip.camera_preset_add"
+   },
+   "rows": [
+    {
+     "prop": "sensor_width",
+     "text": "Sensor Width"
+    },
+    {
+     "prop": "pixel_aspect",
+     "text": "Pixel Aspect"
+    }
+   ],
+   "children": [
+    {
+     "id": "CLIP_PT_tracking_lens",
+     "title": "Lens",
+     "closed": true,
+     "data": "main_space.clip.tracking.camera",
+     "rows": [
+      {
+       "prop": "focal_length",
+       "when": "units == 'MILLIMETERS'"
+      },
+      {
+       "prop": "focal_length_pixels",
+       "when": "units != 'MILLIMETERS'"
+      },
+      {
+       "prop": "units",
+       "text": "Units"
+      },
+      {
+       "prop": "principal_point",
+       "text": "Optical Center"
+      },
+      {
+       "prop": "distortion_model",
+       "text": "Lens Distortion"
+      },
+      {
+       "prop": "k1",
+       "when": "distortion_model == 'POLYNOMIAL'"
+      },
+      {
+       "prop": "k2",
+       "when": "distortion_model == 'POLYNOMIAL'"
+      },
+      {
+       "prop": "k3",
+       "when": "distortion_model == 'POLYNOMIAL'"
+      },
+      {
+       "prop": "division_k1",
+       "when": "distortion_model == 'DIVISION'"
+      },
+      {
+       "prop": "division_k2",
+       "when": "distortion_model == 'DIVISION'"
+      },
+      {
+       "prop": "nuke_k1",
+       "when": "distortion_model == 'NUKE'"
+      },
+      {
+       "prop": "nuke_k2",
+       "when": "distortion_model == 'NUKE'"
+      },
+      {
+       "prop": "nuke_p1",
+       "when": "distortion_model == 'NUKE'"
+      },
+      {
+       "prop": "nuke_p2",
+       "when": "distortion_model == 'NUKE'"
+      },
+      {
+       "prop": "brown_k1",
+       "when": "distortion_model == 'BROWN'"
+      },
+      {
+       "prop": "brown_k2",
+       "when": "distortion_model == 'BROWN'"
+      },
+      {
+       "prop": "brown_k3",
+       "when": "distortion_model == 'BROWN'"
+      },
+      {
+       "prop": "brown_k4",
+       "when": "distortion_model == 'BROWN'"
+      },
+      {
+       "prop": "brown_p1",
+       "when": "distortion_model == 'BROWN'"
+      },
+      {
+       "prop": "brown_p2",
+       "when": "distortion_model == 'BROWN'"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_plane_tracking",
+   "title": "Plane Track",
+   "closed": true,
+   "data": "main_space",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking == 'SOLVE'",
+   "rows": [
+    {
+     "operator": "clip.create_plane_track"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_solve",
+   "title": "Solve",
+   "data": "main_space.clip.tracking",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking == 'SOLVE'",
+   "rows": [
+    {
+     "prop": "settings.use_tripod_solver",
+     "text": "Tripod"
+    },
+    {
+     "prop": "settings.use_keyframe_selection",
+     "text": "Keyframe",
+     "active": "not settings.use_tripod_solver"
+    },
+    {
+     "prop": "objects.active.keyframe_a",
+     "active": "not settings.use_tripod_solver and not settings.use_keyframe_selection"
+    },
+    {
+     "prop": "objects.active.keyframe_b",
+     "active": "not settings.use_tripod_solver and not settings.use_keyframe_selection"
+    },
+    {
+     "prop": "settings.refine_intrinsics_focal_length",
+     "text": "Focal Length",
+     "heading": "Refine",
+     "active": "objects.active.is_camera"
+    },
+    {
+     "prop": "settings.refine_intrinsics_principal_point",
+     "text": "Optical Center",
+     "heading": "Refine",
+     "active": "objects.active.is_camera"
+    },
+    {
+     "prop": "settings.refine_intrinsics_radial_distortion",
+     "text": "Radial Distortion",
+     "heading": "Refine",
+     "active": "objects.active.is_camera"
+    },
+    {
+     "prop": "settings.refine_intrinsics_tangential_distortion",
+     "text": "Tangential Distortion",
+     "heading": "Refine",
+     "active": "objects.active.is_camera and camera.distortion_model in {'BROWN', 'NUKE'}"
+    },
+    {
+     "operator": "clip.solve_camera",
+     "text": "Solve Camera Motion",
+     "when": "objects.active.is_camera"
+    },
+    {
+     "operator": "clip.solve_camera",
+     "text": "Solve Object Motion",
+     "when": "not objects.active.is_camera"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_cleanup",
+   "title": "Clean Up",
+   "closed": true,
+   "data": "main_space.clip.tracking.settings",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking == 'SOLVE'",
+   "rows": [
+    {
+     "prop": "clean_frames",
+     "text": "Frames"
+    },
+    {
+     "prop": "clean_error",
+     "text": "Error"
+    },
+    {
+     "prop": "clean_action",
+     "text": "Type"
+    },
+    {
+     "separator": true
+    },
+    {
+     "operator": "clip.clean_tracks"
+    },
+    {
+     "operator": "clip.filter_tracks"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_geometry",
+   "title": "Geometry",
+   "closed": true,
+   "data": "main_space",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking == 'SOLVE'",
+   "rows": [
+    {
+     "operator": "clip.bundles_to_mesh"
+    },
+    {
+     "operator": "clip.track_to_empty"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_orientation",
+   "title": "Orientation",
+   "data": "main_space.clip.tracking.settings",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking == 'SOLVE'",
+   "rows": [
+    {
+     "operator": "clip.set_plane",
+     "text": "Floor",
+     "props": {
+      "plane": "FLOOR"
+     }
+    },
+    {
+     "operator": "clip.set_plane",
+     "text": "Wall",
+     "props": {
+      "plane": "WALL"
+     }
+    },
+    {
+     "operator": "clip.set_origin"
+    },
+    {
+     "operator": "clip.set_axis",
+     "text": "Set X Axis",
+     "props": {
+      "axis": "X"
+     }
+    },
+    {
+     "operator": "clip.set_axis",
+     "text": "Set Y Axis",
+     "props": {
+      "axis": "Y"
+     }
+    },
+    {
+     "separator": true
+    },
+    {
+     "operator": "clip.set_scale"
+    },
+    {
+     "operator": "clip.apply_solution_scale",
+     "text": "Apply Scale"
+    },
+    {
+     "prop": "distance"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_object",
+   "title": "Object",
+   "data": "main_space.clip.tracking",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking == 'SOLVE' and not main_space.clip.tracking.objects.active.is_camera",
+   "rows": [
+    {
+     "prop": "objects.active.scale"
+    },
+    {
+     "separator": true
+    },
+    {
+     "operator": "clip.set_solution_scale",
+     "text": "Set Scale"
+    },
+    {
+     "prop": "settings.object_distance"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_scenesetup",
+   "title": "Scene Setup",
+   "data": "main_space",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking == 'SOLVE'",
+   "rows": [
+    {
+     "operator": "clip.set_viewport_background"
+    },
+    {
+     "operator": "clip.setup_tracking_scene"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_stabilization",
+   "title": "2D Stabilization",
+   "data": "main_space.clip.tracking.stabilization",
+   "when": "main_space.clip and main_space.view == 'CLIP' and main_space.mode == 'TRACKING' and category.clip_tracking == 'STABILIZATION'",
+   "header_prop": "use_2d_stabilization",
+   "rows": [
+    {
+     "prop": "anchor_frame",
+     "active": "use_2d_stabilization"
+    },
+    {
+     "prop": "use_stabilize_rotation",
+     "text": "Rotation",
+     "active": "use_2d_stabilization"
+    },
+    {
+     "prop": "use_stabilize_scale",
+     "text": "Scale",
+     "active": "use_2d_stabilization and use_stabilize_rotation"
+    },
+    {
+     "label": "Tracks for Location"
+    },
+    {
+     "list": "tracks",
+     "text": "Tracks for Location",
+     "active": "active_track_index",
+     "rows": 2,
+     "add": "clip.stabilize_2d_add",
+     "remove": "clip.stabilize_2d_remove",
+     "menu": "CLIP_MT_stabilize_2d_context_menu",
+     "list_active": "use_2d_stabilization"
+    },
+    {
+     "label": "Tracks for Rotation/Scale",
+     "when": "use_stabilize_rotation"
+    },
+    {
+     "list": "rotation_tracks",
+     "text": "Tracks for Rotation/Scale",
+     "active": "active_rotation_track_index",
+     "rows": 2,
+     "add": "clip.stabilize_2d_rotation_add",
+     "remove": "clip.stabilize_2d_rotation_remove",
+     "menu": "CLIP_MT_stabilize_2d_rotation_context_menu",
+     "when": "use_stabilize_rotation",
+     "list_active": "use_2d_stabilization"
+    },
+    {
+     "prop": "use_autoscale",
+     "active": "use_2d_stabilization"
+    },
+    {
+     "prop": "scale_max",
+     "slider": true,
+     "text": "Max",
+     "active": "use_2d_stabilization and use_autoscale"
+    },
+    {
+     "prop": "target_position",
+     "text": "Target",
+     "active": "use_2d_stabilization"
+    },
+    {
+     "prop": "target_rotation",
+     "active": "use_2d_stabilization"
+    },
+    {
+     "prop": "target_scale",
+     "slider": true,
+     "active": "use_2d_stabilization and not use_autoscale"
+    },
+    {
+     "prop": "influence_location",
+     "slider": true,
+     "active": "use_2d_stabilization"
+    },
+    {
+     "prop": "influence_rotation",
+     "slider": true,
+     "active": "use_2d_stabilization and use_stabilize_rotation"
+    },
+    {
+     "prop": "influence_scale",
+     "slider": true,
+     "active": "use_2d_stabilization and use_stabilize_rotation"
+    },
+    {
+     "prop": "filter_type",
+     "active": "use_2d_stabilization"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_proxy",
+   "title": "Proxy",
+   "closed": true,
+   "data": "main_space.clip",
+   "when": "main_space.clip and main_space.view == 'CLIP' and ((main_space.mode == 'TRACKING' and category.clip_tracking == 'FOOTAGE') or (main_space.mode == 'MASK' and category.clip_mask == 'FOOTAGE'))",
+   "header_prop": "use_proxy",
+   "rows": [
+    {
+     "label": "Build Original:",
+     "active": "use_proxy"
+    },
+    {
+     "prop": "proxy.build_25",
+     "with": [
+      "proxy.build_50",
+      "proxy.build_75",
+      "proxy.build_100"
+     ],
+     "labels": [
+      "25%",
+      "50%",
+      "75%",
+      "100%"
+     ],
+     "text": "-",
+     "active": "use_proxy"
+    },
+    {
+     "label": "Build Undistorted:",
+     "active": "use_proxy"
+    },
+    {
+     "prop": "proxy.build_undistorted_25",
+     "with": [
+      "proxy.build_undistorted_50",
+      "proxy.build_undistorted_75",
+      "proxy.build_undistorted_100"
+     ],
+     "labels": [
+      "25%",
+      "50%",
+      "75%",
+      "100%"
+     ],
+     "text": "-",
+     "active": "use_proxy"
+    },
+    {
+     "prop": "proxy.quality",
+     "active": "use_proxy"
+    },
+    {
+     "prop": "use_proxy_custom_directory",
+     "active": "use_proxy"
+    },
+    {
+     "prop": "proxy.directory",
+     "when": "use_proxy_custom_directory",
+     "active": "use_proxy"
+    },
+    {
+     "operator": "clip.rebuild_proxy",
+     "text": "Build Proxy",
+     "active": "use_proxy"
+    },
+    {
+     "separator": true
+    },
+    {
+     "prop": "main_space.clip_user.proxy_render_size",
+     "text": "Proxy Size",
+     "active": "use_proxy"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_footage",
+   "title": "Footage Settings",
+   "data": "main_space",
+   "when": "main_space.view == 'CLIP' and (not main_space.clip or ((main_space.mode == 'TRACKING' and category.clip_tracking == 'FOOTAGE') or (main_space.mode == 'MASK' and category.clip_mask == 'FOOTAGE')))",
+   "rows": [
+    {
+     "label": "No active movie clip",
+     "icon": "STATUS_INFO",
+     "when": "not clip"
+    },
+    {
+     "label": "File Path:",
+     "when": "clip"
+    },
+    {
+     "prop": "clip.filepath",
+     "text": "-",
+     "when": "clip"
+    },
+    {
+     "operator": "clip.reload",
+     "icon": "FILE_REFRESH",
+     "when": "clip"
+    },
+    {
+     "prop": "clip.frame_start",
+     "text": "Start Frame",
+     "when": "clip"
+    },
+    {
+     "prop": "clip.frame_offset",
+     "text": "Frame Offset",
+     "when": "clip"
+    },
+    {
+     "prop": "clip.colorspace_settings.name",
+     "text": "Color Space",
+     "when": "clip"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_animation",
+   "title": "Animation",
+   "data": "main_space.clip",
+   "when": "main_space.clip and main_space.view == 'CLIP' and ((main_space.mode == 'TRACKING' and category.clip_tracking == 'FOOTAGE') or (main_space.mode == 'MASK' and category.clip_mask == 'FOOTAGE'))",
+   "rows": [
+    {
+     "prop": "animation_data.action",
+     "text": "Action",
+     "when": "animation_data"
+    },
+    {
+     "prop": "animation_data.action_slot",
+     "text": "Slot",
+     "when": "animation_data and animation_data.action"
+    },
+    {
+     "label": "No animation yet: insert a keyframe to make an Action.",
+     "when": "not animation_data"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_2d_cursor",
+   "title": "2D Cursor",
+   "data": "main_space",
+   "when": "main_space.clip and main_space.view == 'CLIP' and ((main_space.mode == 'TRACKING' and category.clip_tracking == 'VIEW') or (main_space.mode == 'MASK' and category.clip_mask == 'VIEW')) and (main_space.pivot_point == 'CURSOR' or main_space.mode == 'MASK')",
+   "rows": [
+    {
+     "prop": "cursor_location",
+     "text": "Location"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_mask_transforms",
+   "title": "Transforms",
+   "data": "main_space",
+   "when": "main_space.mask and main_space.mode == 'MASK' and category.clip_mask in {'', 'MASK'}",
+   "rows": [
+    {
+     "label": "Transform:"
+    },
+    {
+     "operator": "transform.translate"
+    },
+    {
+     "operator": "transform.rotate"
+    },
+    {
+     "operator": "transform.resize",
+     "text": "Scale"
+    },
+    {
+     "operator": "transform.transform",
+     "text": "Scale Feather",
+     "props": {
+      "mode": "MASK_SHRINKFATTEN"
+     }
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_tools_mask_tools",
+   "title": "Mask Tools",
+   "data": "main_space",
+   "when": "main_space.mask and main_space.mode == 'MASK' and category.clip_mask in {'', 'MASK'}",
+   "rows": [
+    {
+     "label": "Spline:"
+    },
+    {
+     "operator": "mask.delete"
+    },
+    {
+     "operator": "mask.cyclic_toggle"
+    },
+    {
+     "operator": "mask.switch_direction"
+    },
+    {
+     "operator": "mask.handle_type_set",
+     "props": {
+      "type": "VECTOR"
+     }
+    },
+    {
+     "operator": "mask.feather_weight_clear"
+    },
+    {
+     "label": "Parenting:"
+    },
+    {
+     "operator": "mask.parent_set",
+     "text": "Parent"
+    },
+    {
+     "operator": "mask.parent_clear",
+     "text": "Clear"
+    },
+    {
+     "label": "Animation:"
+    },
+    {
+     "operator": "mask.shape_key_insert",
+     "text": "Insert Key"
+    },
+    {
+     "operator": "mask.shape_key_clear",
+     "text": "Clear Key"
+    },
+    {
+     "operator": "mask.shape_key_feather_reset",
+     "text": "Reset Feather Animation"
+    },
+    {
+     "operator": "mask.shape_key_rekey",
+     "text": "Re-Key Shape Points"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_mask",
+   "title": "Mask Settings",
+   "closed": true,
+   "data": "main_space.mask",
+   "when": "main_space.mask and main_space.mode == 'MASK' and category.clip_mask in {'', 'MASK'}",
+   "rows": [
+    {
+     "prop": "frame_start"
+    },
+    {
+     "prop": "frame_end"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_mask_layers",
+   "title": "Mask Layers",
+   "data": "main_space.mask",
+   "when": "main_space.mask and main_space.mode == 'MASK' and category.clip_mask in {'', 'MASK'}",
+   "rows": [
+    {
+     "list": "layers",
+     "text": "Mask Layers",
+     "active": "active_layer_index",
+     "rows": 4,
+     "add": "mask.layer_new",
+     "remove": "mask.layer_remove",
+     "move": "mask.layer_move",
+     "toggles": [
+      {
+       "prop": "hide",
+       "icon_on": "HIDE_ON",
+       "icon_off": "HIDE_OFF",
+       "name": "Hide"
+      },
+      {
+       "prop": "hide_select",
+       "icon_on": "RESTRICT_SELECT_ON",
+       "icon_off": "RESTRICT_SELECT_OFF",
+       "name": "Restrict Select"
+      },
+      {
+       "prop": "hide_render",
+       "icon_on": "RESTRICT_RENDER_ON",
+       "icon_off": "RESTRICT_RENDER_OFF",
+       "name": "Restrict Render"
+      }
+     ]
+    },
+    {
+     "prop": "layers.active.alpha",
+     "when": "layers.active",
+     "trailing": [
+      {
+       "prop": "layers.active.invert",
+       "icon_on": "IMAGE_ALPHA",
+       "icon_off": "IMAGE_ALPHA",
+       "name": "Invert"
+      }
+     ]
+    },
+    {
+     "prop": "layers.active.blend",
+     "when": "layers.active"
+    },
+    {
+     "prop": "layers.active.falloff",
+     "when": "layers.active"
+    },
+    {
+     "prop": "layers.active.fill_solver",
+     "when": "layers.active"
+    },
+    {
+     "prop": "layers.active.use_fill_overlap",
+     "text": "Overlap",
+     "when": "layers.active",
+     "active": "layers.active.fill_solver == 'SWEEP_LINE'"
+    },
+    {
+     "prop": "layers.active.use_fill_holes",
+     "text": "Holes",
+     "when": "layers.active"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_active_mask_spline",
+   "title": "Active Spline",
+   "data": "main_space.mask.layers.active.splines.active",
+   "when": "main_space.mask and main_space.mode == 'MASK' and main_space.mask.layers.active and main_space.mask.layers.active.splines.active and category.clip_mask in {'', 'MASK'}",
+   "rows": [
+    {
+     "prop": "offset_mode"
+    },
+    {
+     "prop": "weight_interpolation",
+     "text": "Interpolation"
+    },
+    {
+     "prop": "use_cyclic"
+    },
+    {
+     "prop": "use_fill"
+    },
+    {
+     "prop": "use_self_intersection_check"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_active_mask_point",
+   "title": "Active Point",
+   "data": "main_space.mask.layers.active.splines.active_point",
+   "when": "main_space.mask and main_space.mode == 'MASK' and main_space.mask.layers.active and main_space.mask.layers.active.splines.active_point and category.clip_mask in {'', 'MASK'}",
+   "rows": [
+    {
+     "label": "Parent:"
+    },
+    {
+     "id_picker": "parent.id",
+     "text": "-"
+    },
+    {
+     "prop": "parent.type",
+     "expand": true,
+     "when": "parent.id_type == 'MOVIECLIP' and parent.id"
+    },
+    {
+     "prop": "parent.parent",
+     "text": "Object",
+     "icon": "OBJECT_DATA",
+     "search": "parent.id.tracking.objects",
+     "when": "parent.id_type == 'MOVIECLIP' and parent.id"
+    },
+    {
+     "prop": "parent.sub_parent",
+     "text": "Track",
+     "icon": "ANIM_DATA",
+     "search": "parent.id.tracking.tracks",
+     "when": "parent.id_type == 'MOVIECLIP' and parent.id and parent.type == 'POINT_TRACK'"
+    },
+    {
+     "prop": "parent.sub_parent",
+     "text": "Track",
+     "icon": "ANIM_DATA",
+     "search": "parent.id.tracking.plane_tracks",
+     "when": "parent.id_type == 'MOVIECLIP' and parent.id and parent.type != 'POINT_TRACK'"
+    }
+   ]
+  },
+  {
+   "id": "CLIP_PT_mask_animation",
+   "title": "Animation",
+   "closed": true,
+   "data": "main_space.mask",
+   "when": "main_space.mask and main_space.mode == 'MASK' and category.clip_mask in {'', 'MASK'}",
+   "rows": [
+    {
+     "prop": "animation_data.action",
+     "text": "Action",
+     "when": "animation_data"
+    },
+    {
+     "prop": "animation_data.action_slot",
+     "text": "Slot",
+     "when": "animation_data and animation_data.action"
+    },
+    {
+     "label": "No animation yet: insert a keyframe to make an Action.",
+     "when": "not animation_data"
+    }
+   ]
+  }
+ ]
+}

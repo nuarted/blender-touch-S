@@ -13,6 +13,7 @@
 #include "mtl_context.hh"
 #include "mtl_debug.hh"
 #include "mtl_framebuffer.hh"
+#include "mtl_sharit_msaa.hh"
 #include "mtl_texture.hh"
 #import <Availability.h>
 
@@ -1641,6 +1642,10 @@ MTLRenderPassDescriptor *MTLFrameBuffer::bake_render_pass_descriptor(bool load_c
                                     MTLClearColorMake(UNPACK4(attachment_config.clear_value)) :
                                     MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
         attachment.storeAction = mtl_store_action_from_gpu(store_action);
+        if (sharit_msaa_any) {
+          mtl_sharit_msaa_color_resolve(
+              attachment, sharit_msaa_resolve[attachment_ind], store_action);
+        }
         attachment.level = attachment_config.mip;
         attachment.slice = attachment_config.slice;
         attachment.depthPlane = attachment_config.depth_plane;
@@ -1698,6 +1703,11 @@ MTLRenderPassDescriptor *MTLFrameBuffer::bake_render_pass_descriptor(bool load_c
           (load_action == GPU_LOADACTION_CLEAR) ? mtl_depth_attachment_.clear_value.x : 0;
       framebuffer_descriptor_[descriptor_config].depthAttachment.storeAction =
           mtl_store_action_from_gpu(store_action);
+      if (sharit_msaa_any) {
+        mtl_sharit_msaa_depth_resolve(framebuffer_descriptor_[descriptor_config].depthAttachment,
+                                      sharit_msaa_resolve[GPU_FB_MAX_COLOR_ATTACHMENT],
+                                      store_action);
+      }
       framebuffer_descriptor_[descriptor_config].depthAttachment.level = mtl_depth_attachment_.mip;
       framebuffer_descriptor_[descriptor_config].depthAttachment.slice =
           mtl_depth_attachment_.slice;

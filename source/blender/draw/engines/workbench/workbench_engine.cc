@@ -270,17 +270,58 @@ class Instance : public DrawEngine {
                  gpu::Batch *batch,
                  ResourceHandleRange handle,
                  const MaterialTexture *texture = nullptr,
-                 bool show_missing_texture = false)
+                 bool show_missing_texture = false,
+                 bool flat_normals = false,
+                 gpu::StorageBuf *face_colors = nullptr,
+                 int first_tri = 0,
+                 gpu::VertBuf *face_normals = nullptr,
+                 int first_normal_tri = 0,
+                 const PulledVerts &pull = {})
   {
-    resources_.material_buf.append(material);
+    if (face_colors) {
+      /* iPad, dense sculpt meshes: colors per triangle from `first_tri` on
+       * (`face_color_first_tri` in `workbench_material.bsl.hh`). */
+      Material face_material = material;
+      const uint32_t first = 0x40000000u + uint32_t(first_tri);
+      face_material.base_color.x = -2.0f;
+      memcpy(&face_material.base_color.y, &first, sizeof(first));
+      resources_.material_buf.append(face_material);
+    }
+    else {
+      resources_.material_buf.append(material);
+    }
     int material_index = resources_.material_buf.size() - 1;
+    if (face_normals) {
+      /* `WB_FACE_NORMAL_FLAG` (`workbench_prepass.bsl.hh`): face normals per triangle from
+       * `first_normal_tri` on, its bits (plus 0x40000000, a normal float) in the next entry's red
+       * (`face_normal_first_tri` in `workbench_material.bsl.hh`). */
+      Material entry;
+      const uint32_t first = 0x40000000u + uint32_t(first_normal_tri);
+      memcpy(&entry.base_color.x, &first, sizeof(first));
+      resources_.material_buf.append(entry);
+      material_index |= 1 << 29;
+    }
+    else if (flat_normals) {
+      /* `WB_FLAT_NORMAL_FLAG` (`workbench_prepass.bsl.hh`): face normals from derivatives. */
+      material_index |= 1 << 30;
+    }
+    const bool pulled = pull.corner_verts && pull.positions && pull.normals;
+    if (pulled) {
+      /* `WB_PULL_FLAG` (`workbench_prepass.bsl.hh`): drawn by face corner. */
+      material_index |= 1 << 28;
+    }
 
     if (show_missing_texture && (!texture || !texture->gpu.texture)) {
       texture = &resources_.missing_texture;
     }
 
     this->draw_to_mesh_pass(ob_ref, material.is_transparent(), [&](MeshPass &mesh_pass) {
-      mesh_pass.get_subpass(eGeometryType::MESH, texture).draw(batch, handle, material_index);
+      PassMain::Sub &mesh_sub = mesh_pass.get_subpass(eGeometryType::MESH, texture);
+      PassMain::Sub &sub = (face_colors || face_normals || pulled) ?
+                               mesh_pass.get_tri_data_subpass(
+                                   mesh_sub, face_colors, face_normals, pulled ? pull : PulledVerts{}) :
+                               mesh_sub;
+      sub.draw(batch, handle, material_index);
     });
   }
 
@@ -353,11 +394,19 @@ class Instance : public DrawEngine {
     }
   }
 
+  /** A sculpt batch's colors per triangle, where the material takes the attribute color. */
+  static gpu::StorageBuf *face_colors_for(const ObjectState &object_state,
+                                          const SculptBatch &batch)
+  {
+    return object_state.color_type == V3D_SHADING_VERTEX_COLOR ? batch.face_colors : nullptr;
+  }
+
   void sculpt_sync(Manager &manager,
                    ObjectRef &ob_ref,
                    ResourceHandleRange handle,
                    const ObjectState &object_state)
   {
+    const bool flat_normals = pbvh_grids_flat_from_derivatives(*ob_ref.object);
     SculptBatchFeature features = SCULPT_BATCH_DEFAULT;
     if (object_state.color_type == V3D_SHADING_VERTEX_COLOR) {
       features = SCULPT_BATCH_VERTEX_COLOR;
@@ -378,8 +427,18 @@ class Instance : public DrawEngine {
           texture = MaterialTexture(manager, ob_ref.object, batch.material_slot);
         }
 
-        this->draw_mesh(
-            ob_ref, mat, batch.batch, handle, &texture, object_state.show_missing_texture);
+        this->draw_mesh(ob_ref,
+                        mat,
+                        batch.batch,
+                        handle,
+                        &texture,
+                        object_state.show_missing_texture,
+                        flat_normals || batch.flat_normals,
+                        face_colors_for(object_state, batch),
+                        batch.first_tri,
+                        batch.face_normals,
+                        batch.first_normal_tri,
+                        {batch.pull_corner_verts, batch.pull_positions, batch.pull_normals});
       }
     }
     else {
@@ -389,7 +448,18 @@ class Instance : public DrawEngine {
           mat.base_color = batch.debug_color();
         }
 
-        this->draw_mesh(ob_ref, mat, batch.batch, handle, &object_state.image_paint_override);
+        this->draw_mesh(ob_ref,
+                        mat,
+                        batch.batch,
+                        handle,
+                        &object_state.image_paint_override,
+                        false,
+                        flat_normals || batch.flat_normals,
+                        face_colors_for(object_state, batch),
+                        batch.first_tri,
+                        batch.face_normals,
+                        batch.first_normal_tri,
+                        {batch.pull_corner_verts, batch.pull_positions, batch.pull_normals});
       }
     }
   }

@@ -867,12 +867,17 @@ void calc_interpolated_face_factors(const Depsgraph &depsgraph,
   }
 }
 
-void calc_grids_factors(const Depsgraph &depsgraph,
-                        const Object &object,
-                        const Cache &automasking,
-                        const bke::pbvh::GridsNode &node,
-                        const Span<int> grids,
-                        const MutableSpan<float> factors)
+/**
+ * #calc_grids_factors for the node's vertices `node_verts` (node vertex indices; empty: all, in
+ * order), `factors` indexed as `node_verts` (or the node's vertices).
+ */
+static void calc_grids_factors_impl(const Depsgraph &depsgraph,
+                                    const Object &object,
+                                    const Cache &automasking,
+                                    const bke::pbvh::GridsNode &node,
+                                    const Span<int> grids,
+                                    const Span<int> node_verts,
+                                    const MutableSpan<float> factors)
 {
   PRF_scope(ProfileCategory::Editor);
   const SculptSession &ss = *object.runtime->sculpt_session;
@@ -896,115 +901,149 @@ void calc_grids_factors(const Depsgraph &depsgraph,
     }
   }
 
-  for (const int i : grids.index_range()) {
+  /* The factor of the vertex `offset` in the node's grid `i` (its node vertex `node_vert`). */
+  const auto vert_factor = [&](const int i, const int offset, const int node_vert, float &factor) {
     const int grid_face_set = face_sets.is_empty() ?
                                   face_set_none_id :
                                   face_sets[subdiv_ccg.grid_to_face_map[grids[i]]];
-    const int node_start = i * key.grid_area;
-    const int grids_start = grids[i] * key.grid_area;
-    for (const int offset : IndexRange(key.grid_area)) {
-      const int node_vert = node_start + offset;
-      const int vert = grids_start + offset;
-      const float3 &normal = orig_normals.is_empty() ? subdiv_ccg.normals[vert] :
-                                                       orig_normals[node_vert];
+    const int vert = grids[i] * key.grid_area + offset;
+    const float3 &normal = orig_normals.is_empty() ? subdiv_ccg.normals[vert] :
+                                                     orig_normals[node_vert];
 
-      /* Since brush normal mode depends on the current mirror symmetry pass
-       * it is not folded into the factor cache (when it exists). */
-      if ((ss.cache || ss.filter_cache) &&
-          flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_BRUSH_NORMAL))
-      {
-        factors[node_vert] *= calc_brush_normal_factor(automasking, object, normal);
-      }
+    /* Since brush normal mode depends on the current mirror symmetry pass
+     * it is not folded into the factor cache (when it exists). */
+    if ((ss.cache || ss.filter_cache) &&
+        flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_BRUSH_NORMAL))
+    {
+      factor *= calc_brush_normal_factor(automasking, object, normal);
+    }
 
-      /* If the cache is initialized with valid info, use the cache. This is used when the
-       * automasking information can't be computed in real time per vertex and needs to be
-       * initialized for the whole mesh when the stroke starts. */
-      if (!automasking.factor.is_empty()) {
-        float cached_factor = automasking.factor[vert];
-
-        if (flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_CAVITY_ALL)) {
-          BLI_assert(automasking.cavity_factor[vert] != -1.0f);
-          cached_factor *= process_cavity_factor(automasking, automasking.cavity_factor[vert]);
-        }
-
-        factors[node_vert] *= cached_factor;
-        continue;
-      }
-
-      bool do_occlusion = flag_is_set(automasking.settings.flags,
-                                      BRUSH_AUTOMASKING_VIEW_OCCLUSION) &&
-                          flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_VIEW_NORMAL);
-      if (do_occlusion) {
-        const bool occluded = calc_view_occlusion_factor(
-            depsgraph, const_cast<Cache &>(automasking), object, vert, subdiv_ccg.positions[vert]);
-        if (occluded) {
-          factors[node_vert] = 0.0f;
-          continue;
-        }
-      }
-
-      /* The filter tools do not take symmetry into consideration, use the "generic" (i.e. 0)
-       * symmetry pass instead */
-      const int current_symmetry_pass = ss.cache ? ss.cache->mirror_symmetry_pass : 0;
-      if (!automasking.settings.topology_use_brush_limit &&
-          flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_TOPOLOGY) &&
-          islands::vert_id_get(ss, vert) !=
-              automasking.settings.initial_island_nr[current_symmetry_pass])
-      {
-        factors[node_vert] = 0.0f;
-        continue;
-      }
-
-      if (flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_FACE_SETS)) {
-        if (!ELEM(automasking.settings.initial_face_set, face_set_none_id, grid_face_set)) {
-          factors[node_vert] = 0.0f;
-          continue;
-        }
-      }
-
-      if (flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_BOUNDARY_EDGES)) {
-        if (boundary::vert_is_boundary(faces,
-                                       corner_verts,
-                                       boundary_verts,
-                                       ss.boundary_info_cache->edges,
-                                       subdiv_ccg,
-                                       SubdivCCGCoord::from_index(key, vert)))
-        {
-          factors[node_vert] = 0.0f;
-          continue;
-        }
-      }
-
-      if (flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_BOUNDARY_FACE_SETS)) {
-        bool ignore = ss.cache && ss.cache->brush &&
-                      ss.cache->brush->sculpt_brush_type == SCULPT_BRUSH_TYPE_DRAW_FACE_SETS &&
-                      (automasking.settings.initial_face_set == face_set_none_id ||
-                       grid_face_set == ss.cache->paint_face_set);
-
-        if (!ignore && !face_set::vert_has_unique_face_set(faces,
-                                                           corner_verts,
-                                                           vert_to_face_map,
-                                                           face_sets,
-                                                           subdiv_ccg,
-                                                           SubdivCCGCoord::from_index(key, vert)))
-        {
-          factors[node_vert] = 0.0f;
-          continue;
-        }
-      }
-
-      if ((ss.cache || ss.filter_cache) &&
-          flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_VIEW_NORMAL))
-      {
-        factors[node_vert] *= calc_view_normal_factor(automasking, object, normal);
-      }
+    /* If the cache is initialized with valid info, use the cache. This is used when the
+     * automasking information can't be computed in real time per vertex and needs to be
+     * initialized for the whole mesh when the stroke starts. */
+    if (!automasking.factor.is_empty()) {
+      float cached_factor = automasking.factor[vert];
 
       if (flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_CAVITY_ALL)) {
         BLI_assert(automasking.cavity_factor[vert] != -1.0f);
-        factors[node_vert] *= process_cavity_factor(automasking, automasking.cavity_factor[vert]);
+        cached_factor *= process_cavity_factor(automasking, automasking.cavity_factor[vert]);
+      }
+
+      factor *= cached_factor;
+      return;
+    }
+
+    bool do_occlusion = flag_is_set(automasking.settings.flags,
+                                    BRUSH_AUTOMASKING_VIEW_OCCLUSION) &&
+                        flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_VIEW_NORMAL);
+    if (do_occlusion) {
+      const bool occluded = calc_view_occlusion_factor(
+          depsgraph, const_cast<Cache &>(automasking), object, vert, subdiv_ccg.positions[vert]);
+      if (occluded) {
+        factor = 0.0f;
+        return;
       }
     }
+
+    /* The filter tools do not take symmetry into consideration, use the "generic" (i.e. 0)
+     * symmetry pass instead */
+    const int current_symmetry_pass = ss.cache ? ss.cache->mirror_symmetry_pass : 0;
+    if (!automasking.settings.topology_use_brush_limit &&
+        flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_TOPOLOGY) &&
+        islands::vert_id_get(ss, vert) !=
+            automasking.settings.initial_island_nr[current_symmetry_pass])
+    {
+      factor = 0.0f;
+      return;
+    }
+
+    if (flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_FACE_SETS)) {
+      if (!ELEM(automasking.settings.initial_face_set, face_set_none_id, grid_face_set)) {
+        factor = 0.0f;
+        return;
+      }
+    }
+
+    if (flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_BOUNDARY_EDGES)) {
+      if (boundary::vert_is_boundary(faces,
+                                     corner_verts,
+                                     boundary_verts,
+                                     ss.boundary_info_cache->edges,
+                                     subdiv_ccg,
+                                     SubdivCCGCoord::from_index(key, vert)))
+      {
+        factor = 0.0f;
+        return;
+      }
+    }
+
+    if (flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_BOUNDARY_FACE_SETS)) {
+      bool ignore = ss.cache && ss.cache->brush &&
+                    ss.cache->brush->sculpt_brush_type == SCULPT_BRUSH_TYPE_DRAW_FACE_SETS &&
+                    (automasking.settings.initial_face_set == face_set_none_id ||
+                     grid_face_set == ss.cache->paint_face_set);
+
+      if (!ignore && !face_set::vert_has_unique_face_set(faces,
+                                                         corner_verts,
+                                                         vert_to_face_map,
+                                                         face_sets,
+                                                         subdiv_ccg,
+                                                         SubdivCCGCoord::from_index(key, vert)))
+      {
+        factor = 0.0f;
+        return;
+      }
+    }
+
+    if ((ss.cache || ss.filter_cache) &&
+        flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_VIEW_NORMAL))
+    {
+      factor *= calc_view_normal_factor(automasking, object, normal);
+    }
+
+    if (flag_is_set(automasking.settings.flags, BRUSH_AUTOMASKING_CAVITY_ALL)) {
+      BLI_assert(automasking.cavity_factor[vert] != -1.0f);
+      factor *= process_cavity_factor(automasking, automasking.cavity_factor[vert]);
+    }
+  };
+
+  if (node_verts.is_empty()) {
+    for (const int i : grids.index_range()) {
+      const int node_start = i * key.grid_area;
+      for (const int offset : IndexRange(key.grid_area)) {
+        vert_factor(i, offset, node_start + offset, factors[node_start + offset]);
+      }
+    }
+    return;
   }
+  for (const int64_t k : node_verts.index_range()) {
+    const int node_vert = node_verts[k];
+    vert_factor(node_vert / key.grid_area, node_vert % key.grid_area, node_vert, factors[k]);
+  }
+}
+
+void calc_grids_factors(const Depsgraph &depsgraph,
+                        const Object &object,
+                        const Cache &automasking,
+                        const bke::pbvh::GridsNode &node,
+                        const Span<int> grids,
+                        const MutableSpan<float> factors)
+{
+  calc_grids_factors_impl(depsgraph, object, automasking, node, grids, {}, factors);
+}
+
+void calc_grids_factors_sparse(const Depsgraph &depsgraph,
+                               const Object &object,
+                               const Cache &automasking,
+                               const bke::pbvh::GridsNode &node,
+                               const Span<int> grids,
+                               const Span<int> node_verts,
+                               const MutableSpan<float> factors)
+{
+  if (node_verts.is_empty()) {
+    return;
+  }
+  calc_grids_factors_impl(depsgraph, object, automasking, node, grids, node_verts, factors);
 }
 
 void calc_vert_factors(const Depsgraph &depsgraph,

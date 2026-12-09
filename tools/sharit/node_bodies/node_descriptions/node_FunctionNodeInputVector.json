@@ -1,0 +1,17 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/function/nodes/node_fn_input_vector.cc",
+  "sections": [
+    {
+      "id": "FunctionNodeInputVector_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "vector_dimensions"
+        }
+      ]
+    }
+  ]
+}

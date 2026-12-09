@@ -1,0 +1,17 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_realize_instances.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeRealizeInstances_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "realize_to_point_domain"
+        }
+      ]
+    }
+  ]
+}

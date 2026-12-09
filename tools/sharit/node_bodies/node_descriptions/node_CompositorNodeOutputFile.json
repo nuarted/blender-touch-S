@@ -1,0 +1,112 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_file_output.cc",
+  "sections": [
+    {
+      "id": "CompositorNodeOutputFile_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "directory",
+          "text": "-"
+        },
+        {
+          "prop": "file_name",
+          "text": "-"
+        }
+      ]
+    },
+    {
+      "id": "CompositorNodeOutputFile_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "directory",
+          "text": "-"
+        },
+        {
+          "prop": "file_name",
+          "text": "-"
+        },
+        {
+          "prop": "format.media_type",
+          "expand": true
+        }
+      ],
+      "children": [
+        {
+          "id": "node_format",
+          "title": "Node Format",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "prop": "save_as_render"
+            },
+            {
+              "prop": "format.linear_colorspace_settings.name",
+              "text": "Color Space",
+              "when": "not save_as_render"
+            }
+          ]
+        },
+        {
+          "id": "file_output_items",
+          "title": "Images",
+          "closed": false,
+          "data": "node",
+          "when": "format.file_format != 'OPEN_EXR_MULTILAYER'",
+          "rows": [
+            {
+              "list": "file_output_items",
+              "text": "-",
+              "active": "active_item_index",
+              "add": "node.file_output_item_add",
+              "remove": "node.file_output_item_remove",
+              "move": "node.file_output_item_move",
+              "move_prop": "direction"
+            }
+          ]
+        },
+        {
+          "id": "file_output_items_layers",
+          "title": "Layers",
+          "closed": false,
+          "data": "node",
+          "when": "format.file_format == 'OPEN_EXR_MULTILAYER'",
+          "rows": [
+            {
+              "list": "file_output_items",
+              "text": "-",
+              "active": "active_item_index",
+              "add": "node.file_output_item_add",
+              "remove": "node.file_output_item_remove",
+              "move": "node.file_output_item_move",
+              "move_prop": "direction"
+            }
+          ]
+        },
+        {
+          "id": "output_paths",
+          "title": "Output Paths",
+          "closed": true,
+          "data": "node",
+          "rows": [
+            {
+              "prop": "use_file_extension"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "image settings row (redesign is adding it): uiTemplateImageSettings in Node Format and Item Format, and the multiview views format",
+    "active item settings (socket_type, vector_socket_dimensions, override_node_format and its Item Format panel): the items have no active_item pointer in RNA, only an index",
+    "Output Paths: the computed file path labels (one per item / view)"
+  ]
+}

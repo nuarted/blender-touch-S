@@ -1,0 +1,39 @@
+{
+  "root": "object",
+  "sections": [
+    {
+      "id": "NODE_PT_material_slots",
+      "title": "Slot",
+      "closed": false,
+      "hide_header": true,
+      "rows": [
+        {
+          "list": "material_slots",
+          "text": "Material Slots",
+          "active": "active_material_index",
+          "icon": "MATERIAL",
+          "add": "object.material_slot_add",
+          "remove": "object.material_slot_remove",
+          "menu": "MATERIAL_MT_context_menu",
+          "move": "object.material_slot_move",
+          "move_prop": "direction"
+        },
+        {
+          "operator": "object.material_slot_assign",
+          "text": "Assign",
+          "when": "mode == 'EDIT'"
+        },
+        {
+          "operator": "object.material_slot_select",
+          "text": "Select",
+          "when": "mode == 'EDIT' and type != 'FONT'"
+        },
+        {
+          "operator": "object.material_slot_deselect",
+          "text": "Deselect",
+          "when": "mode == 'EDIT' and type != 'FONT'"
+        }
+      ]
+    }
+  ]
+}

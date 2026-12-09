@@ -142,6 +142,15 @@ struct TimelineDrawContext {
 /* Returns value in frames (view-space), 5px for large strips, 1/4 of the strip for smaller. */
 float strip_handle_draw_size_get(const Scene *scene, const Strip *strip, float pixelx);
 void draw_timeline_seq(const bContext *C, const ARegion *region);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: #draw_timeline_seq into `overlay_fb` (a native canvas's overlay target, not the
+ * region's viewport) and without what is interface there: the markers, the scrub area, the
+ * strips' icons and the gizmos. The strips' texts still go to the 2D view's text cache, which a
+ * native canvas reads with #view2d_text_cache_sink_set.
+ */
+void draw_timeline_seq_sharit(const bContext *C, const ARegion *region, gpu::FrameBuffer *overlay_fb);
+#endif
 void sequencer_scrubbing_region_draw(const bContext *C, ARegion *region);
 void draw_timeline_seq_display(const bContext *C, ARegion *region);
 void sequencer_blade_handlers_add(ARegion *region);
@@ -158,6 +167,18 @@ void SEQUENCER_GGT_blade(wmGizmoGroupType *gzgt);
  * region.
  */
 void sequencer_preview_region_draw(const bContext *C, ARegion *region);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: #sequencer_preview_region_draw into a native canvas's two targets (`color_fb`, the
+ * picture, scene linear; `overlay_fb`, the rest) instead of the region's viewport, without what is
+ * interface there (the frame rate counter); the canvas merges them as Blender merges the region
+ * (color managed with the scene's view and display settings).
+ */
+void sequencer_preview_region_draw_sharit(const bContext *C,
+                                          ARegion *region,
+                                          gpu::FrameBuffer *color_fb,
+                                          gpu::FrameBuffer *overlay_fb);
+#endif
 void sequencer_special_update_set(Strip *strip);
 
 /* UNUSED */

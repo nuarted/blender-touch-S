@@ -1,0 +1,27 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/function/nodes/node_fn_compare.cc",
+  "sections": [
+    {
+      "id": "FunctionNodeCompare_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        },
+        {
+          "prop": "mode",
+          "text": "-",
+          "when": "data_type == 'VECTOR'"
+        },
+        {
+          "prop": "operation",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

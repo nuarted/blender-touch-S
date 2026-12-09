@@ -19,7 +19,9 @@
 #  if !defined(SSE2NEON_PRECISE_DIV)
 #    define SSE2NEON_PRECISE_DIV 1
 #  endif
-#  if !defined(SSE2NEON_PRECISE_SQRT)
+/* On 64-bit ARM, sse2neon's "precise" square root is an estimate refined by Newton steps; the
+ * native instruction (used without it) is both exact and faster. Division is native either way. */
+#  if !defined(SSE2NEON_PRECISE_SQRT) && !(defined(__aarch64__) || defined(_M_ARM64))
 #    define SSE2NEON_PRECISE_SQRT 1
 #  endif
 #  include <sse2neon.h>

@@ -1,0 +1,28 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (node_texture_buts_proc, TEX_STUCCI)",
+  "storage": "StucciTexture",
+  "storage_note": "The rows' data is the node's own texture (node->storage, a StucciTexture), as Blender's tex_ptr: these nodes have no RNA properties of their own. The host gives that pointer as the set's root `node` (sharit_node_body.cc, body_root_pointer).",
+  "sections": [
+    {
+      "id": "TextureNodeTexStucci_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "stucci_type",
+          "expand": true
+        },
+        {
+          "prop": "noise_type",
+          "expand": true
+        },
+        {
+          "prop": "noise_basis",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

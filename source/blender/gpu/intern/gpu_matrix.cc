@@ -609,6 +609,26 @@ const float (*GPU_matrix_normal_inverse_get(float m[3][3]))[3]
   return m;
 }
 
+static bool g_sharit_flip_y = false;
+
+void GPU_matrix_sharit_flip_y_set(const bool flip)
+{
+  g_sharit_flip_y = flip;
+}
+
+bool GPU_matrix_sharit_flip_y_get()
+{
+  return g_sharit_flip_y;
+}
+
+/** Clip-space Y negated: the second row of \a m (column major). */
+static void sharit_flip_y(float m[4][4])
+{
+  for (int c = 0; c < 4; c++) {
+    m[c][1] = -m[c][1];
+  }
+}
+
 void GPU_matrix_bind(gpu::Shader *shader)
 {
   /* set uniform values to matrix stack values
@@ -628,16 +648,32 @@ void GPU_matrix_bind(gpu::Shader *shader)
         shader, MV, 16, 1, reinterpret_cast<const float *>(GPU_matrix_model_view_get(nullptr)));
   }
   if (P != -1) {
-    GPU_shader_uniform_float_ex(
-        shader, P, 16, 1, reinterpret_cast<const float *>(GPU_matrix_projection_get(nullptr)));
+    if (g_sharit_flip_y) {
+      Mat4 m;
+      GPU_matrix_projection_get(m);
+      sharit_flip_y(m);
+      GPU_shader_uniform_float_ex(shader, P, 16, 1, reinterpret_cast<const float *>(m));
+    }
+    else {
+      GPU_shader_uniform_float_ex(
+          shader, P, 16, 1, reinterpret_cast<const float *>(GPU_matrix_projection_get(nullptr)));
+    }
   }
   if (MVP != -1) {
-    GPU_shader_uniform_float_ex(
-        shader,
-        MVP,
-        16,
-        1,
-        reinterpret_cast<const float *>(GPU_matrix_model_view_projection_get(nullptr)));
+    if (g_sharit_flip_y) {
+      Mat4 m;
+      GPU_matrix_model_view_projection_get(m);
+      sharit_flip_y(m);
+      GPU_shader_uniform_float_ex(shader, MVP, 16, 1, reinterpret_cast<const float *>(m));
+    }
+    else {
+      GPU_shader_uniform_float_ex(
+          shader,
+          MVP,
+          16,
+          1,
+          reinterpret_cast<const float *>(GPU_matrix_model_view_projection_get(nullptr)));
+    }
   }
   if (N != -1) {
     GPU_shader_uniform_float_ex(
@@ -652,6 +688,9 @@ void GPU_matrix_bind(gpu::Shader *shader)
   if (P_inv != -1) {
     Mat4 m;
     GPU_matrix_projection_get(m);
+    if (g_sharit_flip_y) {
+      sharit_flip_y(m);
+    }
     invert_m4(m);
     GPU_shader_uniform_float_ex(shader, P_inv, 16, 1, reinterpret_cast<const float *>(m));
   }

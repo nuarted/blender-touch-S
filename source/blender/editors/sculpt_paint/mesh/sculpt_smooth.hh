@@ -27,6 +27,9 @@ enum class AttrDomain : int8_t;
 
 namespace ed::sculpt_paint::smooth {
 
+/** Whether grid-inner vertices take their neighbors directly (see `sculpt_smooth.cc`). */
+bool grid_inner_fast_path();
+
 /**
  * For bmesh: Average surrounding verts based on an orthogonality measure.
  * Naturally converges to a quad-like structure.

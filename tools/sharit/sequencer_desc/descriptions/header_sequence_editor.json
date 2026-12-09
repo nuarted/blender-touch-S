@@ -1,0 +1,48 @@
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "view", "side": "leading",
+      "rows": [
+        {"kind": "enum", "prop": "view_type", "show_text": true},
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "SEQUENCER_MT_view", "text": "View"},
+          {"menu": "SEQUENCER_MT_select", "text": "Select"},
+          {"menu": "SEQUENCER_MT_marker", "text": "Marker", "when": "view_type != 'PREVIEW' and workspace.sequencer_scene and show_markers"},
+          {"menu": "SEQUENCER_MT_add", "text": "Add", "when": "view_type != 'PREVIEW' and workspace.sequencer_scene"},
+          {"menu": "SEQUENCER_MT_strip", "text": "Strip"},
+          {"menu": "SEQUENCER_MT_image", "text": "Image", "when": "view_type in {'SEQUENCER', 'PREVIEW'}"}
+        ]}
+      ]
+    },
+    {
+      "id": "scene", "side": "leading", "when": "view_type in {'SEQUENCER', 'SEQUENCER_PREVIEW'}",
+      "rows": [
+        {"kind": "id", "prop": "workspace.sequencer_scene", "new": "scene.new_sequencer_scene"}
+      ]
+    },
+    {
+      "id": "edit", "side": "leading", "when": "workspace.sequencer_scene",
+      "rows": [
+        {"kind": "enum", "prop": "workspace.sequencer_scene.tool_settings.sequencer_tool_settings.pivot_point", "when": "view_type == 'PREVIEW'"},
+        {"kind": "enum", "prop": "workspace.sequencer_scene.tool_settings.sequencer_tool_settings.overlap_mode", "when": "view_type in {'SEQUENCER', 'SEQUENCER_PREVIEW'}"},
+        {"kind": "popover", "popover": "SEQUENCER_PT_edit_mode", "popover_set": "popover_seq_edit_mode", "popover_height": 260, "when": "view_type in {'SEQUENCER', 'SEQUENCER_PREVIEW'}"},
+        {"kind": "toggle_popover", "prop": "workspace.sequencer_scene.tool_settings.use_snap_sequencer", "popover": "SEQUENCER_PT_snapping", "popover_set": "popover_seq_snapping", "popover_height": 420}
+      ]
+    },
+    {
+      "id": "preview", "side": "trailing", "when": "view_type in {'PREVIEW', 'SEQUENCER_PREVIEW'}",
+      "rows": [
+        {"kind": "enum", "prop": "display_mode"},
+        {"kind": "enum", "prop": "preview_channels"},
+        {"kind": "toggle_popover", "prop": "show_gizmo", "icon": "GIZMO", "popover": "SEQUENCER_PT_gizmo_display", "popover_set": "popover_seq_gizmo_display", "popover_height": 160}
+      ]
+    },
+    {
+      "id": "display", "side": "trailing",
+      "rows": [
+        {"kind": "toggle_popover", "prop": "show_overlays", "icon": "OVERLAY", "popover": "SEQUENCER_PT_overlay", "popover_set": "popover_seq_overlay", "popover_height": 520}
+      ]
+    }
+  ]
+}

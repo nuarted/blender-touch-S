@@ -314,7 +314,25 @@ class IMAGE_FH_drop_handler(FileHandler):
         )
 
 
+class IMAGE_OT_touch_frame(bpy.types.Operator):
+    """Frame the selected UVs when editing UVs, else the whole image (touch double tap)"""
+    bl_idname = "image.touch_frame"
+    bl_label = "Frame (Touch)"
+
+    @classmethod
+    def poll(cls, context):
+        return context.area is not None and context.area.type == 'IMAGE_EDITOR'
+
+    def execute(self, context):
+        if context.mode == 'EDIT_MESH' and context.space_data.mode == 'UV':
+            bpy.ops.image.view_selected('EXEC_DEFAULT')
+        else:
+            bpy.ops.image.view_all('EXEC_DEFAULT', fit_view=True)
+        return {'FINISHED'}
+
+
 classes = (
+    IMAGE_OT_touch_frame,
     EditExternally,
     ProjectApply,
     IMAGE_OT_open_images,

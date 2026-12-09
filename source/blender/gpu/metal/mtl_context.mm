@@ -5,7 +5,14 @@
 /** \file
  * \ingroup gpu
  */
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS
+#  include <QuartzCore/QuartzCore.h>
+
+#  include "mtl_ios_shader_stats.hh"
+#endif
 #include "mtl_context.hh"
+#include "mtl_sharit_frame.hh"
 #include "mtl_debug.hh"
 #include "mtl_framebuffer.hh"
 #include "mtl_immediate.hh"
@@ -97,7 +104,7 @@ void MTLContext::set_ghost_context(GHOST_IContext *ghostCtxHandle)
   mtl_front_left->remove_all_attachments();
   mtl_back_left->remove_all_attachments();
 
-  GHOST_ContextMTL *ghost_mtl_ctx = dynamic_cast<GHOST_ContextMTL *>(ghost_ctx);
+  GHOST_ContextMetal *ghost_mtl_ctx = dynamic_cast<GHOST_ContextMetal *>(ghost_ctx);
   if (ghost_mtl_ctx != nullptr) {
     default_fbo_mtltexture_ = ghost_mtl_ctx->metalOverlayTexture();
 
@@ -162,7 +169,7 @@ void MTLContext::set_ghost_context(GHOST_IContext *ghostCtxHandle)
   }
   else {
     MTL_LOG_DEBUG(
-        " Failed to bind GHOST context to MTLContext -- GHOST_ContextMTL is null "
+        " Failed to bind GHOST context to MTLContext -- GHOST_ContextMetal is null "
         "(GhostContext: %p, GhostContext_MTL: %p)",
         ghost_ctx,
         ghost_mtl_ctx);
@@ -208,7 +215,7 @@ MTLContext::MTLContext(GHOST_IWindow *ghost_window, GHOST_IContext *ghost_contex
   default_fbo_gputexture_ = nullptr;
 
   ghost_window_ = ghost_window;
-  this->ghost_context_ = static_cast<GHOST_ContextMTL *>(ghost_context);
+  this->ghost_context_ = static_cast<GHOST_ContextMetal *>(ghost_context);
   /** Fetch Metal device/queue. */
   this->queue = (id<MTLCommandQueue>)this->ghost_context_->metalCommandQueue();
   this->device = (id<MTLDevice>)this->ghost_context_->metalDevice();
@@ -222,14 +229,18 @@ MTLContext::MTLContext(GHOST_IWindow *ghost_window, GHOST_IContext *ghost_contex
   /* Enable increased concurrent shader compiler limit.
    * NOTE: Disable warning for missing method when building on older OS's, as compiled code will
    * still work correctly when run on a system with the API available. */
+#ifndef WITH_APPLE_CROSSPLATFORM
   if (@available(macOS 13.3, *)) {
     [this->device setShouldMaximizeConcurrentCompilation:YES];
   }
+#endif
 #pragma clang diagnostic pop
 
   /* Register present callback. */
   this->ghost_context_->metalRegisterPresentCallback(&present);
+#ifndef WITH_APPLE_CROSSPLATFORM
   this->ghost_context_->metalRegisterXrBlitCallback(&xr_blit);
+#endif
 
   /* Create FrameBuffer handles. */
   MTLFrameBuffer *mtl_front_left = new MTLFrameBuffer(this, "front_left");
@@ -560,12 +571,19 @@ id<MTLBuffer> MTLContext::get_null_buffer()
    * buffer. The null buffer needs to at least cover the size of these
    * UBOs to avoid any GPU memory issues. */
   static const int null_buffer_size = 20480;
-  null_buffer_ = [this->device newBufferWithLength:null_buffer_size
-                                           options:MTLResourceStorageModeManaged];
+
+  MTLResourceOptions options = MTLResourceStorageModeShared;
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
+  options = MTLResourceStorageModeManaged;
+#endif
+
+  null_buffer_ = [this->device newBufferWithLength:null_buffer_size options:options];
   [null_buffer_ retain];
   uint32_t *null_data = (uint32_t *)calloc(1, null_buffer_size);
   memcpy([null_buffer_ contents], null_data, null_buffer_size);
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   [null_buffer_ didModifyRange:NSMakeRange(0, null_buffer_size)];
+#endif
   free(null_data);
 
   BLI_assert(null_buffer_ != nil);
@@ -581,14 +599,19 @@ id<MTLBuffer> MTLContext::get_null_attribute_buffer()
   /* Allocate Null buffer if it has not yet been created.
    * Min buffer size is 256 bytes -- though we only need 64 bytes of data. */
   static const int null_buffer_size = 256;
-  null_attribute_buffer_ = [this->device newBufferWithLength:null_buffer_size
-                                                     options:MTLResourceStorageModeManaged];
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
+  MTLResourceOptions options = MTLResourceStorageModeManaged;
+#else
+  MTLResourceOptions options = MTLResourceStorageModeShared;
+#endif
+  null_attribute_buffer_ = [this->device newBufferWithLength:null_buffer_size options:options];
   BLI_assert(null_attribute_buffer_ != nil);
   [null_attribute_buffer_ retain];
   float data[4] = {0.0f, 0.0f, 0.0f, 1.0f};
   memcpy([null_attribute_buffer_ contents], data, sizeof(float) * 4);
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   [null_attribute_buffer_ didModifyRange:NSMakeRange(0, null_buffer_size)];
-
+#endif
   return null_attribute_buffer_;
 }
 
@@ -943,7 +966,10 @@ static void ensure_buffer_bindings(MTLContext &ctx,
   for (const uint slot : bits::iter_1_indices(bind_ssbo)) {
     MTLStorageBufferBinding &bind = ctx.pipeline_state.ssbo_bindings[slot];
     if (bind.ssbo) {
-      bindings.bind_buffer(enc, bind.ssbo->get_metal_buffer(), 0, MTL_SSBO_SLOT_OFFSET + slot);
+      bindings.bind_buffer(enc,
+                           bind.ssbo->get_metal_buffer(),
+                           bind.ssbo->get_metal_buffer_offset(),
+                           MTL_SSBO_SLOT_OFFSET + slot);
     }
     else {
       const int name_ofs = shader_interface.ssbo_get(slot)->name_offset;
@@ -1821,7 +1847,11 @@ static inline MTLSamplerAddressMode to_mtl_type(GPUSamplerExtendMode wrap_mode)
     case GPU_SAMPLER_EXTEND_MODE_MIRRORED_REPEAT:
       return MTLSamplerAddressModeMirrorRepeat;
     case GPU_SAMPLER_EXTEND_MODE_CLAMP_TO_BORDER:
+#if MTL_BACKEND_SUPPORTS_BORDER_COLOR
       return MTLSamplerAddressModeClampToBorderColor;
+#else
+      return MTLSamplerAddressModeClampToEdge;
+#endif
     default:
       BLI_assert_unreachable();
       return MTLSamplerAddressModeClampToEdge;
@@ -1846,7 +1876,9 @@ void MTLContext::sampler_state_cache_init()
         descriptor.sAddressMode = extend_s;
         descriptor.tAddressMode = extend_t;
         descriptor.rAddressMode = extend_t;
+#if MTL_BACKEND_SUPPORTS_BORDER_COLOR
         descriptor.borderColor = MTLSamplerBorderColorTransparentBlack;
+#endif
         descriptor.minFilter = (filtering & GPU_SAMPLER_FILTERING_LINEAR) ?
                                    MTLSamplerMinMagFilterLinear :
                                    MTLSamplerMinMagFilterNearest;
@@ -2026,9 +2058,21 @@ void present(MTLRenderPassDescriptor *blit_descriptor,
     perf_max_drawables = 2;
   }
 
+#if TARGET_OS_IOS
+  const double pacing_start = CACurrentMediaTime();
+  bool paced = false;
+#endif
   while (MTLContext::max_drawables_in_flight > min_ii(perf_max_drawables, MTL_MAX_DRAWABLES)) {
     BLI_time_sleep_ms(1);
+#if TARGET_OS_IOS
+    paced = true;
+#endif
   }
+#if TARGET_OS_IOS
+  if (paced) {
+    ios_shader_stats::record_wait(CACurrentMediaTime() - pacing_start);
+  }
+#endif
 
   /* Present is submitted in its own CMD Buffer to ensure drawable reference released as early as
    * possible. This command buffer is separate as it does not utilize the global state
@@ -2043,12 +2087,15 @@ void present(MTLRenderPassDescriptor *blit_descriptor,
       MTLContext::get_global_memory_manager()->acquire_current_safe_list();
   BLI_assert(cmd_free_buffer_list);
 
-  /* Do Present Call and final Blit to MTLDrawable. */
-  id<MTLRenderCommandEncoder> enc = [cmdbuf renderCommandEncoderWithDescriptor:blit_descriptor];
-  [enc setRenderPipelineState:blit_pso];
-  [enc setFragmentTexture:swapchain_texture atIndex:0];
-  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-  [enc endEncoding];
+  /* Do Present Call and final Blit to MTLDrawable (SHARiT's own frame was rendered straight into
+   * the drawable: no copy). */
+  if (!mtl_sharit_frame_take_drawn(drawable.texture)) {
+    id<MTLRenderCommandEncoder> enc = [cmdbuf renderCommandEncoderWithDescriptor:blit_descriptor];
+    [enc setRenderPipelineState:blit_pso];
+    [enc setFragmentTexture:swapchain_texture atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+  }
 
   /* Present drawable. */
   BLI_assert(drawable);
@@ -2059,7 +2106,12 @@ void present(MTLRenderPassDescriptor *blit_descriptor,
   std::chrono::time_point submission_time = std::chrono::high_resolution_clock::now();
 
   /* Decrement free pool reference upon command buffer completion. */
-  [cmdbuf addCompletedHandler:^(id<MTLCommandBuffer> /*cb*/) {
+  [cmdbuf addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+#if TARGET_OS_IOS
+    ios_shader_stats::record_gpu(cb);
+#else
+    UNUSED_VARS(cb);
+#endif
     /* Flag freed buffers associated with this CMD buffer as ready to be freed. */
     cmd_free_buffer_list->decrement_reference();
 

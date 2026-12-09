@@ -55,6 +55,10 @@
 
 #include "BKE_undo_system.hh"
 #include "ED_screen.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_panels.hh"
+#  include "ED_sharit_running_tool.hh"
+#endif
 
 #ifdef WITH_PYTHON
 #  include "BPY_extern.hh"
@@ -631,10 +635,22 @@ void WM_main_entry(bContext *C)
   wm_event_do_refresh_wm_and_depsgraph(C);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT's control-kit gallery, a hidden developer screen (`wm_sharit_gallery.mm`). */
+void wm_sharit_gallery_tick();
+#endif
+
 void WM_main_loop_body(bContext *C)
 {
   /* Get events from ghost, handle window events, add to window queues. */
   wm_window_events_process(C);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  WM_ios_native_ui_main_loop_tick(C);
+  wm_sharit_gallery_tick();
+  ed::sharit::main_loop_tick(C);
+  ed::sharit::running_tool::bar_tick(C);
+#endif
 
   /* Per window, all events to the window, screen, area and region handlers. */
   wm_event_do_handlers(C);

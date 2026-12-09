@@ -9,6 +9,7 @@
  * and functions for writing *partial* files (only selected data-blocks).
  */
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -1522,6 +1523,154 @@ UserDef *BKE_blendfile_userdef_read_from_memory(const void *file_buf,
   return userdef;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+namespace {
+/** An sRGB hex color ("#RRGGBB") and an alpha (0..1) into a theme color. */
+void lg_color(unsigned char dst[4], const char *hex, const float alpha = 1.0f)
+{
+  unsigned int v = 0;
+  sscanf(hex + 1, "%06x", &v);
+  dst[0] = (v >> 16) & 0xff;
+  dst[1] = (v >> 8) & 0xff;
+  dst[2] = v & 0xff;
+  dst[3] = (unsigned char)(alpha * 255.0f + 0.5f);
+}
+
+struct LGColor {
+  const char *hex;
+  float alpha;
+};
+
+void lg_widget(uiWidgetColors &w,
+               const LGColor inner,
+               const LGColor inner_sel,
+               const LGColor item,
+               const float roundness = 1.0f,
+               const LGColor outline = {"#FFFFFF", 0.0f})
+{
+  lg_color(w.inner, inner.hex, inner.alpha);
+  lg_color(w.inner_sel, inner_sel.hex, inner_sel.alpha);
+  lg_color(w.item, item.hex, item.alpha);
+  lg_color(w.text, "#FFFFFF");
+  lg_color(w.text_sel, "#FFFFFF");
+  lg_color(w.outline, outline.hex, outline.alpha);
+  lg_color(w.outline_sel, outline.hex, outline.alpha);
+  w.shaded = 0;
+  w.shadetop = 0;
+  w.shadedown = 0;
+  w.roundness = roundness;
+}
+
+void lg_space(ThemeSpace &space, const char *back, const float header_alpha)
+{
+  lg_color(space.back, back);
+  lg_color(space.header, back, header_alpha);
+  lg_color(space.text, "#EBEBF5");
+  lg_color(space.text_hi, "#FFFFFF");
+}
+}  // namespace
+
+void BKE_theme_ios_liquid_glass(bTheme *btheme)
+{
+  /* Apple's dark-mode system colors (iOS Human Interface Guidelines: Color). */
+  const LGColor blue = {"#0A84FF", 1.0f};
+  const LGColor green = {"#30D158", 1.0f};
+  const LGColor white = {"#FFFFFF", 1.0f};
+  const LGColor clear = {"#000000", 0.0f};
+  /* tertiarySystemFill and systemFill: the fill of buttons, fields and switch tracks. */
+  const LGColor fill = {"#767680", 0.24f};
+  const LGColor fill_strong = {"#787880", 0.36f};
+  /* Popovers and menus: dark glass with a faint light rim. Translucent: the window draws a blur
+   * of what is behind under it (Liquid Glass, `wm_draw.cc`). The blur shows only where the glass
+   * is at least about 0.66 opaque, so keep these above that. */
+  const LGColor glass = {"#1C1C1E", 0.72f};
+  const LGColor rim = {"#FFFFFF", 0.14f};
+  /* Rounded rectangle for list rows, tabs and boxes; capsules (1.0) for controls. */
+  const float rounded = 0.45f;
+
+  ThemeUI &ui = btheme->tui;
+  lg_widget(ui.wcol_regular, fill, blue, white);
+  lg_widget(ui.wcol_tool, fill, blue, white);
+  lg_widget(ui.wcol_toolbar_item, clear, blue, white, rounded);
+  lg_widget(ui.wcol_radio, fill, blue, white);
+  lg_widget(ui.wcol_toggle, fill, blue, white);
+  lg_widget(ui.wcol_text, {"#767680", 0.20f}, fill_strong, {"#0A84FF", 0.45f}, rounded);
+  /* Switches: systemFill track off, systemGreen on (UISwitch's default). */
+  lg_widget(ui.wcol_option, fill_strong, green, white);
+  lg_widget(ui.wcol_num, fill, {"#767680", 0.40f}, {"#FFFFFF", 0.6f});
+  lg_widget(ui.wcol_numslider, fill, {"#767680", 0.40f}, blue);
+  lg_widget(ui.wcol_box, {"#767680", 0.12f}, fill, {"#FFFFFF", 0.6f}, rounded);
+  lg_widget(ui.wcol_menu, fill, fill_strong, {"#FFFFFF", 0.85f});
+  lg_widget(ui.wcol_pulldown, clear, fill_strong, white);
+  lg_widget(ui.wcol_menu_back, glass, {"#2C2C2E", 0.80f}, white, 0.9f, rim);
+  lg_widget(ui.wcol_pie_menu, {"#1C1C1E", 0.72f}, blue, white, 1.0f, rim);
+  lg_widget(ui.wcol_tooltip, {"#2C2C2E", 0.80f}, {"#2C2C2E", 0.80f}, white, 0.6f, {"#FFFFFF", 0.10f});
+  /* Menu rows highlight in gray, as UIMenu does. */
+  lg_widget(ui.wcol_menu_item, clear, fill_strong, white, rounded);
+  lg_widget(ui.wcol_scroll, clear, clear, {"#FFFFFF", 0.35f});
+  lg_widget(ui.wcol_progress, fill, fill, blue);
+  lg_widget(ui.wcol_list_item, clear, {"#0A84FF", 0.40f}, white, rounded);
+  lg_widget(ui.wcol_tab, clear, fill_strong, white, rounded);
+  lg_widget(ui.wcol_curve, {"#1C1C1E", 1.0f}, fill_strong, white, rounded);
+
+  ui.panel_roundness = rounded;
+  lg_color(ui.panel_header, "#2C2C2E");
+  lg_color(ui.panel_back, "#2C2C2E");
+  lg_color(ui.panel_sub_back, "#3A3A3C", 0.6f);
+  lg_color(ui.panel_outline, "#FFFFFF", 0.0f);
+  lg_color(ui.panel_title, "#FFFFFF");
+  lg_color(ui.panel_text, "#EBEBF5");
+  lg_color(ui.panel_active, "#0A84FF");
+  /* Editors sit as rounded cards on black, like grouped content on iPad. */
+  lg_color(ui.editor_border, "#000000");
+  lg_color(ui.editor_outline, "#FFFFFF", 0.06f);
+  lg_color(ui.editor_outline_active, "#FFFFFF", 0.18f);
+  lg_color(ui.widget_text_cursor, "#0A84FF");
+  lg_color(ui.widget_emboss, "#000000", 0.0f);
+  ui.menu_shadow_fac = 0.45f;
+  ui.menu_shadow_width = 14;
+  ui.icon_border_intensity = 0.0f;
+
+  /* secondarySystemBackground (elevated) for editors, black for the top and status bars. */
+  const char *editor = "#1C1C1E";
+  for (ThemeSpace *space : {&btheme->space_properties,
+                            &btheme->space_file,
+                            &btheme->space_graph,
+                            &btheme->space_info,
+                            &btheme->space_action,
+                            &btheme->space_nla,
+                            &btheme->space_sequencer,
+                            &btheme->space_image,
+                            &btheme->space_text,
+                            &btheme->space_outliner,
+                            &btheme->space_node,
+                            &btheme->space_preferences,
+                            &btheme->space_console,
+                            &btheme->space_clip,
+                            &btheme->space_spreadsheet})
+  {
+    lg_space(*space, editor, 0.80f);
+  }
+  /* The 3D Viewport keeps its background; only its header turns to glass. */
+  lg_color(btheme->space_view3d.header, editor, 0.70f);
+  lg_space(btheme->space_topbar, "#000000", 1.0f);
+  lg_space(btheme->space_statusbar, "#000000", 1.0f);
+
+  lg_color(btheme->space_outliner.selected_highlight, "#0A84FF", 0.35f);
+  lg_color(btheme->space_outliner.active, "#0A84FF", 0.55f);
+  lg_color(btheme->space_outliner.row_alternate, "#FFFFFF", 0.03f);
+  lg_color(btheme->space_properties.match, "#0A84FF");
+
+  lg_color(btheme->regions.sidebars.back, editor, 0.85f);
+  lg_color(btheme->regions.sidebars.tab_back, "#000000", 0.0f);
+  lg_color(btheme->regions.asset_shelf.back, editor, 0.90f);
+  lg_color(btheme->regions.asset_shelf.header_back, editor);
+  lg_color(btheme->regions.channels.back, editor);
+  lg_color(btheme->regions.scrubbing.back, "#000000");
+  lg_color(btheme->common.anim.playhead, "#0A84FF");
+}
+#endif
+
 UserDef *BKE_blendfile_userdef_from_defaults()
 {
   UserDef *userdef = MEM_new<UserDef>(__func__);
@@ -1552,6 +1701,9 @@ UserDef *BKE_blendfile_userdef_from_defaults()
   {
     bTheme *btheme = MEM_new_uninitialized<bTheme>(__func__);
     memcpy(btheme, &U_theme_default, sizeof(*btheme));
+#ifdef WITH_APPLE_CROSSPLATFORM
+    BKE_theme_ios_liquid_glass(btheme);
+#endif
 
     BLI_addtail(&userdef->themes, btheme);
   }

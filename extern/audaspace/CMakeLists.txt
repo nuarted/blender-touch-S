@@ -428,9 +428,20 @@ if(WITH_COREAUDIO)
 	find_path(AUDIOUNIT_INCLUDE_DIR AudioUnit/AudioUnit.h)
 	find_path(AUDIOTOOLBOX_INCLUDE_DIR AudioToolbox/CoreAudioClock.h)
 
-	if(COREAUDIO_LIBRARY AND AUDIOUNIT_LIBRARY AND AUDIOUNIT_INCLUDE_DIR)
+	if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+		# -=S=-: on iPadOS the device plays through RemoteIO and an AVAudioSession
+		# (CoreAudioSessionIOS.mm) instead of CoreAudioClock.h, which iPadOS lacks. The
+		# frameworks come from the SDK (find_library does not see them when cross-compiling)
+		# and AudioUnit.framework holds only headers there: its functions are in AudioToolbox.
+		set(COREAUDIO_LIBRARIES "-framework AudioToolbox" "-framework AVFAudio" "-framework CoreAudio")
+		set(COREAUDIO_INCLUDE_DIRS "")
+		set(COREAUDIO_FOUND_FOR_IOS TRUE)
+	elseif(COREAUDIO_LIBRARY AND AUDIOUNIT_LIBRARY AND AUDIOUNIT_INCLUDE_DIR)
 		set(COREAUDIO_LIBRARIES ${COREAUDIO_LIBRARY} ${AUDIOUNIT_LIBRARY} ${AUDIOTOOLBOX_LIBRARY})
 		set(COREAUDIO_INCLUDE_DIRS ${AUDIOUNIT_INCLUDE_DIR} ${AUDIOTOOLBOX_INCLUDE_DIR})
+	endif()
+
+	if(COREAUDIO_FOUND_FOR_IOS OR (COREAUDIO_LIBRARY AND AUDIOUNIT_LIBRARY AND AUDIOUNIT_INCLUDE_DIR))
 
 		set(COREAUDIO_SRC
 			plugins/coreaudio/CoreAudioDevice.cpp
@@ -438,6 +449,10 @@ if(WITH_COREAUDIO)
 		set(COREAUDIO_HDR
 			plugins/coreaudio/CoreAudioDevice.h
 		)
+		if(COREAUDIO_FOUND_FOR_IOS)
+			list(APPEND COREAUDIO_SRC plugins/coreaudio/CoreAudioSessionIOS.mm)
+			list(APPEND COREAUDIO_HDR plugins/coreaudio/CoreAudioSessionIOS.h)
+		endif()
 
 		if(NOT PLUGIN_COREAUDIO)
 			list(APPEND INCLUDE ${COREAUDIO_INCLUDE_DIRS})

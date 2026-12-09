@@ -2105,6 +2105,14 @@ template<typename Func> void button_func_tooltip_custom_set_cpp(Button &but, Fun
       [](void *arg) { MEM_delete<Func>(static_cast<Func *>(arg)); });
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: the text of a tooltip that `build` fills (its text fields with their suffixes, one per
+ * line; images and colors left out), for a native popover where a finger has no hover.
+ */
+std::string tooltip_text_get(FunctionRef<void(TooltipData &data)> build);
+#endif
+
 /**
  * \param text: Allocated text (transfer ownership to `data`) or null.
  * \param suffix: Allocated text (transfer ownership to `data`) or null.
@@ -2997,6 +3005,14 @@ ID *context_active_but_get_tab_ID(bContext *C);
 
 Button *region_active_but_get(const ARegion *region);
 Button *region_but_find_rect_over(const ARegion *region, const rcti *rect_px);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * Classic on iOS: a control a finger only taps (a text field, button, menu, toggle, list row),
+ * so a finger drag that starts on it moves an edge or scrolls instead. Number fields and sliders
+ * count for a mostly \a vertical drag (they're dragged sideways).
+ */
+bool UI_ios_button_is_tap_only(const Button *but, bool vertical);
+#endif
 Block *region_block_find_mouse_over(const ARegion *region, const int xy[2], bool only_clip);
 /**
  * Try to find a search-box region opened from a button in \a button_region.

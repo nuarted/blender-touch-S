@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_grid_voxelize.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeGridVoxelize_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

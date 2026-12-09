@@ -50,6 +50,17 @@ void draw_channel_strips(bAnimContext *ac,
 
 void timeline_draw_cache(const SpaceAction *saction, const Object *ob, const Scene *scene);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: the main region's drawing and its overlay's, as Blender draws them, into the target bound
+ * by the caller (the native canvas, `editors/sharit/sharit_action_editor.mm`), without what is
+ * interface there: the time scrub, the current frame's scrub box, the scrollers.
+ */
+void action_main_region_draw_sharit(const bContext *C, ARegion *region);
+/** SHARiT: the channels' View2D height as #action_channel_region_draw sets it (the native list). */
+void action_channel_region_v2d_height_sharit(View2D *v2d, size_t item_count, bool add_marker_padding);
+#endif
+
 /* ***************************************** */
 /* `action_select.cc` */
 

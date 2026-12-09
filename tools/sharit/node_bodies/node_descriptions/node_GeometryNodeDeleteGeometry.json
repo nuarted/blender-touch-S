@@ -1,0 +1,23 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_delete_geometry.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeDeleteGeometry_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "domain",
+          "text": "-"
+        },
+        {
+          "prop": "mode",
+          "text": "-",
+          "when": "domain in {'POINT', 'EDGE', 'FACE'}"
+        }
+      ]
+    }
+  ]
+}

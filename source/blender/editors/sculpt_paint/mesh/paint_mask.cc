@@ -28,6 +28,7 @@
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
+#include "BKE_sharit_damage.hh"
 #include "BKE_subdiv_ccg.hh"
 
 #include "RNA_access.hh"
@@ -46,6 +47,58 @@
 #include "sculpt_hide.hh"
 #include "sculpt_intern.hh"
 #include "sculpt_undo.hh"
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "BLI_time.hh"
+
+#  include <cstdio>
+
+#include "BLI_sharit_dev_switch.hh"
+
+namespace {
+/** SHARiT (development, `mask_fill_time_log_`): where a dense Mask Fill spends its time. Each
+ * #lap adds the time since the last one to the line; the switch is read once per fill. */
+struct SharitMaskFillTimer {
+  bool on = false;
+  double last = 0.0;
+  char line[400] = "";
+  size_t used = 0;
+
+  void start()
+  {
+    on = SHARIT_DEV_SWITCH("mask_fill_time_log_");
+    last = on ? blender::BLI_time_now_seconds() : 0.0;
+    used = 0;
+    line[0] = '\0';
+  }
+  void lap(const char *name)
+  {
+    if (!on) {
+      return;
+    }
+    const double now = blender::BLI_time_now_seconds();
+    if (used < sizeof(line)) {
+      used += size_t(
+          snprintf(line + used, sizeof(line) - used, " %s %.3f", name, (now - last) * 1e3));
+    }
+    last = blender::BLI_time_now_seconds();
+  }
+  void end(const char *what)
+  {
+    if (!on) {
+      return;
+    }
+    char text[480];
+    snprintf(text, sizeof(text), "mask fill (%s), ms:%s", what, line);
+    blender::bke::pbvh::sculpt_debug_log(text);
+  }
+};
+SharitMaskFillTimer sharit_mask_fill_timer;
+}  // namespace
+#  define SHARIT_MASK_FILL_LAP(name) sharit_mask_fill_timer.lap(name)
+#else
+#  define SHARIT_MASK_FILL_LAP(name) ((void)0)
+#endif
 
 namespace blender::ed::sculpt_paint::mask {
 
@@ -157,6 +210,12 @@ void gather_mask_grids(const SubdivCCG &subdiv_ccg,
 
 void scatter_mask_grids(const Span<float> mask, SubdivCCG &subdiv_ccg, const Span<int> grids)
 {
+  if (subdiv_ccg.masks.is_empty()) {
+    /* No mask layer (#BKE_sculpt_mask_layers_ensure wasn't called): writing would go past the
+     * empty array into the heap. */
+    BLI_assert_unreachable();
+    return;
+  }
   scatter_data_grids(subdiv_ccg, mask, grids, subdiv_ccg.masks.as_mutable_span());
 }
 
@@ -435,8 +494,10 @@ static void fill_mask_mesh(const Depsgraph &depsgraph,
     }
   }
 
+  SHARIT_MASK_FILL_LAP("lookups");
   bke::SpanAttributeWriter<float> mask = attributes.lookup_or_add_for_write_span<float>(
       ".sculpt_mask", bke::AttrDomain::Point);
+  SHARIT_MASK_FILL_LAP("attribute");
 
   Array<bool> node_changed(node_mask.min_array_size(), false);
 
@@ -453,16 +514,19 @@ static void fill_mask_mesh(const Depsgraph &depsgraph,
         node_changed[i] = true;
       },
       exec_mode::grain_size(1));
+  SHARIT_MASK_FILL_LAP("undo+fill");
 
   IndexMaskMemory memory;
   const IndexMask changed_nodes = IndexMask::from_bools(node_mask, node_changed, memory);
   pbvh.tag_masks_changed(changed_nodes);
+  SHARIT_MASK_FILL_LAP("tag");
 
   mask.finish();
   changed_nodes.foreach_index([&](const int i) {
     BKE_pbvh_node_fully_masked_set(nodes[i], value == 1.0f);
     BKE_pbvh_node_fully_unmasked_set(nodes[i], value == 0.0f);
   });
+  SHARIT_MASK_FILL_LAP("finish+flags");
 }
 
 static void fill_mask_grids(Main &bmain,
@@ -712,11 +776,16 @@ static wmOperatorStatus mask_flood_fill_exec(bContext *C, wmOperator *op)
   const FloodFillMode mode = FloodFillMode(RNA_enum_get(op->ptr, "mode"));
   const float value = RNA_float_get(op->ptr, "value");
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  sharit_mask_fill_timer.start();
+#endif
   BKE_sculptsession_update_for_edit(&depsgraph, &object, false);
+  SHARIT_MASK_FILL_LAP("update_for_edit");
 
   ed::sculpt_paint::mask_overlay_check(*C, *op);
 
   undo::push_begin(scene, object, op);
+  SHARIT_MASK_FILL_LAP("overlay+push_begin");
   switch (mode) {
     case FloodFillMode::Value:
       fill_mask(bmain, scene, depsgraph, object, value);
@@ -728,10 +797,18 @@ static wmOperatorStatus mask_flood_fill_exec(bContext *C, wmOperator *op)
       invert_mask(bmain, scene, depsgraph, object);
       break;
   }
+  SHARIT_MASK_FILL_LAP("rest of fill");
 
   undo::push_end(object);
+  SHARIT_MASK_FILL_LAP("push_end");
 
   tag_update_overlays(C);
+  /* SHARiT (F3): Mask Fill changes the whole object. */
+  bke::sharit_damage::add_full(object);
+  SHARIT_MASK_FILL_LAP("tags+damage");
+#ifdef WITH_APPLE_CROSSPLATFORM
+  sharit_mask_fill_timer.end(value == 0.0f ? "clear" : "fill");
+#endif
 
   return OPERATOR_FINISHED;
 }

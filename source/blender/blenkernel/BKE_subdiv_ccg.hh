@@ -121,6 +121,8 @@ struct SubdivCCGAdjacentVertex {
 };
 
 /** Representation of subdivision surface which uses CCG grids. */
+struct SubdivCCGLimitCache;
+
 struct SubdivCCG : NonCopyable {
   /**
    * This is a subdivision surface this CCG was created for.
@@ -198,6 +200,10 @@ struct SubdivCCG : NonCopyable {
     bool hidden = false;
   } dirty;
 
+  /** SHARiT: the limit-surface positions kept between strokes
+   * (#BKE_subdiv_ccg_limit_positions_begin). */
+  mutable std::unique_ptr<SubdivCCGLimitCache> limit_cache;
+
   ~SubdivCCG();
 };
 
@@ -236,6 +242,15 @@ void BKE_subdiv_ccg_recalc_normals(SubdivCCG &subdiv_ccg);
 
 /** Update normals of affected faces. */
 void BKE_subdiv_ccg_update_normals(SubdivCCG &subdiv_ccg, const IndexMask &face_mask);
+
+/**
+ * SHARiT: the GPU's share of the normals of moved tiles, set by the sculpt GPU module. It makes
+ * the normals of the given tiles' vertices that are not within one of a grid's edges (`tasks`:
+ * pairs, the grid, then the tile, x in the low 16 bits and y in the high). False: the CPU makes
+ * them.
+ */
+using SubdivCCGTileNormalsFn = bool (*)(SubdivCCG &subdiv_ccg, Span<uint32_t> tasks);
+extern SubdivCCGTileNormalsFn subdiv_ccg_gpu_tile_normals;
 
 /** Average grid coordinates and normals along the grid boundaries. */
 void BKE_subdiv_ccg_average_grids(SubdivCCG &subdiv_ccg);
@@ -302,6 +317,34 @@ void BKE_subdiv_ccg_eval_limit_positions(const SubdivCCG &subdiv_ccg,
                                          const CCGKey &key,
                                          int grid_index,
                                          MutableSpan<float3> r_limit_positions);
+
+/**
+ * SHARiT: limit-surface positions kept between strokes, by vertex as #SubdivCCG::positions, with
+ * exactly #BKE_subdiv_ccg_eval_limit_positions's values, filled on demand. The limit surface only
+ * depends on the base mesh, so sculpting the grids keeps them valid; the cache starts over when the
+ * subdivision's limit surface may have changed (#bke::subdiv::eval_data_generation: the base mesh
+ * set or refined again) or the grids did (a level change), and goes with its #SubdivCCG.
+ *
+ * Call from one thread before #BKE_subdiv_ccg_limit_positions_fill (it validates and allocates
+ * the cache). Returns the positions, valid where filled, until the next call that starts over,
+ * #BKE_subdiv_ccg_limit_positions_free or a memory warning. Empty when the cache is off
+ * (#BKE_subdiv_ccg_limit_positions_enabled): use #BKE_subdiv_ccg_eval_limit_positions then.
+ */
+Span<float3> BKE_subdiv_ccg_limit_positions_begin(const SubdivCCG &subdiv_ccg);
+/**
+ * Fills the cached limit positions of grid `grid_index` at `grid_verts` (vertex indices in the
+ * grid; all when empty) that aren't filled yet. Threads may fill different grids at once.
+ */
+void BKE_subdiv_ccg_limit_positions_fill(const SubdivCCG &subdiv_ccg,
+                                         int grid_index,
+                                         Span<int> grid_verts = {});
+/** Whether the cache is used: dev switches `subdiv_nolimitcache_` or `gpu_sculpt_off_` "on": not. */
+bool BKE_subdiv_ccg_limit_positions_enabled();
+void BKE_subdiv_ccg_limit_positions_free(const SubdivCCG &subdiv_ccg);
+/** Frees every #SubdivCCG's cache (memory warnings). */
+void BKE_subdiv_ccg_limit_positions_free_all();
+/** The caches' filled positions, in bytes (with their flags). */
+int64_t BKE_subdiv_ccg_limit_positions_memory();
 
 enum class SubdivCCGAdjacencyType : int8_t {
   None,

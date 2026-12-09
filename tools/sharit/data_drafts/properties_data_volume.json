@@ -1,0 +1,98 @@
+{
+  "root": "object",
+  "needs": "object.data",
+  "sections": [
+    {
+      "id": "DATA_PT_context_volume",
+      "hide_header": true,
+      "when": "object.type == 'VOLUME' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"id_picker": "data", "text": "-"}
+      ]
+    },
+    {
+      "id": "DATA_PT_volume_grids",
+      "title": "Grids",
+      "data": "object.data",
+      "when": "object.type == 'VOLUME' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"list": "grids", "active": "grids.active_index", "rows": 3, "detail": ["data_type"]}
+      ]
+    },
+    {
+      "id": "DATA_PT_volume_file",
+      "title": "OpenVDB File",
+      "data": "object.data",
+      "when": "object.type == 'VOLUME' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "filepath", "text": "-"},
+        {"prop": "is_sequence", "when": "filepath"},
+        {"prop": "frame_duration", "when": "filepath and is_sequence"},
+        {"prop": "frame_start", "text": "Start", "when": "filepath and is_sequence"},
+        {"prop": "frame_offset", "when": "filepath and is_sequence"},
+        {"prop": "sequence_mode", "text": "Mode", "when": "filepath and is_sequence"}
+      ]
+    },
+    {
+      "id": "DATA_PT_volume_viewport_display",
+      "title": "Viewport Display",
+      "data": "object.data",
+      "when": "object.type == 'VOLUME' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "display.wireframe_type"},
+        {"prop": "display.wireframe_detail", "text": "Detail", "active": "display.wireframe_type in {'BOXES', 'POINTS'}"},
+        {"prop": "display.density"},
+        {"prop": "display.interpolation_method"}
+      ],
+      "children": [
+        {
+          "id": "DATA_PT_volume_viewport_display_slicing",
+          "title": "Slice",
+          "header_prop": "display.use_slice",
+          "rows": [
+            {"prop": "display.slice_axis", "active": "display.use_slice"},
+            {"prop": "display.slice_depth", "active": "display.use_slice"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "DATA_PT_volume_render",
+      "title": "Render",
+      "data": "object.data",
+      "when": "object.type == 'VOLUME' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "render.space"},
+        {"prop": "render.step_size", "when": "engine == 'CYCLES'"},
+        {"prop": "render.clipping", "when": "engine == 'CYCLES'"},
+        {"prop": "render.precision", "when": "engine == 'CYCLES'"},
+        {"prop": "velocity_grid", "when": "engine == 'CYCLES'"},
+        {"prop": "velocity_unit", "when": "engine == 'CYCLES'"},
+        {"prop": "velocity_scale", "when": "engine == 'CYCLES'"}
+      ]
+    },
+    {
+      "id": "DATA_PT_volume_animation",
+      "title": "Animation",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'VOLUME' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "animation_data.action", "when": "animation_data"},
+        {"prop": "animation_data.action_slot", "text": "Slot", "when": "animation_data and animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "not animation_data"}
+      ]
+    },
+    {
+      "id": "DATA_PT_custom_props_volume",
+      "title": "Custom Properties",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'VOLUME' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"operator": "wm.properties_add", "text": "New", "icon": "ADD", "props": {"data_path": "object.data"}},
+        {"auto": "custom"}
+      ]
+    }
+  ]
+}

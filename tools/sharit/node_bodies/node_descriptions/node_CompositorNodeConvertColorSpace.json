@@ -1,0 +1,23 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_convert_color_space.cc",
+  "sections": [
+    {
+      "id": "CompositorNodeConvertColorSpace_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "from_color_space"
+        },
+        {
+          "prop": "to_color_space"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "Blender shows each with its color space menu (prop_with_menu, UI_MT_color_space_select: the spaces grouped in sub-menus); here a plain menu of the same enum."
+  ]
+}

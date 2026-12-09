@@ -40,6 +40,12 @@ struct CursorSampleResult {
    */
   std::optional<float3> plane_center;
   std::optional<float3> plane_normal;
+
+  /* SHARiT: Clay Strips' plane left to the GPU, made with the dab's brush pass
+   * (#gpu_sculpt::grids_clay_strips_deferred); #node_mask is then the nodes undo is pushed for
+   * (those the strip is likely to reach, or every one it could), and the plane center and normal
+   * are unset. */
+  bool plane_deferred = false;
 };
 
 void do_clay_brush(const Depsgraph &depsgraph,
@@ -59,6 +65,11 @@ void do_clay_strips_brush(const Depsgraph &depsgraph,
                           const IndexMask &node_mask,
                           const float3 &plane_normal,
                           const float3 &plane_center);
+/** SHARiT: the dab of a plane left to the GPU (#CursorSampleResult::plane_deferred). */
+void do_clay_strips_brush_deferred(const Depsgraph &depsgraph,
+                                   const Sculpt &sd,
+                                   Object &ob,
+                                   const IndexMask &node_mask);
 namespace clay_strips {
 float4x4 calc_local_matrix(const Brush &brush,
                            const StrokeCache &cache,

@@ -1,0 +1,19 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (TEX_NODE_TEXTURE)",
+  "sections": [
+    {
+      "id": "TextureNodeTexture_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "texture",
+          "text": "-",
+          "new": "texture.new"
+        }
+      ]
+    }
+  ]
+}

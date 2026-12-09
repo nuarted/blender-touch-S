@@ -1,0 +1,22 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_store_named_attribute.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeStoreNamedAttribute_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        },
+        {
+          "prop": "domain",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_output_aov.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeOutputAOV_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "aov_name",
+          "text": "-",
+          "search": "view_layer.aovs",
+          "when": "view_layer"
+        },
+        {
+          "prop": "aov_name",
+          "when": "not view_layer"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "the AOV search's icon changes with the AOV found (aov_icon): error icon when none matches"
+  ]
+}

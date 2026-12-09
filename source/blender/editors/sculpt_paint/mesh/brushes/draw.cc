@@ -26,6 +26,10 @@
 #include "editors/sculpt_paint/mesh/mesh_brush_common.hh"
 #include "editors/sculpt_paint/mesh/sculpt_automask.hh"
 #include "editors/sculpt_paint/mesh/sculpt_intern.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
 
 #include "bmesh.hh"
 
@@ -38,6 +42,8 @@ struct LocalData {
   Vector<float> factors;
   Vector<float> distances;
   Vector<float3> translations;
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts). */
+  Vector<int> node_verts;
 };
 
 static void calc_faces(const Depsgraph &depsgraph,
@@ -85,16 +91,33 @@ static void calc_grids(const Depsgraph &depsgraph,
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
 
   const Span<int> grids = node.grids();
-  const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+  /* Only the vertices the dab can reach (#sparse_grid_verts), when nothing needs the whole
+   * node: those out of reach get nothing. */
+  const bool sparse = sparse_grid_verts(ss, brush, node, tls.node_verts);
+  const MutableSpan<float3> positions = sparse ? gather_grids_positions_sparse(
+                                                    subdiv_ccg, grids, tls.node_verts, tls.positions) :
+                                                gather_grids_positions(subdiv_ccg, grids, tls.positions);
 
-  calc_factors_common_grids(depsgraph, brush, object, positions, node, tls.factors, tls.distances);
+  if (sparse) {
+    calc_factors_common_grids_sparse(
+        brush, object, positions, grids, tls.node_verts, tls.factors, tls.distances);
+  }
+  else {
+    calc_factors_common_grids(
+        depsgraph, brush, object, positions, node, tls.factors, tls.distances);
+  }
 
   tls.translations.resize(positions.size());
   const MutableSpan<float3> translations = tls.translations;
   translations_from_offset_and_factors(offset, tls.factors, translations);
 
   clip_and_lock_translations(sd, ss, positions, translations);
-  apply_translations(translations, grids, subdiv_ccg);
+  if (sparse) {
+    apply_translations_sparse(translations, grids, tls.node_verts, subdiv_ccg);
+  }
+  else {
+    apply_translations(translations, grids, subdiv_ccg);
+  }
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,
@@ -134,6 +157,12 @@ static void offset_positions(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::mesh_offset_brush(depsgraph, sd, object, brush, offset, node_mask)) {
+        break;
+      }
+#endif
       const Mesh &mesh = *id_cast<Mesh *>(object.data);
       const MeshAttributeData attribute_data(mesh);
       const PositionDeformData position_data(depsgraph, object);
@@ -156,6 +185,16 @@ static void offset_positions(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::grids_offset_brush(depsgraph, sd, object, brush, offset, node_mask)) {
+        if (gpu_sculpt::grids_queue_pending()) {
+          /* Queued: the moved nodes are tagged when the queue drains. */
+          return;
+        }
+        break;
+      }
+#endif
       SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
       MutableSpan<float3> positions = subdiv_ccg.positions;
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
@@ -192,6 +231,22 @@ void do_draw_brush(const Depsgraph &depsgraph,
   PRF_scope(ProfileCategory::Editor);
   const SculptSession &ss = *object.runtime->sculpt_session;
   const Brush &brush = *BKE_paint_brush_for_read(&sd.paint);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the area sample left to the GPU (`update_sculpt_normal`): sample, normal, offset and
+   * brush in one submission; if the GPU can't, the normal first, on the CPU. */
+  if (gpu_sculpt::grids_sculpt_normal_deferred(object)) {
+    if (gpu_sculpt::grids_draw_deferred(object, brush)) {
+      if (!gpu_sculpt::grids_queue_pending()) {
+        bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
+        pbvh.tag_positions_changed(node_mask);
+        pbvh.flush_bounds_to_parents();
+      }
+      return;
+    }
+    calc_deferred_sculpt_normal(depsgraph, sd, object, node_mask);
+  }
+#endif
 
   const float3 effective_normal = tilt_effective_normal_get(ss, brush);
 

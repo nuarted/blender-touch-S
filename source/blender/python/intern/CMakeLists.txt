@@ -50,6 +50,7 @@ set(SRC
   bpy_operator_function.cc
   bpy_operator_wrap.cc
   bpy_path.cc
+  bpy_sharit_frame.cc
   bpy_props.cc
   bpy_rna.cc
   bpy_rna_anim.cc

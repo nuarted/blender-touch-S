@@ -1,0 +1,18 @@
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "SEQUENCER_PT_edit_mode", "title": "Edit Mode", "closed": false, "hide_header": true, "data": "workspace.sequencer_scene.tool_settings.sequencer_tool_settings", "when": "workspace.sequencer_scene",
+      "rows": [
+        {"label": "Ripple"},
+        {"label": "Edit"},
+        {"prop": "ripple_all_channels"},
+        {"prop": "ripple_markers"},
+        {"label": "Add"},
+        {"prop": "ripple_insert"},
+        {"label": "Remove"},
+        {"prop": "ripple_clear_ranges"}
+      ]
+    }
+  ]
+}

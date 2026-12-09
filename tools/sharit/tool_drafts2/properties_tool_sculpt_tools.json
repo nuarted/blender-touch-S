@@ -1,0 +1,792 @@
+{
+  "root": "object",
+  "sections": [
+    {
+      "id": "VIEW3D_PT_active_tool_duplicate",
+      "title": "Active Tool",
+      "closed": false,
+      "hide_header": true,
+      "data": "scene.tool_settings",
+      "rows": [
+        {
+          "label": "@tool",
+          "tool_icon": true
+        },
+        {
+          "separator": true
+        },
+        {
+          "prop": "tool_op:PAINT_OT_mask_box_gesture.use_front_faces_only",
+          "when": "tool == 'builtin.box_mask'"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_mask_lasso_gesture.use_front_faces_only",
+          "when": "tool == 'builtin.lasso_mask'"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_mask_lasso_gesture.use_smooth_stroke",
+          "when": "tool == 'builtin.lasso_mask'"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_mask_lasso_gesture.smooth_stroke_radius",
+          "text": "Radius",
+          "slider": true,
+          "when": "tool == 'builtin.lasso_mask'",
+          "active": "tool_op:PAINT_OT_mask_lasso_gesture.use_smooth_stroke"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_mask_lasso_gesture.smooth_stroke_factor",
+          "text": "Factor",
+          "slider": true,
+          "when": "tool == 'builtin.lasso_mask'",
+          "active": "tool_op:PAINT_OT_mask_lasso_gesture.use_smooth_stroke"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_mask_line_gesture.use_front_faces_only",
+          "when": "tool == 'builtin.line_mask'"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_mask_line_gesture.use_limit_to_segment",
+          "when": "tool == 'builtin.line_mask'"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_mask_polyline_gesture.use_front_faces_only",
+          "when": "tool == 'builtin.polyline_mask'"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_hide_show.area",
+          "when": "tool == 'builtin.box_hide'"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_hide_show_lasso_gesture.area",
+          "when": "tool == 'builtin.lasso_hide'"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_hide_show_lasso_gesture.use_smooth_stroke",
+          "when": "tool == 'builtin.lasso_hide'"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_hide_show_lasso_gesture.smooth_stroke_radius",
+          "text": "Radius",
+          "slider": true,
+          "when": "tool == 'builtin.lasso_hide'",
+          "active": "tool_op:PAINT_OT_hide_show_lasso_gesture.use_smooth_stroke"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_hide_show_lasso_gesture.smooth_stroke_factor",
+          "text": "Factor",
+          "slider": true,
+          "when": "tool == 'builtin.lasso_hide'",
+          "active": "tool_op:PAINT_OT_hide_show_lasso_gesture.use_smooth_stroke"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_hide_show_line_gesture.use_limit_to_segment",
+          "when": "tool == 'builtin.line_hide'"
+        },
+        {
+          "prop": "tool_op:PAINT_OT_hide_show_polyline_gesture.area",
+          "when": "tool == 'builtin.polyline_hide'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_face_set_box_gesture.use_front_faces_only",
+          "when": "tool == 'builtin.box_face_set'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_face_set_lasso_gesture.use_front_faces_only",
+          "when": "tool == 'builtin.lasso_face_set'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_face_set_lasso_gesture.use_smooth_stroke",
+          "when": "tool == 'builtin.lasso_face_set'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_face_set_lasso_gesture.smooth_stroke_radius",
+          "text": "Radius",
+          "slider": true,
+          "when": "tool == 'builtin.lasso_face_set'",
+          "active": "tool_op:SCULPT_OT_face_set_lasso_gesture.use_smooth_stroke"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_face_set_lasso_gesture.smooth_stroke_factor",
+          "text": "Factor",
+          "slider": true,
+          "when": "tool == 'builtin.lasso_face_set'",
+          "active": "tool_op:SCULPT_OT_face_set_lasso_gesture.use_smooth_stroke"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_face_set_line_gesture.use_front_faces_only",
+          "when": "tool == 'builtin.line_face_set'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_face_set_line_gesture.use_limit_to_segment",
+          "when": "tool == 'builtin.line_face_set'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_face_set_polyline_gesture.use_front_faces_only",
+          "when": "tool == 'builtin.polyline_face_set'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_box_gesture.trim_solver",
+          "when": "tool == 'builtin.box_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_box_gesture.trim_mode",
+          "when": "tool == 'builtin.box_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_box_gesture.trim_orientation",
+          "when": "tool == 'builtin.box_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_box_gesture.trim_extrude_mode",
+          "when": "tool == 'builtin.box_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_box_gesture.use_cursor_depth",
+          "when": "tool == 'builtin.box_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_lasso_gesture.trim_solver",
+          "when": "tool == 'builtin.lasso_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_lasso_gesture.trim_mode",
+          "when": "tool == 'builtin.lasso_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_lasso_gesture.trim_orientation",
+          "when": "tool == 'builtin.lasso_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_lasso_gesture.trim_extrude_mode",
+          "when": "tool == 'builtin.lasso_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_lasso_gesture.use_cursor_depth",
+          "when": "tool == 'builtin.lasso_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_lasso_gesture.use_smooth_stroke",
+          "when": "tool == 'builtin.lasso_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_lasso_gesture.smooth_stroke_radius",
+          "text": "Radius",
+          "slider": true,
+          "when": "tool == 'builtin.lasso_trim'",
+          "active": "tool_op:SCULPT_OT_trim_lasso_gesture.use_smooth_stroke"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_lasso_gesture.smooth_stroke_factor",
+          "text": "Factor",
+          "slider": true,
+          "when": "tool == 'builtin.lasso_trim'",
+          "active": "tool_op:SCULPT_OT_trim_lasso_gesture.use_smooth_stroke"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_line_gesture.trim_solver",
+          "when": "tool == 'builtin.line_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_line_gesture.trim_orientation",
+          "when": "tool == 'builtin.line_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_line_gesture.trim_extrude_mode",
+          "when": "tool == 'builtin.line_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_line_gesture.use_cursor_depth",
+          "when": "tool == 'builtin.line_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_line_gesture.use_limit_to_segment",
+          "when": "tool == 'builtin.line_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_polyline_gesture.trim_solver",
+          "when": "tool == 'builtin.polyline_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_polyline_gesture.trim_mode",
+          "when": "tool == 'builtin.polyline_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_polyline_gesture.trim_orientation",
+          "when": "tool == 'builtin.polyline_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_polyline_gesture.trim_extrude_mode",
+          "when": "tool == 'builtin.polyline_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_trim_polyline_gesture.use_cursor_depth",
+          "when": "tool == 'builtin.polyline_trim'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_project_line_gesture.use_limit_to_segment",
+          "when": "tool == 'builtin.line_project'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mesh_filter.type",
+          "when": "tool == 'builtin.mesh_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mesh_filter.strength",
+          "when": "tool == 'builtin.mesh_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mesh_filter.deform_axis",
+          "expand": true,
+          "when": "tool == 'builtin.mesh_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mesh_filter.orientation",
+          "when": "tool == 'builtin.mesh_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mesh_filter.surface_smooth_shape_preservation",
+          "when": "tool == 'builtin.mesh_filter' and tool_op:SCULPT_OT_mesh_filter.type == 'SURFACE_SMOOTH'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mesh_filter.surface_smooth_current_vertex",
+          "when": "tool == 'builtin.mesh_filter' and tool_op:SCULPT_OT_mesh_filter.type == 'SURFACE_SMOOTH'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mesh_filter.sharpen_smooth_ratio",
+          "when": "tool == 'builtin.mesh_filter' and tool_op:SCULPT_OT_mesh_filter.type == 'SHARPEN'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mesh_filter.sharpen_intensify_detail_strength",
+          "when": "tool == 'builtin.mesh_filter' and tool_op:SCULPT_OT_mesh_filter.type == 'SHARPEN'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mesh_filter.sharpen_curvature_smooth_iterations",
+          "when": "tool == 'builtin.mesh_filter' and tool_op:SCULPT_OT_mesh_filter.type == 'SHARPEN'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_cloth_filter.type",
+          "when": "tool == 'builtin.cloth_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_cloth_filter.strength",
+          "when": "tool == 'builtin.cloth_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_cloth_filter.force_axis",
+          "expand": true,
+          "when": "tool == 'builtin.cloth_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_cloth_filter.orientation",
+          "when": "tool == 'builtin.cloth_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_cloth_filter.cloth_mass",
+          "when": "tool == 'builtin.cloth_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_cloth_filter.cloth_damping",
+          "when": "tool == 'builtin.cloth_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_cloth_filter.use_face_sets",
+          "when": "tool == 'builtin.cloth_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_cloth_filter.use_collisions",
+          "when": "tool == 'builtin.cloth_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_color_filter.type",
+          "when": "tool == 'builtin.color_filter'"
+        },
+        {
+          "prop": "sculpt.unified_paint_settings.color",
+          "text": "-",
+          "when": "tool == 'builtin.color_filter' and tool_op:SCULPT_OT_color_filter.type == 'FILL' and sculpt"
+        },
+        {
+          "prop": "sculpt.unified_paint_settings.secondary_color",
+          "text": "-",
+          "when": "tool == 'builtin.color_filter' and tool_op:SCULPT_OT_color_filter.type == 'FILL' and sculpt"
+        },
+        {
+          "operator": "paint.brush_colors_flip",
+          "icon": "FILE_REFRESH",
+          "when": "tool == 'builtin.color_filter' and tool_op:SCULPT_OT_color_filter.type == 'FILL' and sculpt"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_color_filter.strength",
+          "when": "tool == 'builtin.color_filter'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_face_set_edit.mode",
+          "when": "tool == 'builtin.face_set_edit'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_face_set_edit.modify_hidden",
+          "when": "tool == 'builtin.face_set_edit'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mask_by_color.threshold",
+          "when": "tool == 'builtin.mask_by_color'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mask_by_color.contiguous",
+          "when": "tool == 'builtin.mask_by_color'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mask_by_color.invert",
+          "when": "tool == 'builtin.mask_by_color'"
+        },
+        {
+          "prop": "tool_op:SCULPT_OT_mask_by_color.preserve_previous_mask",
+          "when": "tool == 'builtin.mask_by_color'"
+        },
+        {
+          "label": "Gizmos:",
+          "when": "tool == 'builtin.transform'"
+        },
+        {
+          "prop": "tool_gizmo:VIEW3D_GGT_xform_gizmo.drag_action",
+          "when": "tool == 'builtin.transform' and workspace_tool_type != 'FALLBACK'"
+        },
+        {
+          "prop": "sculpt.transform_mode",
+          "when": "tool in {'builtin.move', 'builtin.rotate', 'builtin.scale', 'builtin.transform'}"
+        },
+        {
+          "prop": "scene.transform_orientation_slots[1].type",
+          "when": "tool in {'builtin.move', 'builtin.transform'}"
+        },
+        {
+          "prop": "scene.transform_orientation_slots[2].type",
+          "when": "tool == 'builtin.rotate'"
+        },
+        {
+          "prop": "scene.transform_orientation_slots[3].type",
+          "when": "tool == 'builtin.scale'"
+        },
+        {
+          "prop": "plane_depth",
+          "text": "Depth",
+          "when": "tool in {'builtin.primitive_cube_add', 'builtin.primitive_cone_add', 'builtin.primitive_cylinder_add', 'builtin.primitive_uv_sphere_add', 'builtin.primitive_quad_sphere_add', 'builtin.primitive_ico_sphere_add'}"
+        },
+        {
+          "prop": "plane_orientation",
+          "text": "Orientation",
+          "when": "tool in {'builtin.primitive_cube_add', 'builtin.primitive_cone_add', 'builtin.primitive_cylinder_add', 'builtin.primitive_uv_sphere_add', 'builtin.primitive_quad_sphere_add', 'builtin.primitive_ico_sphere_add'}"
+        },
+        {
+          "prop": "snap_elements_tool",
+          "when": "tool in {'builtin.primitive_cube_add', 'builtin.primitive_cone_add', 'builtin.primitive_cylinder_add', 'builtin.primitive_uv_sphere_add', 'builtin.primitive_quad_sphere_add', 'builtin.primitive_ico_sphere_add'}"
+        },
+        {
+          "prop": "plane_axis",
+          "expand": true,
+          "when": "tool in {'builtin.primitive_cube_add', 'builtin.primitive_cone_add', 'builtin.primitive_cylinder_add', 'builtin.primitive_uv_sphere_add', 'builtin.primitive_quad_sphere_add', 'builtin.primitive_ico_sphere_add'}"
+        },
+        {
+          "prop": "plane_axis_auto",
+          "when": "tool in {'builtin.primitive_cube_add', 'builtin.primitive_cone_add', 'builtin.primitive_cylinder_add', 'builtin.primitive_uv_sphere_add', 'builtin.primitive_quad_sphere_add', 'builtin.primitive_ico_sphere_add'}"
+        },
+        {
+          "label": "Base",
+          "when": "tool in {'builtin.primitive_cube_add', 'builtin.primitive_cone_add', 'builtin.primitive_cylinder_add', 'builtin.primitive_uv_sphere_add', 'builtin.primitive_quad_sphere_add', 'builtin.primitive_ico_sphere_add'}"
+        },
+        {
+          "prop": "tool_op:VIEW3D_OT_interactive_add.plane_origin_base",
+          "expand": true,
+          "when": "tool in {'builtin.primitive_cube_add', 'builtin.primitive_cone_add', 'builtin.primitive_cylinder_add', 'builtin.primitive_uv_sphere_add', 'builtin.primitive_quad_sphere_add', 'builtin.primitive_ico_sphere_add'}"
+        },
+        {
+          "prop": "tool_op:VIEW3D_OT_interactive_add.plane_aspect_base",
+          "expand": true,
+          "when": "tool in {'builtin.primitive_cube_add', 'builtin.primitive_cone_add', 'builtin.primitive_cylinder_add', 'builtin.primitive_uv_sphere_add', 'builtin.primitive_quad_sphere_add', 'builtin.primitive_ico_sphere_add'}"
+        },
+        {
+          "label": "Height",
+          "when": "tool in {'builtin.primitive_cube_add', 'builtin.primitive_cone_add', 'builtin.primitive_cylinder_add', 'builtin.primitive_uv_sphere_add', 'builtin.primitive_quad_sphere_add', 'builtin.primitive_ico_sphere_add'}"
+        },
+        {
+          "prop": "tool_op:VIEW3D_OT_interactive_add.plane_origin_depth",
+          "expand": true,
+          "when": "tool in {'builtin.primitive_cube_add', 'builtin.primitive_cone_add', 'builtin.primitive_cylinder_add', 'builtin.primitive_uv_sphere_add', 'builtin.primitive_quad_sphere_add', 'builtin.primitive_ico_sphere_add'}"
+        },
+        {
+          "prop": "tool_op:VIEW3D_OT_interactive_add.plane_aspect_depth",
+          "expand": true,
+          "when": "tool in {'builtin.primitive_cube_add', 'builtin.primitive_cone_add', 'builtin.primitive_cylinder_add', 'builtin.primitive_uv_sphere_add', 'builtin.primitive_quad_sphere_add', 'builtin.primitive_ico_sphere_add'}"
+        },
+        {
+          "prop": "tool_op:MESH_OT_primitive_cone_add.vertices",
+          "when": "tool == 'builtin.primitive_cone_add'"
+        },
+        {
+          "prop": "tool_op:MESH_OT_primitive_cone_add.end_fill_type",
+          "when": "tool == 'builtin.primitive_cone_add'"
+        },
+        {
+          "prop": "tool_op:MESH_OT_primitive_cylinder_add.vertices",
+          "when": "tool == 'builtin.primitive_cylinder_add'"
+        },
+        {
+          "prop": "tool_op:MESH_OT_primitive_cylinder_add.end_fill_type",
+          "when": "tool == 'builtin.primitive_cylinder_add'"
+        },
+        {
+          "prop": "tool_op:MESH_OT_primitive_uv_sphere_add.segments",
+          "when": "tool == 'builtin.primitive_uv_sphere_add'"
+        },
+        {
+          "prop": "tool_op:MESH_OT_primitive_uv_sphere_add.ring_count",
+          "when": "tool == 'builtin.primitive_uv_sphere_add'"
+        },
+        {
+          "prop": "tool_op:MESH_OT_primitive_quad_sphere_add.segments",
+          "when": "tool == 'builtin.primitive_quad_sphere_add'"
+        },
+        {
+          "prop": "tool_op:MESH_OT_primitive_quad_sphere_add.method",
+          "when": "tool == 'builtin.primitive_quad_sphere_add'"
+        },
+        {
+          "prop": "tool_op:MESH_OT_primitive_ico_sphere_add.subdivisions",
+          "when": "tool == 'builtin.primitive_ico_sphere_add'"
+        }
+      ],
+      "children": [
+        {
+          "id": "VIEW3D_PT_active_tool_duplicate_annotation",
+          "title": "",
+          "hide_header": true,
+          "data": "py:C.active_annotation_layer",
+          "data_type": "AnnotationLayer",
+          "from": "space_toolsystem_toolbar.py:188",
+          "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'}",
+          "rows": [
+            {
+              "prop": "color",
+              "text": "Annotation"
+            },
+            {
+              "prop": "scene.annotation.layers.active_note",
+              "text": "-"
+            }
+          ]
+        },
+        {
+          "id": "VIEW3D_PT_active_tool_duplicate_rest",
+          "title": "",
+          "hide_header": true,
+          "rows": [
+            {
+              "prop": "annotation_stroke_placement_view3d",
+              "text": "Placement",
+              "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'}"
+            },
+            {
+              "prop": "use_annotation_stroke_endpoints",
+              "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'} and annotation_stroke_placement_view3d == 'SURFACE'"
+            },
+            {
+              "prop": "use_annotation_project_only_selected",
+              "when": "tool in {'builtin.annotate', 'builtin.annotate_line', 'builtin.annotate_polygon'} and annotation_stroke_placement_view3d == 'SURFACE'"
+            },
+            {
+              "prop": "tool_op:GPENCIL_OT_annotate.arrowstyle_start",
+              "text": "Style Start",
+              "when": "tool == 'builtin.annotate_line'"
+            },
+            {
+              "prop": "tool_op:GPENCIL_OT_annotate.arrowstyle_end",
+              "text": "End",
+              "when": "tool == 'builtin.annotate_line'"
+            },
+            {
+              "prop": "tool_op:GPENCIL_OT_annotate.use_stabilizer",
+              "text": "Stabilize Stroke",
+              "when": "tool == 'builtin.annotate'"
+            },
+            {
+              "prop": "tool_op:GPENCIL_OT_annotate.stabilizer_radius",
+              "text": "Radius",
+              "slider": true,
+              "when": "tool == 'builtin.annotate'",
+              "active": "tool_op:GPENCIL_OT_annotate.use_stabilizer"
+            },
+            {
+              "prop": "tool_op:GPENCIL_OT_annotate.stabilizer_factor",
+              "text": "Factor",
+              "slider": true,
+              "when": "tool == 'builtin.annotate'",
+              "active": "tool_op:GPENCIL_OT_annotate.use_stabilizer"
+            },
+            {
+              "prop": "preferences.edit.grease_pencil_eraser_radius",
+              "text": "Radius",
+              "when": "tool == 'builtin.annotate_eraser'"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "VIEW3D_PT_sculpt_dyntopo",
+      "title": "Dyntopo",
+      "closed": true,
+      "data": "scene.tool_settings.sculpt",
+      "when": "object.mode == 'SCULPT' and scene.tool_settings.sculpt",
+      "header_prop": "object.use_dynamic_topology_sculpting",
+      "header_operator": "sculpt.dynamic_topology_toggle",
+      "rows": [
+        {
+          "prop": "constant_detail_resolution",
+          "when": "detail_type_method in {'CONSTANT', 'MANUAL'}",
+          "active": "object.use_dynamic_topology_sculpting and ((brush and brush.sculpt_capabilities.has_dyntopo) or detail_type_method == 'MANUAL')"
+        },
+        {
+          "operator": "sculpt.sample_detail_size",
+          "icon": "EYEDROPPER",
+          "props": {
+            "mode": "DYNTOPO"
+          },
+          "when": "detail_type_method in {'CONSTANT', 'MANUAL'}",
+          "active": "object.use_dynamic_topology_sculpting and ((brush and brush.sculpt_capabilities.has_dyntopo) or detail_type_method == 'MANUAL')"
+        },
+        {
+          "prop": "detail_percent",
+          "when": "detail_type_method == 'BRUSH'",
+          "active": "object.use_dynamic_topology_sculpting and ((brush and brush.sculpt_capabilities.has_dyntopo) or detail_type_method == 'MANUAL')"
+        },
+        {
+          "prop": "detail_size",
+          "when": "detail_type_method not in {'CONSTANT', 'MANUAL', 'BRUSH'}",
+          "active": "object.use_dynamic_topology_sculpting and ((brush and brush.sculpt_capabilities.has_dyntopo) or detail_type_method == 'MANUAL')"
+        },
+        {
+          "prop": "detail_refine_method",
+          "text": "Refine Method",
+          "active": "object.use_dynamic_topology_sculpting and ((brush and brush.sculpt_capabilities.has_dyntopo) or detail_type_method == 'MANUAL')"
+        },
+        {
+          "prop": "detail_type_method",
+          "text": "Detailing",
+          "active": "object.use_dynamic_topology_sculpting and ((brush and brush.sculpt_capabilities.has_dyntopo) or detail_type_method == 'MANUAL')"
+        },
+        {
+          "operator": "sculpt.detail_flood_fill",
+          "when": "detail_type_method in {'CONSTANT', 'MANUAL'}",
+          "active": "object.use_dynamic_topology_sculpting"
+        }
+      ]
+    },
+    {
+      "id": "VIEW3D_PT_sculpt_voxel_remesh",
+      "title": "Remesh",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.mode == 'SCULPT' and scene.tool_settings.sculpt",
+      "rows": [
+        {
+          "prop": "remesh_voxel_size"
+        },
+        {
+          "operator": "sculpt.sample_detail_size",
+          "icon": "EYEDROPPER",
+          "props": {
+            "mode": "VOXEL"
+          }
+        },
+        {
+          "prop": "remesh_voxel_adaptivity"
+        },
+        {
+          "prop": "use_remesh_fix_poles"
+        },
+        {
+          "prop": "use_remesh_preserve_volume",
+          "text": "Volume",
+          "heading": "Preserve"
+        },
+        {
+          "prop": "use_remesh_preserve_attributes",
+          "text": "Attributes"
+        },
+        {
+          "operator": "object.voxel_remesh",
+          "text": "Remesh"
+        }
+      ]
+    },
+    {
+      "id": "VIEW3D_PT_sculpt_symmetry",
+      "title": "Symmetry",
+      "closed": true,
+      "data": "scene.tool_settings.sculpt",
+      "when": "object.mode == 'SCULPT' and scene.tool_settings.sculpt",
+      "rows": [
+        {
+          "prop": "object.data.use_mirror_x",
+          "with": [
+            "object.data.use_mirror_y",
+            "object.data.use_mirror_z"
+          ],
+          "labels": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "text": "Mirror"
+        },
+        {
+          "prop": "lock_x",
+          "with": [
+            "lock_y",
+            "lock_z"
+          ],
+          "labels": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "text": "Lock"
+        },
+        {
+          "prop": "tile_x",
+          "with": [
+            "tile_y",
+            "tile_z"
+          ],
+          "labels": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "text": "Tiling"
+        },
+        {
+          "prop": "use_symmetry_feather",
+          "text": "Feather"
+        },
+        {
+          "prop": "object.data.radial_symmetry",
+          "text": "Radial"
+        },
+        {
+          "prop": "tile_offset",
+          "text": "Tile Offset"
+        },
+        {
+          "separator": true
+        },
+        {
+          "label": "Symmetrize"
+        },
+        {
+          "prop": "symmetrize_direction"
+        },
+        {
+          "operator": "sculpt.symmetrize"
+        }
+      ]
+    },
+    {
+      "id": "VIEW3D_PT_sculpt_options",
+      "title": "Options",
+      "closed": true,
+      "data": "scene.tool_settings.sculpt",
+      "when": "object.mode == 'SCULPT' and scene.tool_settings.sculpt",
+      "rows": [
+        {
+          "prop": "scene.tool_settings.use_transform_data_pivot",
+          "text": "Pivot",
+          "heading": "Transform Only"
+        },
+        {
+          "separator": true
+        },
+        {
+          "prop": "show_low_resolution",
+          "heading": "Display"
+        },
+        {
+          "prop": "use_sculpt_delay_updates"
+        },
+        {
+          "prop": "use_deform_only"
+        }
+      ],
+      "children": [
+        {
+          "id": "VIEW3D_PT_sculpt_options_gravity",
+          "title": "Gravity",
+          "closed": false,
+          "when": "object.mode == 'SCULPT' and scene.tool_settings.sculpt and scene.tool_settings.sculpt.brush",
+          "rows": [
+            {
+              "prop": "gravity",
+              "text": "Factor",
+              "slider": true,
+              "active": "brush.sculpt_capabilities.has_gravity"
+            },
+            {
+              "prop": "gravity_object",
+              "active": "brush.sculpt_capabilities.has_gravity"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "WORKSPACE_PT_main",
+      "title": "Workspace",
+      "closed": true,
+      "data": "workspace",
+      "rows": [
+        {
+          "prop": "use_pin_scene"
+        },
+        {
+          "prop": "object_mode",
+          "text": "Mode"
+        },
+        {
+          "prop": "sequencer_scene"
+        },
+        {
+          "prop": "use_scene_time_sync"
+        }
+      ],
+      "children": [
+        {
+          "id": "WORKSPACE_PT_addons",
+          "title": "Filter Add-ons",
+          "closed": false,
+          "header_prop": "use_filter_by_owner",
+          "rows": []
+        },
+        {
+          "id": "WORKSPACE_PT_custom_props",
+          "title": "Custom Properties",
+          "closed": true,
+          "when": "workspace",
+          "rows": [
+            {
+              "operator": "wm.properties_add",
+              "text": "New",
+              "icon": "ADD",
+              "props": {
+                "data_path": "workspace"
+              }
+            },
+            {
+              "auto": "custom"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

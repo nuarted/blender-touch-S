@@ -1,0 +1,36 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_field_to_list.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeFieldToList_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [],
+      "children": [
+        {
+          "id": "field_to_list_items",
+          "title": "Items",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "list": "list_items",
+              "text": "-",
+              "active": "active_index",
+              "add": "node.field_to_list_item_add",
+              "remove": "node.field_to_list_item_remove",
+              "move": "node.field_to_list_item_move",
+              "move_prop": "direction"
+            },
+            {
+              "prop": "active_item.socket_type",
+              "when": "active_item"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -25,6 +25,7 @@ using namespace mem_guarded::internal;
 /* NOTE: Keep in sync with MEM_use_lockfree_allocator(). */
 
 size_t (*MEM_allocN_len)(const void *vmemh) = MEM_lockfree_allocN_len;
+void (*MEM_free_watch_hook)(const void *vmemh) = nullptr;
 void (*mem_guarded::internal::mem_freeN_ex)(void *vmemh,
                                             DestructorType destructor_type) = MEM_lockfree_freeN;
 void *(*mem_guarded::internal::mem_dupallocN)(const void *vmemh) = MEM_lockfree_dupallocN;

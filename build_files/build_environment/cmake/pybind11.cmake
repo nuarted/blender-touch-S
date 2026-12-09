@@ -7,6 +7,12 @@ set(PYBIND11_EXTRA_ARGS
   -DPYTHON_EXECUTABLE=${PYTHON_BINARY}
 )
 
+if(WITH_APPLE_CROSSPLATFORM)
+  # Header-only install; the host Python can't provide iOS development files.
+  # Consumers locate the iOS Python themselves.
+  list(APPEND PYBIND11_EXTRA_ARGS -DPYBIND11_NOPYTHON=ON)
+endif()
+
 ExternalProject_Add(external_pybind11
   URL file://${PACKAGE_DIR}/${PYBIND11_FILE}
   DOWNLOAD_DIR ${DOWNLOAD_DIR}

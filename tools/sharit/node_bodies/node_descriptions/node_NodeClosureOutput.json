@@ -1,0 +1,44 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_closure.cc (the zone's shared node_layout_ex, on the output node itself)",
+  "sections": [
+    {
+      "id": "NodeClosureOutput_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "operator": "node.sockets_sync",
+          "text": "Sync",
+          "icon": "FILE_REFRESH"
+        },
+        {
+          "prop": "define_signature"
+        }
+      ],
+      "children": [
+        {
+          "id": "output_items",
+          "title": "Output Items",
+          "data": "node",
+          "rows": [
+            {
+              "list": "output_items",
+              "text": "-",
+              "active": "active_output_index",
+              "add": "node.closure_output_item_add",
+              "remove": "node.closure_output_item_remove",
+              "move": "node.closure_output_item_move",
+              "move_prop": "direction"
+            }
+          ],
+          "closed": false
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "active item settings (socket_type, structure_type as Shape): the items have no active_item pointer in RNA, only an index"
+  ]
+}

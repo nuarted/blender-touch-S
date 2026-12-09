@@ -4933,4 +4933,16 @@ void EDBM_mesh_knife(ViewContext *vc,
 
 /** \} */
 
+/* -=S=- hook (12-06, the master's word): whether the knife is drawing a cut line now (its
+ * `MODE_DRAGGING`), so the Apple Pencil's squeeze can end the line then, and confirm otherwise
+ * (`wm_ios_native_ui.cc`). */
+bool EDBM_knife_is_drawing_cut(const wmOperator *op)
+{
+  if (op == nullptr || op->type == nullptr || !STREQ(op->type->idname, "MESH_OT_knife_tool")) {
+    return false;
+  }
+  const KnifeTool_OpData *kcd = static_cast<const KnifeTool_OpData *>(op->customdata);
+  return kcd != nullptr && kcd->mode == MODE_DRAGGING;
+}
+
 }  // namespace blender

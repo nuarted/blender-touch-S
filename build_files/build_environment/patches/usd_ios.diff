@@ -1,0 +1,147 @@
+diff -ruN a/cmake/defaults/Packages.cmake b/cmake/defaults/Packages.cmake
+--- a/cmake/defaults/Packages.cmake	2026-11-14 17:27:14
++++ b/cmake/defaults/Packages.cmake	2026-11-14 17:27:14
+@@ -315,7 +315,7 @@
+ endif()
+ 
+ if (PXR_ENABLE_MATERIALX_SUPPORT)
+-    find_package(MaterialX REQUIRED)
++    find_package(MaterialX)
+     add_definitions(-DPXR_MATERIALX_SUPPORT_ENABLED)
+ endif()
+ 
+diff -ruN a/cmake/macros/Private.cmake b/cmake/macros/Private.cmake
+--- a/cmake/macros/Private.cmake	2026-11-14 17:27:13
++++ b/cmake/macros/Private.cmake	2026-11-14 17:27:14
+@@ -976,7 +976,7 @@
+         return()
+     endif()
+ 
+-    if (WIN32 AND PXR_USE_DEBUG_PYTHON)
++    if (WIN32 AND PXR_USE_DEBUG_PYTHON AND NOT "${CMAKE_DEBUG_POSTFIX}" STREQUAL "_d")
+         # On Windows when compiling with debug python the library must be named with _d.
+         set(LIBRARY_NAME "_${NAME}_d")
+     else()
+diff -ruN a/pxr/base/arch/pch.h b/pxr/base/arch/pch.h
+--- a/pxr/base/arch/pch.h	2026-11-14 17:27:13
++++ b/pxr/base/arch/pch.h	2026-11-14 17:27:14
+@@ -15,7 +15,11 @@
+ #include <execinfo.h>
+ #include <glob.h>
+ #include <limits.h>
+-#include <sys/malloc.h>
++#if defined(ARCH_OS_IOS)
++#   include <stdlib.h>
++#else
++#   include <sys/malloc.h>
++#endif
+ #include <sys/mount.h>
+ #include <sys/param.h>
+ #include <sys/ptrace.h>
+diff -ruN a/pxr/imaging/hdMtlx/CMakeLists.txt b/pxr/imaging/hdMtlx/CMakeLists.txt
+--- a/pxr/imaging/hdMtlx/CMakeLists.txt	2026-11-14 17:27:14
++++ b/pxr/imaging/hdMtlx/CMakeLists.txt	2026-11-14 17:27:24
+@@ -11,8 +11,7 @@
+         trace
+         usdMtlx
+         vt
+-        MaterialXCore
+-        MaterialXFormat
++        # iOS builds MaterialX as a monolithic library, linked through usdMtlx.
+ 
+     PUBLIC_CLASSES
+         hdMtlx
+diff -ruN a/pxr/imaging/hdSt/CMakeLists.txt b/pxr/imaging/hdSt/CMakeLists.txt
+--- a/pxr/imaging/hdSt/CMakeLists.txt	2026-11-14 17:27:14
++++ b/pxr/imaging/hdSt/CMakeLists.txt	2026-11-14 17:27:24
+@@ -14,17 +14,12 @@
+ set(optionalPublicClasses "")
+ set(optionalPrivateClasses "")
+ if (${PXR_ENABLE_MATERIALX_SUPPORT})
++    # iOS builds MaterialX as a single monolithic library (linked via hdMtlx/usdMtlx).
+     list(APPEND optionalLibs
+-        MaterialXGenShader
+-        MaterialXRender
+-        MaterialXCore
+-        MaterialXFormat
+-        MaterialXGenGlsl
+         hdMtlx
+     )
+     if (PXR_ENABLE_METAL_SUPPORT)
+         list(APPEND optionalLibs
+-            MaterialXGenMsl
+         )
+     endif()
+     list(APPEND optionalPrivateClasses
+diff -ruN a/pxr/imaging/hioOpenVDB/CMakeLists.txt b/pxr/imaging/hioOpenVDB/CMakeLists.txt
+--- a/pxr/imaging/hioOpenVDB/CMakeLists.txt	2026-11-14 17:27:13
++++ b/pxr/imaging/hioOpenVDB/CMakeLists.txt	2026-11-14 17:27:14
+@@ -20,6 +20,12 @@
+     LIST(APPEND __VDB_IMATH_LIBS ${OPENEXR_Half_LIBRARY})
+ endif()
+ 
++if (WIN32)
++    # OpenVDB uses constants from <cmath> that aren't available on
++    # Windows unless this is defined.
++    add_definitions(-D_USE_MATH_DEFINES)
++endif()
++
+ pxr_library(hioOpenVDB
+     LIBRARIES
+         ar
+diff -ruN a/pxr/usd/usdMtlx/CMakeLists.txt b/pxr/usd/usdMtlx/CMakeLists.txt
+--- a/pxr/usd/usdMtlx/CMakeLists.txt	2026-11-14 17:27:14
++++ b/pxr/usd/usdMtlx/CMakeLists.txt	2026-11-14 17:27:14
+@@ -39,6 +39,7 @@
+ 
+ endif()
+ 
++# Remove MaterialXCore and MaterialXFormat from iOS builds as we build a monolithic MaterialX
+ pxr_library(usdMtlx
+     INCLUDE_SCHEMA_FILES
+ 
+@@ -54,8 +55,7 @@
+         usdShade
+         usdUI
+         usdUtils
+-        MaterialXCore
+-        MaterialXFormat
++        MaterialX
+ 
+     CPPFILES
+         discovery.cpp
+diff -ruN a/pxr/usdImaging/CMakeLists.txt b/pxr/usdImaging/CMakeLists.txt
+--- a/pxr/usdImaging/CMakeLists.txt	2026-11-14 17:27:13
++++ b/pxr/usdImaging/CMakeLists.txt	2026-11-14 17:27:14
+@@ -8,7 +8,7 @@
+     usdIrImaging
+     usdAppUtils
+     usdviewq
+-    bin
++#    bin
+     plugin
+ )
+ 
+diff -ruN a/pxr/usdImaging/bin/usdBakeMtlx/CMakeLists.txt b/pxr/usdImaging/bin/usdBakeMtlx/CMakeLists.txt
+--- a/pxr/usdImaging/bin/usdBakeMtlx/CMakeLists.txt	2026-11-14 17:27:14
++++ b/pxr/usdImaging/bin/usdBakeMtlx/CMakeLists.txt	2026-11-14 17:27:14
+@@ -9,6 +9,8 @@
+     return()
+ endif()
+ 
++
++# Remove MaterialXCore and MaterialXFormat from iOS builds as we build a monolithic MaterialX
+ pxr_library(usdBakeMtlx
+     LIBRARIES
+         tf
+@@ -18,9 +20,7 @@
+         hd
+         hdMtlx
+         usdImaging
+-        MaterialXCore
+-        MaterialXFormat
+-        MaterialXRenderGlsl
++	MaterialX
+ 
+     PUBLIC_CLASSES
+         bakeMaterialX

@@ -53,6 +53,7 @@
 #include "GPU_material.hh"
 #include "GPU_pass.hh"
 #include "GPU_ray_tracing.hh"
+#include "GPU_sharit_free_check.hh"
 
 #include "DRW_gpu_wrapper.hh"
 
@@ -915,6 +916,7 @@ inline void PassBase<T>::draw(gpu::Batch *batch,
   }
   BLI_assert(batch);
   BLI_assert(shader_);
+  GPU_sharit_free_check_record(batch);
   draw_commands_buf_.append_draw(headers_,
                                  commands_,
                                  batch,
@@ -948,6 +950,7 @@ inline void PassBase<T>::draw_expand(gpu::Batch *batch,
     return;
   }
   BLI_assert(shader_);
+  GPU_sharit_free_check_record(batch);
   draw_commands_buf_.append_draw(headers_,
                                  commands_,
                                  batch,
@@ -996,6 +999,7 @@ inline void PassBase<T>::draw_indirect(gpu::Batch *batch,
                                        ResourceID res_id)
 {
   BLI_assert(shader_);
+  GPU_sharit_free_check_record(batch);
   create_command(Type::DrawIndirect).draw_indirect = {batch, &indirect_buffer, res_id};
 }
 
@@ -1112,6 +1116,7 @@ inline void PassBase<T>::state_stencil(uint8_t write_mask, uint8_t reference, ui
 template<class T> inline void PassBase<T>::shader_set(gpu::Shader *shader)
 {
   shader_ = shader;
+  GPU_sharit_free_check_record_ptr(shader);
   create_command(Type::ShaderBind).shader_bind = {shader};
 }
 
@@ -1312,6 +1317,7 @@ template<class T> inline void PassBase<T>::bind_image(const char *name, gpu::Tex
 template<class T> inline void PassBase<T>::bind_ssbo(int slot, gpu::StorageBuf *buffer)
 {
   BLI_assert(buffer != nullptr);
+  GPU_sharit_free_check_record_ptr(buffer);
   create_command(Type::ResourceBind).resource_bind = {slot, buffer};
 }
 

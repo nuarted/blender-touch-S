@@ -47,4 +47,10 @@ set(LIB
   PRIVATE bf::windowmanager
 )
 
+if(WITH_APPLE_CROSSPLATFORM)
+  list(APPEND LIB
+    bf_editor_sharit
+  )
+endif()
+
 blender_add_lib(bf_editor_space_api "${SRC}" "${INC}" "${INC_SYS}" "${LIB}")

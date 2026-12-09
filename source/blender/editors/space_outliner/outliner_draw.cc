@@ -3850,6 +3850,40 @@ static void outliner_update_viewable_area(ARegion *region,
  * Draw contents of Outliner editor.
  * \{ */
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT: Blender's own column buttons for the native Outliner (sharit_outliner.mm), built into
+ * `block` by the calls #draw_outliner makes: the restriction columns and the users column (View
+ * Layer, Scenes), the mode column. The caller makes the region's view cover the whole tree. */
+void outliner_columns_build(const bContext *C,
+                            ui::Block *block,
+                            ARegion *region,
+                            SpaceOutliner *space_outliner)
+{
+  TreeViewContext tvc;
+  outliner_viewcontext_init(C, &tvc);
+  if (ELEM(space_outliner->outlinevis, SO_VIEW_LAYER, SO_SCENES) &&
+      outliner_right_columns_width(space_outliner) > 0.0f)
+  {
+    RestrictPropertiesActive props_active;
+    memset(&props_active, 1, sizeof(RestrictPropertiesActive));
+    outliner_draw_restrictbuts(block,
+                               *tvc.bmain,
+                               tvc.scene,
+                               tvc.view_layer,
+                               region,
+                               space_outliner,
+                               &space_outliner->runtime->tree,
+                               props_active);
+    if (space_outliner->flag & SO_USERS_COLUMN) {
+      outliner_draw_userbuts(block, region, space_outliner);
+    }
+  }
+  if (outliner_shows_mode_column(*space_outliner)) {
+    outliner_draw_mode_column(block, tvc, space_outliner);
+  }
+}
+#endif
+
 void draw_outliner(const bContext *C, bool do_rebuild)
 {
   Main *mainvar = CTX_data_main(C);

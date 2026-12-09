@@ -6,6 +6,8 @@
  * \ingroup edsculpt
  */
 
+#include <atomic>
+
 #include "BLI_array_utils.hh"
 #include "BLI_enumerable_thread_specific.hh"
 #include "BLI_math_base.hh"
@@ -17,6 +19,7 @@
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
+#include "BKE_sharit_damage.hh"
 #include "BKE_subdiv_ccg.hh"
 
 #include "WM_api.hh"
@@ -29,6 +32,11 @@
 #include "sculpt_intern.hh"
 #include "sculpt_smooth.hh"
 #include "sculpt_undo.hh"
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "sculpt_filter_mask_sharit.hh"
+#  include "sculpt_gpu.hh"
+#endif
 
 #include "RNA_access.hh"
 #include "RNA_define.hh"
@@ -96,6 +104,18 @@ BLI_NOINLINE static void mask_decrease_contrast(const Span<float> src,
 
   mask::clamp_mask(dst);
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT (F6): #mask_increase_contrast's and #mask_decrease_contrast's gain and offset (the same
+ * expressions), for the GPU's steps. */
+static void contrast_gain_offset(const bool increase, float &r_gain, float &r_offset)
+{
+  const float contrast = increase ? 0.1f : -0.1f;
+  const float delta = contrast * 0.5f;
+  r_gain = increase ? math::rcp(1.0f - contrast) : 1.0f - contrast;
+  r_offset = r_gain * -delta;
+}
+#endif
 
 BLI_NOINLINE static void sharpen_masks(const Span<float> old_masks,
                                        const MutableSpan<float> new_mask)
@@ -348,7 +368,8 @@ static void apply_new_mask_grids(const Depsgraph &depsgraph,
                                  Object &object,
                                  const IndexMask &node_mask,
                                  const OffsetIndices<int> node_verts,
-                                 const Span<float> new_mask)
+                                 const Span<float> new_mask,
+                                 const bool average_grids = true)
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
@@ -358,6 +379,9 @@ static void apply_new_mask_grids(const Depsgraph &depsgraph,
   MutableSpan<float> masks = subdiv_ccg.masks;
 
   Array<bool> node_changed(node_mask.min_array_size(), false);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  std::atomic<int> verify_nodes = 0, verify_bad = 0;
+#endif
 
   node_mask.foreach_index(
       [&](const int i, const int pos) {
@@ -367,17 +391,58 @@ static void apply_new_mask_grids(const Depsgraph &depsgraph,
           return;
         }
         undo::push_node(depsgraph, object, &nodes[i], undo::Type::Mask);
+#ifdef WITH_APPLE_CROSSPLATFORM
+        /* SHARiT (F6): #scatter_data_grids and #bke::pbvh::node_update_mask_grids in one pass (the
+         * same copies, the same flags: from the values copied, before the grids are averaged). */
+        bool fully_masked = true;
+        bool fully_unmasked = true;
+        for (const int k : grids.index_range()) {
+          const Span<float> src = new_node_mask.slice(bke::ccg::grid_range(key, k));
+          MutableSpan<float> dst = masks.slice(bke::ccg::grid_range(key, grids[k]));
+          for (const int v : src.index_range()) {
+            const float mask = src[v];
+            dst[v] = mask;
+            fully_masked &= mask == 1.0f;
+            fully_unmasked &= mask <= 0.0f;
+          }
+        }
+        SET_FLAG_FROM_TEST(nodes[i].flag_, fully_masked, bke::pbvh::Node::FullyMasked);
+        SET_FLAG_FROM_TEST(nodes[i].flag_, fully_unmasked, bke::pbvh::Node::FullyUnmasked);
+        if (bke::pbvh::sculpt_debug_verify()) {
+          /* Self-check (`sculpt_verify_`): the stock copy check and flags agree. */
+          const bke::pbvh::Node::Flags fused = nodes[i].flag_;
+          bke::pbvh::node_update_mask_grids(key, masks, nodes[i]);
+          const bool same = mask_equals_array_grids(masks, key, grids, new_node_mask) &&
+                            fused == nodes[i].flag_;
+          verify_bad.fetch_add(same ? 0 : 1);
+          verify_nodes.fetch_add(1);
+        }
+#else
         scatter_data_grids(subdiv_ccg, new_node_mask, grids, masks);
         bke::pbvh::node_update_mask_grids(key, masks, nodes[i]);
+#endif
         node_changed[i] = true;
       },
       exec_mode::grain_size(1));
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (verify_nodes.load() > 0) {
+    char line[128];
+    snprintf(line,
+             sizeof(line),
+             "mask apply fused: %d nodes checked, %d differ",
+             verify_nodes.load(),
+             verify_bad.load());
+    bke::pbvh::sculpt_debug_log(line);
+  }
+#endif
   IndexMaskMemory memory;
   pbvh.tag_masks_changed(IndexMask::from_bools(node_changed, memory));
 
   /* New mask values need propagation across grid boundaries. */
-  BKE_subdiv_ccg_average_grids(subdiv_ccg);
+  if (average_grids) {
+    BKE_subdiv_ccg_average_grids(subdiv_ccg);
+  }
 }
 
 static void smooth_mask_grids(const SubdivCCG &subdiv_ccg,
@@ -775,6 +840,12 @@ static wmOperatorStatus sculpt_mask_filter_exec(bContext *C, wmOperator *op)
   threading::EnumerableThreadSpecific<FilterLocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (F6): Smooth, Sharpen, Grow and Shrink with the neighbors found once a run. */
+      if (sharit::filter_mesh(*depsgraph, ob, node_mask, int(filter_type), iterations)) {
+        break;
+      }
+#endif
       MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
       Mesh &mesh = *id_cast<Mesh *>(ob.data);
       const OffsetIndices<int> faces = mesh.faces();
@@ -902,9 +973,91 @@ static wmOperatorStatus sculpt_mask_filter_exec(bContext *C, wmOperator *op)
           BKE_subdiv_ccg_key_top_level(subdiv_ccg), nodes, node_mask, node_vert_offset_data);
       Array<float> new_masks(node_offsets.total_size());
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (F6): the grids of the nodes in `new_masks`' order, for the GPU's Smooth, Sharpen,
+       * Grow, Shrink and Contrast. */
+      Vector<int> slot_grids, slot_outs;
+      if (ELEM(filter_type,
+               FilterType::Smooth,
+               FilterType::Sharpen,
+               FilterType::Grow,
+               FilterType::Shrink,
+               FilterType::ContrastIncrease,
+               FilterType::ContrastDecrease))
+      {
+        const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+        node_mask.foreach_index([&](const int i, const int pos) {
+          const Span<int> grids = nodes[i].grids();
+          for (const int k : grids.index_range()) {
+            slot_grids.append(grids[k]);
+            slot_outs.append(int(node_offsets[pos].start()) + k * key.grid_area);
+          }
+        });
+      }
+      /* SHARiT (F6): Increase / Decrease Contrast. A step needs only each vertex's own mask, so
+       * the GPU makes all the run's iterations at once and they are applied once: the same masks,
+       * the same nodes changed (a mask only ever moves one way, so a node changed in some iteration
+       * exactly when its masks differ at the end), and no averaging, as the CPU path. */
+      if (ELEM(filter_type, FilterType::ContrastIncrease, FilterType::ContrastDecrease)) {
+        const bool increase = filter_type == FilterType::ContrastIncrease;
+        float gain, offset;
+        contrast_gain_offset(increase, gain, offset);
+        if (gpu_sculpt::grids_mask_contrast_steps(
+                subdiv_ccg, slot_grids, slot_outs, new_masks, gain, offset, iterations))
+        {
+          if (gpu_sculpt::grids_mask_smooth_verify()) {
+            /* Self-check: the CPU's steps from the same masks, compared, and applied. */
+            const Array<float> gpu_masks = new_masks;
+            node_mask.foreach_index(
+                [&](const int i, const int pos) {
+                  FilterLocalData &tls = all_tls.local();
+                  const MutableSpan<float> dst = new_masks.as_mutable_span().slice(
+                      node_offsets[pos]);
+                  tls.node_mask.resize(dst.size());
+                  const MutableSpan<float> src = tls.node_mask;
+                  gather_data_grids(subdiv_ccg, subdiv_ccg.masks.as_span(), nodes[i].grids(), src);
+                  for ([[maybe_unused]] const int iteration : IndexRange(iterations)) {
+                    if (increase) {
+                      mask_increase_contrast(src, dst);
+                    }
+                    else {
+                      mask_decrease_contrast(src, dst);
+                    }
+                    src.copy_from(dst);
+                  }
+                },
+                exec_mode::grain_size(1));
+            gpu_sculpt::grids_mask_smooth_compare(
+                gpu_masks, new_masks, increase ? "contrast increase" : "contrast decrease");
+          }
+          apply_new_mask_grids(*depsgraph, ob, node_mask, node_offsets, new_masks, false);
+          break;
+        }
+      }
+#endif
       for ([[maybe_unused]] const int iteration : IndexRange(iterations)) {
         switch (filter_type) {
           case FilterType::Smooth: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+            if (gpu_sculpt::grids_mask_smooth_step(subdiv_ccg, slot_grids, slot_outs, new_masks)) {
+              if (gpu_sculpt::grids_mask_smooth_verify()) {
+                /* Self-check: the CPU's from the same masks, compared, and applied. */
+                const Array<float> gpu_masks = new_masks;
+                node_mask.foreach_index(
+                    [&](const int i, const int pos) {
+                      FilterLocalData &tls = all_tls.local();
+                      smooth_mask_grids(subdiv_ccg,
+                                        nodes[i],
+                                        tls,
+                                        new_masks.as_mutable_span().slice(node_offsets[pos]));
+                    },
+                    exec_mode::grain_size(1));
+                gpu_sculpt::grids_mask_smooth_compare(gpu_masks, new_masks);
+              }
+              apply_new_mask_grids(*depsgraph, ob, node_mask, node_offsets, new_masks);
+              break;
+            }
+#endif
             node_mask.foreach_index(
                 [&](const int i, const int pos) {
                   FilterLocalData &tls = all_tls.local();
@@ -918,35 +1071,82 @@ static wmOperatorStatus sculpt_mask_filter_exec(bContext *C, wmOperator *op)
             break;
           }
           case FilterType::Sharpen: {
-            node_mask.foreach_index(
-                [&](const int i, const int pos) {
-                  FilterLocalData &tls = all_tls.local();
-                  sharpen_mask_grids(subdiv_ccg,
-                                     nodes[i],
-                                     tls,
-                                     new_masks.as_mutable_span().slice(node_offsets[pos]));
-                },
-                exec_mode::grain_size(1));
+            const auto cpu_step = [&]() {
+              node_mask.foreach_index(
+                  [&](const int i, const int pos) {
+                    FilterLocalData &tls = all_tls.local();
+                    sharpen_mask_grids(subdiv_ccg,
+                                       nodes[i],
+                                       tls,
+                                       new_masks.as_mutable_span().slice(node_offsets[pos]));
+                  },
+                  exec_mode::grain_size(1));
+            };
+#ifdef WITH_APPLE_CROSSPLATFORM
+            if (gpu_sculpt::grids_mask_filter_step(subdiv_ccg, slot_grids, slot_outs, new_masks, 1)) {
+              if (gpu_sculpt::grids_mask_smooth_verify()) {
+                /* Self-check: the CPU's from the same masks, compared, and applied. */
+                const Array<float> gpu_masks = new_masks;
+                cpu_step();
+                gpu_sculpt::grids_mask_smooth_compare(gpu_masks, new_masks, "sharpen");
+              }
+              apply_new_mask_grids(*depsgraph, ob, node_mask, node_offsets, new_masks);
+              break;
+            }
+#endif
+            cpu_step();
             apply_new_mask_grids(*depsgraph, ob, node_mask, node_offsets, new_masks);
             break;
           }
           case FilterType::Grow: {
-            node_mask.foreach_index(
-                [&](const int i, const int pos) {
-                  grow_mask_grids(
-                      subdiv_ccg, nodes[i], new_masks.as_mutable_span().slice(node_offsets[pos]));
-                },
-                exec_mode::grain_size(1));
+            const auto cpu_step = [&]() {
+              node_mask.foreach_index(
+                  [&](const int i, const int pos) {
+                    grow_mask_grids(subdiv_ccg,
+                                    nodes[i],
+                                    new_masks.as_mutable_span().slice(node_offsets[pos]));
+                  },
+                  exec_mode::grain_size(1));
+            };
+#ifdef WITH_APPLE_CROSSPLATFORM
+            if (gpu_sculpt::grids_mask_filter_step(subdiv_ccg, slot_grids, slot_outs, new_masks, 2)) {
+              if (gpu_sculpt::grids_mask_smooth_verify()) {
+                /* Self-check: the CPU's from the same masks, compared, and applied. */
+                const Array<float> gpu_masks = new_masks;
+                cpu_step();
+                gpu_sculpt::grids_mask_smooth_compare(gpu_masks, new_masks, "grow");
+              }
+              apply_new_mask_grids(*depsgraph, ob, node_mask, node_offsets, new_masks);
+              break;
+            }
+#endif
+            cpu_step();
             apply_new_mask_grids(*depsgraph, ob, node_mask, node_offsets, new_masks);
             break;
           }
           case FilterType::Shrink: {
-            node_mask.foreach_index(
-                [&](const int i, const int pos) {
-                  shrink_mask_grids(
-                      subdiv_ccg, nodes[i], new_masks.as_mutable_span().slice(node_offsets[pos]));
-                },
-                exec_mode::grain_size(1));
+            const auto cpu_step = [&]() {
+              node_mask.foreach_index(
+                  [&](const int i, const int pos) {
+                    shrink_mask_grids(subdiv_ccg,
+                                      nodes[i],
+                                      new_masks.as_mutable_span().slice(node_offsets[pos]));
+                  },
+                  exec_mode::grain_size(1));
+            };
+#ifdef WITH_APPLE_CROSSPLATFORM
+            if (gpu_sculpt::grids_mask_filter_step(subdiv_ccg, slot_grids, slot_outs, new_masks, 3)) {
+              if (gpu_sculpt::grids_mask_smooth_verify()) {
+                /* Self-check: the CPU's from the same masks, compared, and applied. */
+                const Array<float> gpu_masks = new_masks;
+                cpu_step();
+                gpu_sculpt::grids_mask_smooth_compare(gpu_masks, new_masks, "shrink");
+              }
+              apply_new_mask_grids(*depsgraph, ob, node_mask, node_offsets, new_masks);
+              break;
+            }
+#endif
+            cpu_step();
             apply_new_mask_grids(*depsgraph, ob, node_mask, node_offsets, new_masks);
             break;
           }
@@ -1078,6 +1278,8 @@ static wmOperatorStatus sculpt_mask_filter_exec(bContext *C, wmOperator *op)
   flush_update_done(C, ob, UpdateType::Mask);
 
   tag_update_overlays(C);
+  /* SHARiT (F3): Mask Filter changes the whole object. */
+  bke::sharit_damage::add_full(ob);
 
   return OPERATOR_FINISHED;
 }

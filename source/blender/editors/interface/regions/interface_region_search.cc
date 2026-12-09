@@ -43,6 +43,10 @@
 #include "BLF_api.hh"
 
 #include "GPU_state.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_popups.hh" /* SHARiT (Touch): search results in a native list. */
+#endif
+
 #include "interface_intern.hh"
 #include "interface_regions_intern.hh"
 
@@ -410,6 +414,49 @@ bool searchbox_inside(ARegion *region, const int xy[2])
 
   return BLI_rcti_isect_pt(&data->bbox, xy[0] - region->winrct.xmin, xy[1] - region->winrct.ymin);
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT (Touch): what a search box holds now, for a native list (the items' struct is private
+ * to this file), and the item a native list's pick makes active, as the pointer over a row does;
+ * Return then applies it through #searchbox_apply as always. */
+int searchbox_native_items(const ARegion *region,
+                           Vector<std::string> &r_names,
+                           Vector<int> &r_icons,
+                           Vector<int64_t> &r_but_flags,
+                           int *r_active,
+                           bool *r_more)
+{
+  const uiSearchboxData *data = static_cast<const uiSearchboxData *>(region->regiondata);
+  r_names.clear();
+  r_icons.clear();
+  r_but_flags.clear();
+  if (data == nullptr) {
+    return 0;
+  }
+  for (int i = 0; i < data->items.totitem; i++) {
+    const char *name = data->items.names[i];
+    r_names.append(name ? name + (data->items.name_prefix_offsets ?
+                                      data->items.name_prefix_offsets[i] :
+                                      0) :
+                          "");
+    r_icons.append(data->items.icons ? data->items.icons[i] : 0);
+    r_but_flags.append(data->items.but_flags ? data->items.but_flags[i] : 0);
+  }
+  *r_active = data->active;
+  *r_more = data->items.more != 0;
+  return data->items.totitem;
+}
+
+bool searchbox_native_set_active(ARegion *region, const int index)
+{
+  uiSearchboxData *data = static_cast<uiSearchboxData *>(region->regiondata);
+  if (data == nullptr || index < 0 || index >= data->items.totitem) {
+    return false;
+  }
+  data->active = index;
+  return true;
+}
+#endif
 
 bool searchbox_apply(Button *but, ARegion *region)
 {
@@ -1401,6 +1448,13 @@ static ARegion *searchbox_create_generic_ex(bContext *C,
   }
   else {
     data->items.maxitem = SEARCH_ITEMS;
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT (Touch): a native list shows the results and scrolls them itself, so the box holds
+     * more than the ten rows it draws (it isn't drawn then). 0: Blender's own count. */
+    if (const int native_items = ed::sharit::search_native_item_count(C)) {
+      data->items.maxitem = native_items;
+    }
+#endif
   }
   /* In case the button's string is dynamic, make sure there are buffers available. */
   data->items.maxstrlen = but->hardmax == 0 ? UI_MAX_NAME_STR : but->hardmax;

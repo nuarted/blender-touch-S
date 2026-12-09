@@ -6,6 +6,9 @@
  * \ingroup bli
  */
 
+#include <algorithm>
+#include <cfloat>
+
 #include "BLI_timer.hh"
 #include "BLI_listbase.hh"
 #include "BLI_time.hh"
@@ -115,6 +118,18 @@ static void remove_tagged_functions()
     }
     timed_func = next;
   }
+}
+
+double BLI_timer_next_due()
+{
+  /* SHARiT: the earliest `next_time` of the functions still registered. */
+  double next = DBL_MAX;
+  for (const TimedFunction &timed_func : GlobalTimer.funcs) {
+    if (!timed_func.tag_removal) {
+      next = std::min(next, timed_func.next_time);
+    }
+  }
+  return next;
 }
 
 void BLI_timer_execute()

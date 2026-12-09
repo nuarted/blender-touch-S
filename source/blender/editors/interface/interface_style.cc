@@ -25,6 +25,11 @@
 
 #include "BLF_api.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "BLI_path_utils.hh"
+#  include "WM_api.hh"
+#endif
+
 #include "CLG_log.h"
 
 #include "interface_intern.hh"
@@ -493,7 +498,21 @@ void style_init()
     BLI_addtail(&U.uifonts, font_first);
   }
 
-  if (U.font_path_ui[0]) {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: Blender's own text in the iPad's system font (San Francisco), in the native
+   * interface and Classic alike, unless the Preferences name an interface font. */
+  char ios_font_path[FILE_MAX] = "";
+  if (!U.font_path_ui[0]) {
+    WM_ios_system_ui_font_path(ios_font_path, sizeof(ios_font_path));
+  }
+  if (ios_font_path[0]) {
+    STRNCPY(font_first->filepath, ios_font_path);
+    font_first->uifont_id = UIFONT_CUSTOM1;
+  }
+  else
+#endif
+      if (U.font_path_ui[0])
+  {
     STRNCPY(font_first->filepath, U.font_path_ui);
     font_first->uifont_id = UIFONT_CUSTOM1;
   }
@@ -540,6 +559,16 @@ void style_init()
   if (U.font_path_ui_mono[0]) {
     blf_mono_font = BLF_load_unique(U.font_path_ui_mono);
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the iPad's monospaced system font (SF Mono) for the Console, Info and Text editors,
+   * unless the Preferences name one. */
+  else {
+    char ios_mono_path[FILE_MAX] = "";
+    if (WM_ios_system_mono_font_path(ios_mono_path, sizeof(ios_mono_path))) {
+      blf_mono_font = BLF_load_unique(ios_mono_path);
+    }
+  }
+#endif
   if (blf_mono_font == -1) {
     const bool unique = true;
     blf_mono_font = BLF_load_mono_default(unique);

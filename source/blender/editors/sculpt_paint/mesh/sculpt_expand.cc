@@ -62,6 +62,14 @@
 
 #include "bmesh.hh"
 
+#include "BKE_sharit_stage_log.hh"
+#include "BLI_sharit_dev_switch.hh"
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include <chrono>
+#  include <cstdio>
+#endif
+
 namespace blender {
 
 namespace ed::sculpt_paint::expand {
@@ -2061,7 +2069,31 @@ static void face_sets_restore(Object &object, Cache &expand_cache)
   face_sets.finish();
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT (development, `expand_time_log_`, read when Expand starts): its start-up stages and each
+ * update's time (#update_for_vert: every mouse move while dragging), lines in
+ * `Documents/sculpt_verify.log`. */
+static bool g_expand_time_log = false;
+static void update_for_vert_impl(bContext *C, Object &ob, const std::optional<int> vertex);
 static void update_for_vert(bContext *C, Object &ob, const std::optional<int> vertex)
+{
+  if (!g_expand_time_log) {
+    update_for_vert_impl(C, ob, vertex);
+    return;
+  }
+  const auto start = std::chrono::steady_clock::now();
+  update_for_vert_impl(C, ob, vertex);
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                              start)
+                        .count();
+  char line[128];
+  std::snprintf(line, sizeof(line), "expand update, ms: %.3f (vertex %d)", ms, vertex.value_or(-1));
+  bke::pbvh::sculpt_debug_log(line);
+}
+static void update_for_vert_impl(bContext *C, Object &ob, const std::optional<int> vertex)
+#else
+static void update_for_vert(bContext *C, Object &ob, const std::optional<int> vertex)
+#endif
 {
   const Depsgraph &depsgraph = *CTX_data_depsgraph_pointer(C);
   SculptSession &ss = *ob.runtime->sculpt_session;
@@ -2919,6 +2951,10 @@ static wmOperatorStatus sculpt_expand_invoke(bContext *C, wmOperator *op, const 
   if (!BKE_base_is_visible(v3d, base)) {
     return OPERATOR_CANCELLED;
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  g_expand_time_log = SHARIT_DEV_SWITCH("expand_time_log_");
+  bke::sharit_stage_log::begin(g_expand_time_log);
+#endif
 
   /* Create and configure the Expand Cache. */
   ss.expand_cache = MEM_new<Cache>(__func__);
@@ -2947,6 +2983,7 @@ static wmOperatorStatus sculpt_expand_invoke(bContext *C, wmOperator *op, const 
   }
 
   BKE_sculptsession_update_for_edit(depsgraph, &ob, needs_colors);
+  bke::sharit_stage_log::lap("config+update_for_edit");
 
   if (ss.expand_cache->target == TargetType::Mask) {
     ed::sculpt_paint::mask_overlay_check(*C, *op);
@@ -2982,9 +3019,11 @@ static wmOperatorStatus sculpt_expand_invoke(bContext *C, wmOperator *op, const 
     return OPERATOR_CANCELLED;
   }
 
+  bke::sharit_stage_log::lap("session_data+initial_vert");
   /* Initialize undo. */
   undo::push_begin(scene, ob, op);
   undo_push(*depsgraph, ob, *ss.expand_cache);
+  bke::sharit_stage_log::lap("undo");
 
   /* Cache bke::pbvh::Tree nodes. */
   ss.expand_cache->node_mask = bke::pbvh::all_leaf_nodes(pbvh, ss.expand_cache->node_mask_memory);
@@ -3000,6 +3039,7 @@ static wmOperatorStatus sculpt_expand_invoke(bContext *C, wmOperator *op, const 
                        ss.expand_cache->next_face_set);
   }
 
+  bke::sharit_stage_log::lap("nodes+original_state");
   const int initial_vert = ss.expand_cache->initial_active_vert;
 
   /* Initialize the falloff. */
@@ -3051,8 +3091,21 @@ static wmOperatorStatus sculpt_expand_invoke(bContext *C, wmOperator *op, const 
 
   calc_falloff_from_vert_and_symmetry(
       *depsgraph, *ss.expand_cache, ob, initial_vert, falloff_type);
+  bke::sharit_stage_log::lap("falloff");
 
   check_topology_islands(ob, falloff_type);
+  bke::sharit_stage_log::lap("islands");
+#ifdef WITH_APPLE_CROSSPLATFORM
+  {
+    char what[96];
+    std::snprintf(what,
+                  sizeof(what),
+                  "expand start (%d verts, falloff %d)",
+                  totvert,
+                  int(falloff_type));
+    bke::sharit_stage_log::end(what);
+  }
+#endif
 
   /* Initial mesh data update, resets all target data in the sculpt mesh. */
   update_for_vert(C, ob, initial_vert);

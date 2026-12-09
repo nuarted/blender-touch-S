@@ -101,6 +101,20 @@ bool hasNumInput(const NumInput *n);
 bool applyNumInput(NumInput *n, float *vec);
 bool handleNumInput(bContext *C, NumInput *n, const wmEvent *event);
 
+/* SHARiT (Touch's number pad while a tool runs; see `numinput.cc`). */
+/** The whole text for the value the tool's number input is on, taken by the next
+ * #handleNumInput that gets a press of `EVT_UNKNOWNKEY` (send one right after). */
+void ED_numinput_sharit_text_set(const char *text);
+/** Asks whether the tool that gets the next press of `EVT_UNKNOWNKEY` has a number input. */
+void ED_numinput_sharit_probe_set();
+/** The answer, one turn later: true when a number input saw the press (then the value it is
+ * on, its last value's index, that value's unit, a `B_UNIT_` type, and the text Blender holds
+ * for that value, empty when nothing is typed for it). Ends the question. */
+bool ED_numinput_sharit_probe_take(
+    int *r_idx, int *r_idx_max, int *r_unit_type, char *r_text, size_t text_maxncpy);
+/** Once every turn of the main loop: drops a text that no tool took. */
+void ED_numinput_sharit_turn();
+
 /** Share with `TFM_MODAL_CANCEL` in `transform.h`. */
 #define NUM_MODAL_INCREMENT_UP 18
 #define NUM_MODAL_INCREMENT_DOWN 19

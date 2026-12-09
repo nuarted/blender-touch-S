@@ -13,6 +13,10 @@
 #include "BLI_compiler_attrs.hh"
 #include "BLI_rect.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include <functional>
+#endif
+
 namespace blender {
 
 /* -------------------------------------------------------------------- */
@@ -473,6 +477,16 @@ void view2d_text_cache_add_rectf(View2D *v2d,
                                  size_t str_len,
                                  const unsigned char col[4]);
 void view2d_text_cache_draw(ARegion *region);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: while a sink is set, #view2d_text_cache_draw hands each cached string to it (its
+ * clipping rectangle in region pixels, empty for none; its place for an unclipped string; its
+ * color) and draws nothing: a native canvas draws the text itself. Null: Blender draws.
+ */
+using View2DTextSink = std::function<void(
+    const rcti &rect, const int mval[2], const unsigned char color[4], const char *text)>;
+void view2d_text_cache_sink_set(const View2DTextSink *sink);
+#endif
 
 /** \} */
 

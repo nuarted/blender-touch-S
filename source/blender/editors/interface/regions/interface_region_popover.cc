@@ -265,6 +265,18 @@ static void block_free_func_POPOVER(void *arg_pup)
   MEM_delete(pup);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT (Touch): which panel a popover shows (null when it isn't a panel's popover), so a
+ * native popover can show that panel's rows. */
+const PanelType *popover_panel_type_get(const PopupBlockHandle *handle)
+{
+  if (handle == nullptr || handle->popup_create_vars.handle_create_func != block_func_POPOVER) {
+    return nullptr;
+  }
+  return static_cast<const Popover *>(handle->popup_create_vars.arg)->panel_type;
+}
+#endif
+
 PopupBlockHandle *popover_panel_create(bContext *C,
                                        ARegion *butregion,
                                        Button *but,

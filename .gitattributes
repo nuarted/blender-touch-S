@@ -103,6 +103,7 @@
 *.dat filter=lfs diff=lfs merge=lfs -text
 *.csv filter=lfs diff=lfs merge=lfs -text
 *.icc filter=lfs diff=lfs merge=lfs -text
+*.icns filter=lfs diff=lfs merge=lfs -text
 *.avif filter=lfs diff=lfs merge=lfs -text
 *.heic filter=lfs diff=lfs merge=lfs -text
 *.car filter=lfs diff=lfs merge=lfs -text
@@ -111,3 +112,26 @@
 *.rgb filter=lfs diff=lfs merge=lfs -text
 *.btx filter=lfs diff=lfs merge=lfs -text
 scripts/modules/_bpy_internal/assets/remote_library/*_openapi.py linguist-generated=true
+
+# -=S=-: its own binary files are stored in Git, not in Blender's LFS store.
+/release/datafiles/splash.png -filter -diff -merge -text
+/release/ios/Blender.app/Assets/arrowdown.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/arrowleft.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/arrowright.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/arrowup.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/crossc.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/eraser.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/eyedropper.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/knife.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/paint_cursor_cross.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/paint_cursor_dot.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/pen.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/scrollew.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/scrollns.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/scrollnsew.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/splith.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/splitv.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/zoomin.pdf -filter -diff -merge -text
+/release/ios/Blender.app/Assets/zoomout.pdf -filter -diff -merge -text
+/release/ios/background.tif -filter -diff -merge -text
+/release/ios/buildbot/background.tif -filter -diff -merge -text

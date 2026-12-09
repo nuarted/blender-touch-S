@@ -1,0 +1,32 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_tex_wave.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeTexWave_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "wave_type",
+          "text": "-"
+        },
+        {
+          "prop": "bands_direction",
+          "text": "-",
+          "when": "wave_type == 'BANDS'"
+        },
+        {
+          "prop": "rings_direction",
+          "text": "-",
+          "when": "wave_type != 'BANDS'"
+        },
+        {
+          "prop": "wave_profile",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

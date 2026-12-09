@@ -115,12 +115,38 @@ void hair_random_material(float rand, float3 &color, float &roughness)
   color = saturate(color + rand * (color + 0.05f));
 }
 
+/**
+ * Set on a draw's custom ID and carried on `object_id`: the surface is flat shaded but drawn with
+ * shared vertices (multires on iPad, `pbvh_grids_flat_from_derivatives`), so the fragment takes
+ * the face normal from the view-space position's derivatives.
+ */
+#define WB_FLAT_NORMAL_FLAG (1 << 30)
+/**
+ * Set on a draw's custom ID (iPad, the flat faces of dense sculpt meshes with flat and smooth
+ * faces): the face normals are read per triangle (#FaceNormals), exactly the per-vertex value the
+ * per-face-corner buffers would give.
+ */
+#define WB_FACE_NORMAL_FLAG (1 << 29)
+/**
+ * Set on a draw's custom ID (iPad, dense sculpt meshes with UVs or corner colors): the draw is
+ * indexed by face corner. Its vertex buffers hold the corner attributes; the position and the
+ * normal are pulled from the sculpted arrays (#PulledVerts).
+ */
+#define WB_PULL_FLAG (1 << 28)
+
 struct VertOut {
   [[smooth]] float3 normal;
+  [[smooth]] float3 view_pos;
   [[smooth]] float3 color;
   [[smooth]] float2 uv;
   [[smooth]] float alpha;
   [[flat]] int object_id;
+  /** First triangle of the draw in `face_colors`, or -1 (see #face_color_first_tri). */
+  [[flat]] int face_tri;
+  /** First triangle of the draw in `face_normals`, or -1 (see #face_normal_first_tri). */
+  [[flat]] int normal_tri;
+  /** The draw's resource (object matrices), for #FaceNormals. */
+  [[flat]] int resource_index;
   [[flat]] float roughness;
   [[flat]] float metallic;
 };
@@ -132,25 +158,59 @@ struct MeshIn {
   [[attribute(3)]] float2 au;
 };
 
+/** iPad, dense sculpt meshes drawn by face corner (dummies elsewhere, not read). */
+struct PulledVerts {
+  [[storage(WB_PULL_CORNER_VERT_SLOT, read)]] const int (&pull_corner_verts)[];
+  [[storage(WB_PULL_POSITION_SLOT, read)]] const float (&pull_positions)[];
+  [[storage(WB_PULL_NORMAL_SLOT, read)]] const float (&pull_normals)[];
+
+  /* The arrays hold 3 floats per vertex (no padding), so they are read one float at a time. */
+  float3 position_get(const int corner) const
+  {
+    const int i = pull_corner_verts[corner] * 3;
+    return float3(pull_positions[i], pull_positions[i + 1], pull_positions[i + 2]);
+  }
+  float3 normal_get(const int corner) const
+  {
+    const int i = pull_corner_verts[corner] * 3;
+    return float3(pull_normals[i], pull_normals[i + 1], pull_normals[i + 2]);
+  }
+};
+
 [[vertex]] void vert_mesh([[resource_table]] color::Materials &materials,
+                          [[resource_table]] const PulledVerts &pulled_verts,
                           [[resource_table]] draw::View &views,
                           [[resource_table]] draw::Model &models,
                           [[resource_table]] draw::ResourceCustomID &resources,
                           [[resource_table]] const Clipping &clip,
                           [[clip_distance]] [[condition(use_clipping)]] float (&clip_distances)[6],
                           [[instance_index]] const int inst_id,
+                          [[vertex_id]] const int vert_id,
                           [[in]] const MeshIn &v_in,
                           [[out]] VertOut &v_out,
                           [[position]] float4 &out_position)
 {
   int custom_id = int(resources.get_custom_id(inst_id));
+  const bool flat_normals = (custom_id & WB_FLAT_NORMAL_FLAG) != 0;
+  const bool use_face_normals = (custom_id & WB_FACE_NORMAL_FLAG) != 0;
+  const bool pulled = (custom_id & WB_PULL_FLAG) != 0;
+  custom_id &= ~(WB_FLAT_NORMAL_FLAG | WB_FACE_NORMAL_FLAG | WB_PULL_FLAG);
+
+  float3 in_pos = v_in.pos;
+  float3 in_nor = v_in.nor;
+  if (pulled) {
+    /* The vertex index is the face corner. */
+    in_pos = pulled_verts.position_get(vert_id);
+    in_nor = pulled_verts.normal_get(vert_id);
+  }
 
   draw::ID id = resources.get(inst_id);
   ViewMatrices view = views.get(id.view_id<1>());
   ObjectMatrices obj = models.get(id.resource_id<1>());
 
-  float3 world_pos = obj.point_object_to_world(v_in.pos);
+  float3 world_pos = obj.point_object_to_world(in_pos);
   out_position = view.point_world_to_homogenous(world_pos);
+  v_out.view_pos = view.point_world_to_view(world_pos);
 
   if (clip.constants.use_clipping) [[static_branch]] {
     clip.set_clipping_distances(world_pos,
@@ -164,12 +224,16 @@ struct MeshIn {
 
   v_out.uv = v_in.au;
 
-  v_out.normal = normalize(obj.normal_object_to_view(view, v_in.nor));
+  v_out.normal = normalize(obj.normal_object_to_view(view, in_nor));
 
-  v_out.object_id = int(id.resource_id<1>() & 0xFFFFu) + 1;
+  v_out.object_id = (int(id.resource_id<1>() & 0xFFFFu) + 1) |
+                    (flat_normals ? WB_FLAT_NORMAL_FLAG : 0);
 
   materials.material_data_get(
       custom_id, v_in.ac.rgb, v_out.color, v_out.alpha, v_out.roughness, v_out.metallic);
+  v_out.face_tri = materials.face_color_first_tri(custom_id);
+  v_out.normal_tri = use_face_normals ? materials.face_normal_first_tri(custom_id) : -1;
+  v_out.resource_index = int(id.resource_id<1>());
 }
 
 struct Curves {
@@ -244,7 +308,11 @@ struct Curves {
 
   hair_random_material(hair_rand, v_out.color, v_out.roughness);
 
+  v_out.view_pos = float3(0.0f);
   v_out.object_id = int(id.resource_id<1>() & 0xFFFFu) + 1;
+  v_out.face_tri = -1;
+  v_out.normal_tri = -1;
+  v_out.resource_index = 0;
 
   if (srt.emitter_object_id != 0) {
     v_out.object_id = int(uint(srt.emitter_object_id) & 0xFFFFu) + 1;
@@ -299,7 +367,11 @@ struct Curves {
   materials.material_data_get(
       custom_id, float3(1.0f), v_out.color, v_out.alpha, v_out.roughness, v_out.metallic);
 
+  v_out.view_pos = float3(0.0f);
   v_out.object_id = int(id.resource_id<1>() & 0xFFFFu) + 1;
+  v_out.face_tri = -1;
+  v_out.normal_tri = -1;
+  v_out.resource_index = 0;
 }
 
 [[vertex]] void vert_gsplat(
@@ -331,7 +403,11 @@ struct Curves {
 
   v_out.normal = normalize(view.normal_world_to_view(gs.wN));
   v_out.uv = gs.shape_offset;
+  v_out.view_pos = float3(0.0f);
   v_out.object_id = int(id.resource_id<1>() & 0xFFFFu) + 1;
+  v_out.face_tri = -1;
+  v_out.normal_tri = -1;
+  v_out.resource_index = 0;
 
   out_position = gs.hP;
 
@@ -366,21 +442,72 @@ struct Resources {
   sampler2DArray matcap_tx;
 };
 
+/** iPad, dense sculpt meshes: flat faces' normals per triangle (dummy elsewhere). */
+struct FaceNormals {
+  [[storage(WB_FACE_NORMAL_SLOT, read)]] const float4 (&face_normals)[];
+
+  /* Object space; #vert_mesh's transform makes the view-space normal of it. */
+  float3 normal_get(const VertOut &v_out, const int primitive) const
+  {
+    return face_normals[v_out.normal_tri + primitive].xyz;
+  }
+};
+
+/** iPad, dense sculpt meshes: face-domain colors per triangle (dummy elsewhere). */
+struct FaceColors {
+  [[storage(WB_FACE_COLOR_SLOT, read)]] const float4 (&face_colors)[];
+
+  float3 color_get(const VertOut &v_out, const int primitive) const
+  {
+    return (v_out.face_tri >= 0) ? face_colors[v_out.face_tri + primitive].rgb : v_out.color;
+  }
+};
+
 struct OpaqueOut {
   [[frag_color(0)]] float4 material;
   [[frag_color(1)]] float2 normal;
   [[frag_color(2)]] uint object_id;
 };
 
+/**
+ * The face's view-space normal from the position's screen derivatives: toward the eye on a front
+ * face and away from it on a back face (#normal_encode turns back faces around).
+ */
+float3 flat_normal_from_position(float3 view_pos, bool facing)
+{
+  float3 normal = normalize(cross(gpu_dfdx(view_pos), gpu_dfdy(view_pos)));
+  if ((dot(normal, view_pos) < 0.0f) != facing) {
+    normal = -normal;
+  }
+  return normal;
+}
+
 [[fragment]] void frag_opaque([[resource_table]] Resources &srt,
+                              [[resource_table]] FaceColors &face,
+                              [[resource_table]] FaceNormals &face_nor,
+                              [[resource_table]] draw::View &views,
+                              [[resource_table]] draw::Model &models,
                               [[in]] const VertOut &v_out,
                               [[front_facing]] const bool facing,
+                              [[primitive_id]] const int primitive,
                               [[out]] OpaqueOut &frag_out)
 {
-  frag_out.object_id = uint(v_out.object_id);
-  frag_out.normal = normal_encode(facing, v_out.normal);
+  frag_out.object_id = uint(v_out.object_id & ~WB_FLAT_NORMAL_FLAG);
+  float3 normal = v_out.normal;
+  if (v_out.normal_tri >= 0) {
+    /* As #vert_mesh does it for a vertex. */
+    ObjectMatrices obj = models.get(uint(v_out.resource_index));
+    normal = normalize(
+        obj.normal_object_to_view(views.get(0), face_nor.normal_get(v_out, primitive)));
+  }
+  else if ((v_out.object_id & WB_FLAT_NORMAL_FLAG) != 0) {
+    /* The same for a whole draw, so the derivatives stay valid. */
+    normal = flat_normal_from_position(v_out.view_pos, facing);
+  }
+  frag_out.normal = normal_encode(facing, normal);
 
-  frag_out.material = float4(v_out.color, float_pair_encode(v_out.roughness, v_out.metallic));
+  frag_out.material = float4(face.color_get(v_out, primitive),
+                             float_pair_encode(v_out.roughness, v_out.metallic));
 
   if (srt.use_texture) [[static_branch]] {
     frag_out.material.rgb = color::image_color(srt.texture, v_out.uv);
@@ -407,10 +534,14 @@ struct TransparentOut {
 };
 
 [[fragment]] void frag_transparent([[resource_table]] Resources &srt,
+                                   [[resource_table]] FaceColors &face,
+                                   [[resource_table]] FaceNormals &face_nor,
                                    [[resource_table]] World &world,
                                    [[resource_table]] draw::View &views,
+                                   [[resource_table]] draw::Model &models,
                                    [[frag_coord]] const float4 frag_co,
                                    [[in]] const VertOut &v_out,
+                                   [[primitive_id]] const int primitive,
                                    [[out]] TransparentOut &frag_out)
 {
   const ViewMatrices view = views.get(0);
@@ -419,8 +550,16 @@ struct TransparentOut {
   float3 vP = view.point_screen_to_view(float3(uv_viewport, 0.5f));
   float3 I = view.view_incident_vector(vP);
   float3 N = normalize(v_out.normal);
+  if (v_out.normal_tri >= 0) {
+    ObjectMatrices obj = models.get(uint(v_out.resource_index));
+    N = normalize(
+        normalize(obj.normal_object_to_view(view, face_nor.normal_get(v_out, primitive))));
+  }
+  else if ((v_out.object_id & WB_FLAT_NORMAL_FLAG) != 0) {
+    N = flat_normal_from_position(v_out.view_pos, true);
+  }
 
-  float3 color = v_out.color;
+  float3 color = face.color_get(v_out, primitive);
 
   if (srt.use_texture) [[static_branch]] {
     color = color::image_color(srt.texture, v_out.uv);
@@ -455,7 +594,7 @@ struct TransparentOut {
   frag_out.transparent_accum = float4(shaded_color * weight, alpha);
   frag_out.revealage_accum = float4(weight);
 
-  frag_out.object_id = uint(v_out.object_id);
+  frag_out.object_id = uint(v_out.object_id & ~WB_FLAT_NORMAL_FLAG);
 }
 
 /* clang-format off */

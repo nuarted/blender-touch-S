@@ -26,6 +26,14 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "BKE_paint_bvh.hh"
+#  include "BLI_string.hh"
+
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 
 inline namespace smooth_mask_cc {
@@ -109,6 +117,7 @@ static void apply_masks_faces(const Depsgraph &depsgraph,
 }
 
 static void do_smooth_brush_mesh(const Depsgraph &depsgraph,
+                                 const Sculpt &sd,
                                  const Brush &brush,
                                  Object &object,
                                  const IndexMask &node_mask,
@@ -136,6 +145,22 @@ static void do_smooth_brush_mesh(const Depsgraph &depsgraph,
   bke::SpanAttributeWriter<float> mask = write_attributes.lookup_for_write_span<float>(
       ".sculpt_mask");
   const VArraySpan hide_vert = *attributes.lookup<bool>(".hide_vert", bke::AttrDomain::Point);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: on the GPU when it can take the dab (the node mask flags are made there too). */
+  if (mask && gpu_sculpt::mesh_smooth_mask_brush(depsgraph,
+                                                 sd,
+                                                 object,
+                                                 brush,
+                                                 iteration_strengths(brush_strength),
+                                                 mask.span,
+                                                 node_mask))
+  {
+    pbvh.tag_masks_changed(node_mask);
+    mask.finish();
+    return;
+  }
+#endif
 
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   for (const float strength : iteration_strengths(brush_strength)) {
@@ -185,7 +210,9 @@ static void calc_grids(const Depsgraph &depsgraph,
                        const Brush &brush,
                        const float strength,
                        const bke::pbvh::GridsNode &node,
-                       LocalData &tls)
+                       LocalData &tls,
+                       /* SHARiT: the masks the neighbors' are read from (empty: the current). */
+                       const Span<float> average_src = {})
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   const StrokeCache &cache = *ss.cache;
@@ -224,7 +251,10 @@ static void calc_grids(const Depsgraph &depsgraph,
 
   tls.new_masks.resize(positions.size());
   const MutableSpan<float> new_masks = tls.new_masks;
-  smooth::average_data_grids(subdiv_ccg, subdiv_ccg.masks.as_span(), grids, new_masks);
+  smooth::average_data_grids(subdiv_ccg,
+                             average_src.is_empty() ? subdiv_ccg.masks.as_span() : average_src,
+                             grids,
+                             new_masks);
 
   mask::mix_new_masks(new_masks, factors, masks);
   mask::clamp_mask(masks);
@@ -299,10 +329,59 @@ void do_smooth_mask_brush(const Depsgraph &depsgraph,
   boundary::ensure_boundary_info(object);
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
-      do_smooth_brush_mesh(depsgraph, brush, object, node_mask, brush_strength);
+      do_smooth_brush_mesh(depsgraph, sd, brush, object, node_mask, brush_strength);
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (brushes): on the GPU when it can take the dab. With `sculpt_verify_` on, the CPU
+       * also runs from the same masks, each iteration's neighbors from the masks before it (as the
+       * GPU reads them), and the two are compared (the CPU's kept). */
+      {
+        const Vector<float> strengths = iteration_strengths(brush_strength);
+        MutableSpan<float> masks = ss.subdiv_ccg->masks;
+        const bool verify = bke::pbvh::sculpt_debug_verify();
+        Array<float> before;
+        if (verify) {
+          before = Array<float>(masks.as_span());
+        }
+        if (gpu_sculpt::grids_smooth_mask_brush(sd, object, brush, strengths, node_mask)) {
+          if (verify) {
+            const Array<float> gpu_masks(masks.as_span());
+            masks.copy_from(before);
+            threading::EnumerableThreadSpecific<LocalData> all_tls;
+            MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+            for (const float strength : strengths) {
+              const Array<float> src(masks.as_span());
+              node_mask.foreach_index(
+                  [&](const int i) {
+                    LocalData &tls = all_tls.local();
+                    calc_grids(depsgraph, object, brush, strength, nodes[i], tls, src);
+                  },
+                  exec_mode::grain_size(1));
+            }
+            int64_t differ = 0;
+            float max_diff = 0.0f;
+            for (const int64_t v : gpu_masks.index_range()) {
+              if (gpu_masks[v] != masks[v]) {
+                differ++;
+                max_diff = std::max(max_diff, std::abs(gpu_masks[v] - masks[v]));
+              }
+            }
+            char line[160];
+            SNPRINTF(line,
+                     "smooth mask brush gpu vs cpu: %lld of %lld vertices differ, max %g",
+                     (long long)differ,
+                     (long long)gpu_masks.size(),
+                     double(max_diff));
+            bke::pbvh::sculpt_debug_log(line);
+          }
+          bke::pbvh::update_mask_grids(*ss.subdiv_ccg, node_mask, pbvh);
+          pbvh.tag_masks_changed(node_mask);
+          break;
+        }
+      }
+#endif
       threading::EnumerableThreadSpecific<LocalData> all_tls;
       for (const float strength : iteration_strengths(brush_strength)) {
         MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();

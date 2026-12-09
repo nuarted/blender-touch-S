@@ -1,0 +1,17 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_radial_tiling.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeRadialTiling_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "normalize"
+        }
+      ]
+    }
+  ]
+}

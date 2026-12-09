@@ -1,0 +1,773 @@
+{
+ "bench_inside.a_card_held_while_another_card_closes_still_holds_its_buttons": {
+  "small": 1
+ },
+ "bench_inside.a_card_that_is_gone_is_an_error_not_a_match": {
+  "small": 1
+ },
+ "camera_background.a_background_images_section_is_open_as_its_show_expanded_says": {
+  "cut": 1
+ },
+ "canvas_gone_tap.a_tap_on_a_canvas_whose_editor_went_reaches_blender_and_the_canvas_goes": {
+  "blender-drawn": 3
+ },
+ "canvas_rechecks.a_long_press_on_a_key_selects_it_and_opens_the_dope_sheets_menu": {
+  "small": 1
+ },
+ "canvas_rechecks.a_long_press_opens_the_graph_editors_and_the_nlas_menus": {
+  "blender-drawn": 2,
+  "small": 1
+ },
+ "canvas_touches.a_channel_row_at_the_lists_bottom_takes_a_tap_down_to_the_edge": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "canvas_touches.a_drag_while_a_tool_runs_stays_inside_the_window": {
+  "blender-drawn": 2
+ },
+ "canvas_touches.a_finger_landing_leaves_the_drag_the_pencils": {
+  "blender-drawn": 2
+ },
+ "canvas_touches.drag_on_a_uv_with_tweak_as_the_fallback": {
+  "blender-drawn": 2
+ },
+ "canvas_touches.finger_drag_in_the_mask_canvas": {
+  "blender-drawn": 2
+ },
+ "canvas_touches.finger_drag_on_a_gizmo_in_the_uv_canvas": {
+  "blender-drawn": 2
+ },
+ "canvas_touches.finger_drag_with_each_uv_tool": {
+  "blender-drawn": 2
+ },
+ "canvas_touches.finger_tap_in_a_channel_list": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "canvas_touches.finger_tap_in_the_graph_and_nla_channel_lists": {
+  "blender-drawn": 2,
+  "small": 1
+ },
+ "canvas_touches.pencil_drag_in_a_channel_list": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "canvas_touches.pencil_drag_in_the_uv_canvas_is_blenders": {
+  "blender-drawn": 2
+ },
+ "canvas_touches.pencil_drag_with_each_uv_tool": {
+  "blender-drawn": 2
+ },
+ "canvas_touches.row_canvas_double_tap_list": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "canvas_touches.row_canvas_finger_double_tap_paint": {
+  "blender-drawn": 4
+ },
+ "canvas_touches.row_canvas_finger_drag_empty": {
+  "blender-drawn": 2
+ },
+ "canvas_touches.row_canvas_finger_drag_item": {
+  "blender-drawn": 2
+ },
+ "canvas_touches.row_canvas_finger_drag_list": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "canvas_touches.row_canvas_finger_drag_paint": {
+  "blender-drawn": 4
+ },
+ "canvas_touches.row_canvas_finger_tap_paint": {
+  "blender-drawn": 4
+ },
+ "canvas_touches.two_and_three_finger_taps_in_a_canvas_are_blenders_events": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "canvas_touches_anim.fingers_and_pencil_in_the_dope_sheet_canvas": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "canvas_touches_anim.fingers_and_pencil_in_the_graph_canvas": {
+  "blender-drawn": 2,
+  "small": 1
+ },
+ "canvas_touches_anim.fingers_and_pencil_in_the_nla_canvas": {
+  "blender-drawn": 2,
+  "small": 1
+ },
+ "canvas_touches_anim.fingers_and_pencil_in_the_timeline_canvas": {
+  "small": 1
+ },
+ "canvas_touches_clip.fingers_and_pencil_in_the_clip_canvas": {
+  "blender-drawn": 2
+ },
+ "canvas_touches_clip.fingers_in_the_clip_mask_canvas": {
+  "blender-drawn": 2
+ },
+ "canvas_touches_seq.a_tap_and_a_double_tap_on_a_strip_are_blenders_clicks": {
+  "blender-drawn": 2
+ },
+ "canvas_touches_seq.blade_cuts_with_the_pencil_and_a_finger_moves_the_view": {
+  "blender-drawn": 2
+ },
+ "canvas_touches_seq.fingers_and_pencil_in_the_sequencer_preview": {
+  "blender-drawn": 2
+ },
+ "canvas_touches_seq.fingers_and_pencil_in_the_sequencer_timeline": {
+  "blender-drawn": 2
+ },
+ "canvas_touches_seq.the_sequencer_channels_are_a_list": {
+  "blender-drawn": 2
+ },
+ "drawer_headers.animation_dope_sheet_keeps_blenders_header": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "drawer_headers.compositing_image_editor_has_its_header_in_the_bar": {
+  "content": 1
+ },
+ "drawer_headers.compositing_timeline_has_its_header_in_the_bar": {
+  "content": 1
+ },
+ "drawer_headers.geometry_nodes_geometry_node_editor_has_its_header_in_the_bar": {
+  "content": 1
+ },
+ "drawer_headers.geometry_nodes_spreadsheet_keeps_blenders_header": {
+  "blender-drawn": 4
+ },
+ "drawer_headers.scripting_python_console_keeps_blenders_header": {
+  "blender-drawn": 5
+ },
+ "drawer_headers.shading_file_browser_keeps_blenders_header": {
+  "blender-drawn": 3
+ },
+ "drawer_headers.shading_image_editor_has_its_header_in_the_bar": {
+  "blender-drawn": 1
+ },
+ "drawer_headers.texture_paint_image_editor_has_its_header_in_the_bar": {
+  "blender-drawn": 4
+ },
+ "drawer_headers.the_drawers_image_header_opens_its_menus": {
+  "blender-drawn": 1
+ },
+ "drawer_headers.uv_editing_uv_editor_has_its_header_in_the_bar": {
+  "blender-drawn": 2
+ },
+ "drawer_tabs.a_drag_from_a_tab_resizes_the_drawer_and_switches_nothing": {
+  "blender-drawn": 3
+ },
+ "drawer_tabs.a_pick_from_the_editors_list_moves_the_tabs": {
+  "content": 1
+ },
+ "drawer_tabs.compositing_drawer_editors_are_one_tap_apart": {
+  "content": 1
+ },
+ "drawer_tabs.fill_screen_fills_the_tab_showing_and_back": {
+  "blender-drawn": 1
+ },
+ "drawer_tabs.geometry_nodes_drawer_editors_are_one_tap_apart": {
+  "content": 1
+ },
+ "drawer_tabs.scripting_drawer_editors_are_one_tap_apart": {
+  "blender-drawn": 4
+ },
+ "drawer_tabs.shading_drawer_editors_are_one_tap_apart": {
+  "blender-drawn": 1
+ },
+ "drawer_tabs.the_tabs_fit_a_side_drawer": {
+  "blender-drawn": 5
+ },
+ "drawer_tabs.the_tabs_fit_a_side_drawer_dragged_narrow": {
+  "blender-drawn": 4
+ },
+ "edit_tools.extrude_region_by_pencil_adds_faces": {
+  "blender-drawn": 1
+ },
+ "extrude_tweak.the_move_tool_with_tweak_moves_as_before": {
+  "blender-drawn": 1
+ },
+ "extrude_tweak.with_tweak_a_drag_on_a_face_extrudes_it_and_one_undo_takes_it_back": {
+  "blender-drawn": 1
+ },
+ "frame.the_tool_column_in_geometry_nodes_as_it_opens": {
+  "content": 1
+ },
+ "frame.the_tool_column_in_uv_editing_as_it_opens": {
+  "blender-drawn": 2
+ },
+ "frame_strip.a_tap_on_the_dope_sheets_strip_sets_that_frame": {
+  "blender-drawn": 2
+ },
+ "frame_strip.a_tap_on_the_graph_editors_strip_sets_that_frame": {
+  "blender-drawn": 2,
+  "small": 1
+ },
+ "frame_strip.a_tap_on_the_nla_editors_strip_sets_that_frame": {
+  "blender-drawn": 2,
+  "small": 1
+ },
+ "frame_strip_markers.a_double_tap_on_a_mark_is_blenders_rename": {
+  "blender-drawn": 4
+ },
+ "frame_strip_markers.a_drag_beside_the_marks_scrubs": {
+  "blender-drawn": 2
+ },
+ "frame_strip_markers.a_drag_from_a_mark_moves_that_marker": {
+  "blender-drawn": 2
+ },
+ "frame_strip_markers.a_finger_a_little_beside_a_mark_takes_it": {
+  "blender-drawn": 2
+ },
+ "frame_strip_markers.a_long_press_on_a_mark_opens_the_marker_menu": {
+  "small": 1
+ },
+ "frame_strip_markers.a_tap_on_a_mark_is_blenders_click": {
+  "blender-drawn": 2
+ },
+ "frame_strip_markers.the_graph_editors_and_the_nlas_strips_take_marks_too": {
+  "blender-drawn": 2,
+  "small": 1
+ },
+ "frame_strip_markers.with_lock_markers_a_drag_from_a_mark_scrubs": {
+  "blender-drawn": 2
+ },
+ "header_labels.compositing_image_editor_header_controls_say_what_they_are": {
+  "content": 1
+ },
+ "header_labels.compositing_timeline_header_controls_say_what_they_are": {
+  "content": 1
+ },
+ "header_labels.geometry_nodes_geometry_node_editor_header_controls_say_what_they_are": {
+  "content": 1
+ },
+ "header_labels.shading_image_editor_header_controls_say_what_they_are": {
+  "blender-drawn": 1
+ },
+ "header_labels.texture_paint_image_editor_header_controls_say_what_they_are": {
+  "blender-drawn": 4
+ },
+ "header_labels.uv_editing_uv_editor_header_controls_say_what_they_are": {
+  "blender-drawn": 2
+ },
+ "input_table.row_finger_drag": {
+  "blender-drawn": 3
+ },
+ "input_table.row_finger_hold": {
+  "small": 1
+ },
+ "input_table.row_finger_tap": {
+  "blender-drawn": 3
+ },
+ "keymap.blenders_keymap_check_passes": {
+  "small": 1
+ },
+ "material.the_colour_picker_sets_the_base_colour": {
+  "small": 1
+ },
+ "menu_context.the_squeeze_on_a_hovered_row_adds_it_to_quick_favorites_and_removes_it": {
+  "blender-drawn": 1
+ },
+ "modifier_follow.deform_shrinkwrap_mesh": {
+  "cut": 1
+ },
+ "modifier_follow.physics_ocean_mesh": {
+  "cut": 1
+ },
+ "modifier_reach.ocean_gets_its_bake_folder_by_touch": {
+  "cut": 1
+ },
+ "modifier_reach.particle_system_card_leads_to_its_settings": {
+  "cut": 1
+ },
+ "name_panels.the_marker_name_panel_kept_open_stays_after_return": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "name_panels.the_marker_name_panel_stays_open_in_edit_and_return_renames_and_closes": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "node_walk.the_canvas_goes_with_its_tree": {
+  "content": 1
+ },
+ "outliner.a_file_loaded_while_the_list_shows_leaves_it_working": {
+  "small": 1
+ },
+ "outliner.an_object_deleted_while_its_name_is_typed_renames_nothing": {
+  "small": 1
+ },
+ "outliner.an_object_deleted_while_its_row_shows_leaves_the_list_working": {
+  "small": 1
+ },
+ "outliner.another_workspace_and_back_leaves_the_list_working": {
+  "small": 1
+ },
+ "outliner.undo_and_redo_while_the_list_shows_leave_it_working": {
+  "small": 1
+ },
+ "pane_bar.a_3d_view_full_screen_from_the_editors_list_has_the_way_back": {
+  "blender-drawn": 3
+ },
+ "pane_bar.compositing_drawer_editors_have_the_bar": {
+  "content": 1
+ },
+ "pane_bar.fill_screen_and_back_for_an_editor_picked_for_the_drawer": {
+  "blender-drawn": 4
+ },
+ "pane_bar.fill_screen_and_back_in_a_side_drawer": {
+  "blender-drawn": 2
+ },
+ "pane_bar.fill_screen_and_back_in_a_side_drawer_dragged_to_a_size": {
+  "blender-drawn": 4
+ },
+ "pane_bar.no_way_back_shows_on_a_workspaces_own_main_editor": {
+  "blender-drawn": 3
+ },
+ "pane_bar.scripting_drawer_editors_have_the_bar": {
+  "blender-drawn": 3
+ },
+ "pane_bar.the_bar_lies_on_the_side_drawers_top_edge": {
+  "blender-drawn": 2
+ },
+ "pane_bar.the_drawer_reaches_two_thirds_of_the_height": {
+  "content": 1
+ },
+ "panel_lifetime.an_undo_while_a_pad_is_open_leaves_the_panels_working": {
+  "small": 1
+ },
+ "pencil_after_a_window.a_flick_in_preferences_then_closing_it_while_the_list_coasts": {
+  "blender-drawn": 1
+ },
+ "pencil_after_a_window.keyboard_notifications_after_preferences_closed_with_its_entry_open": {
+  "blender-drawn": 1
+ },
+ "pie.a_double_tap_brings_the_entry_before_back_sharit": {
+  "small": 1
+ },
+ "pie.a_pick_in_edit_modes_pie_does_it_to_the_mesh_sharit": {
+  "small": 1
+ },
+ "pie.a_pick_in_the_pie_is_the_brush_the_next_stroke_sculpts_with_sharit": {
+  "small": 1
+ },
+ "pie.a_pie_changed_by_the_user_is_still_so_after_a_restart_sharit": {
+  "small": 1
+ },
+ "pie.a_squeeze_opens_the_pie_where_the_pencil_hovers_sharit": {
+  "small": 1
+ },
+ "pie.in_edit_mode_the_pie_opens_on_the_select_modes_palette_sharit": {
+  "small": 1
+ },
+ "pie.in_edit_mode_the_shoulder_buttons_pick_the_select_mode_sharit": {
+  "small": 1
+ },
+ "pie.outside_sculpt_and_edit_mode_a_squeeze_opens_no_pie_sharit": {
+  "small": 1
+ },
+ "pie.the_controller_picks_a_brush_in_the_pie_sharit": {
+  "small": 1
+ },
+ "pie.the_controllers_select_button_frames_the_mesh_sharit": {
+  "small": 1
+ },
+ "pie.the_controllers_shoulder_buttons_step_through_the_palettes_sharit": {
+  "small": 1
+ },
+ "pie.the_controllers_stick_click_opens_the_pie_and_b_closes_it_sharit": {
+  "small": 1
+ },
+ "pie.the_controllers_stick_orbits_the_view_sharit": {
+  "small": 1
+ },
+ "pie.the_d_pad_holds_the_strokes_modifier_keys_sharit": {
+  "small": 1
+ },
+ "pie.the_falloff_meter_changes_the_brushs_edge_sharit": {
+  "small": 1
+ },
+ "pie.the_size_meter_makes_the_next_stroke_reach_further_sharit": {
+  "small": 1
+ },
+ "pie.the_strength_meter_makes_the_next_stroke_weaker_sharit": {
+  "small": 1
+ },
+ "pie.with_the_pencil_set_to_ignore_nothing_happens_sharit": {
+  "small": 1
+ },
+ "properties_tabs.into_scene_and_out_from_every_other_tab": {
+  "small": 1
+ },
+ "report_popup.a_message_popup_of_text_only_goes_to_the_report_capsule": {
+  "cut": 1
+ },
+ "script_runner_gate.the_gate_reads_the_bench_apps_own_profile_and_team": {
+  "small": 1
+ },
+ "sculpt.a_divide_after_a_stroke_undoes_in_one_step_and_the_stroke_stays_sharit": {
+  "small": 1
+ },
+ "sculpt.a_multires_object_is_sculpted_at_its_level_sharit": {
+  "small": 1
+ },
+ "sculpt.a_stroke_with_symmetry_is_mirrored_sharit": {
+  "small": 1
+ },
+ "sculpt.a_stroke_without_symmetry_stays_on_its_side_sharit": {
+  "small": 1
+ },
+ "sculpt.a_view_moved_by_a_script_draws_the_dense_mesh_coarser_sharit": {
+  "small": 1
+ },
+ "sculpt.delete_higher_is_one_undo_step_sharit": {
+  "small": 1
+ },
+ "sculpt.delete_lower_is_one_undo_step_sharit": {
+  "small": 1
+ },
+ "sculpt.divide_on_a_plain_mesh_is_one_undo_step_and_undo_takes_the_modifier_off_sharit": {
+  "small": 1
+ },
+ "sculpt.each_add_or_subtract_brush_moves_the_surface_its_way_sharit": {
+  "small": 1
+ },
+ "sculpt.every_brush_takes_a_stroke_sharit": {
+  "small": 1
+ },
+ "sculpt.grab_moves_the_surface_with_the_pencil_sharit": {
+  "small": 1
+ },
+ "sculpt.mask_paints_a_mask_and_moves_nothing_sharit": {
+  "small": 1
+ },
+ "sculpt.reconstruct_on_a_dense_mesh_is_one_undo_step_sharit": {
+  "small": 1
+ },
+ "sculpt.sculpt_mode_is_drawn_by_sharits_own_frame_sharit": {
+  "small": 1
+ },
+ "sculpt.sculpt_mode_is_drawn_by_the_sculpt_renderer_sharit": {
+  "small": 1
+ },
+ "sculpt.smooth_evens_the_surface_out_sharit": {
+  "small": 1
+ },
+ "sculpt.subdivide_adds_one_level_and_it_is_sculpted_sharit": {
+  "small": 1
+ },
+ "sculpt.the_divide_panel_shows_blenders_level_after_several_divides_sharit": {
+  "small": 1
+ },
+ "sculpt.the_divide_panels_level_set_again_after_another_way_sharit": {
+  "small": 1
+ },
+ "sculpt.the_first_divide_after_the_mode_was_entered_by_the_interface_undoes_in_one_step_sharit": {
+  "small": 1
+ },
+ "sculpt.the_first_reconstruct_after_the_mode_was_entered_by_the_interface_undoes_in_one_step_sharit": {
+  "small": 1
+ },
+ "sculpt.the_radius_sets_how_wide_a_dab_is_sharit": {
+  "small": 1
+ },
+ "sculpt.the_sculpt_level_is_switched_and_sculpted_sharit": {
+  "small": 1
+ },
+ "sculpt.the_strength_sets_how_deep_a_stroke_goes_sharit": {
+  "small": 1
+ },
+ "sculpt.timing_on_a_dense_mesh_is_recorded_sharit": {
+  "small": 1
+ },
+ "sculpt.undo_after_a_script_entered_sculpt_mode_takes_the_stroke_back_sharit": {
+  "small": 1
+ },
+ "sculpt.undo_and_redo_go_one_stroke_at_a_time_sharit": {
+  "small": 1
+ },
+ "sculpt.undo_past_dynamic_topology_a_script_turned_on_sharit": {
+  "small": 1
+ },
+ "sculpt_brush_panel.a_brush_picked_in_the_pie_shows_its_own_rows_at_once": {
+  "small": 1
+ },
+ "sculpt_brush_panel.a_number_typed_in_the_panel_is_the_brushs_in_blender": {
+  "small": 1
+ },
+ "sculpt_brush_panel.auto_smooths_toggles_are_full_touch_targets_under_the_field": {
+  "small": 1
+ },
+ "sculpt_brush_panel.remesh_opens_and_stays_open_as_blenders_panel": {
+  "small": 1
+ },
+ "sculpt_brush_panel.size_pressure_is_a_row_of_its_own_and_sets_blender": {
+  "small": 1
+ },
+ "sculpt_brush_panel.the_brush_panel_follows_blender": {
+  "small": 1
+ },
+ "sculpt_brush_panel.the_brush_panel_is_blenders_tool_tab_less_what_the_user_drives_otherwise": {
+  "small": 1
+ },
+ "sculpt_brush_panel.the_brush_panel_shows_the_tool_tab_of_the_mode": {
+  "small": 1
+ },
+ "sculpt_cursor.sharit_style_a_box_masks_outline_shows_while_the_pencil_is_down": {
+  "small": 1
+ },
+ "sculpt_cursor.sharit_styles_cursor_is_on_its_frame_too": {
+  "small": 1
+ },
+ "sculpt_divide.divide_in_the_panel_adds_a_level_and_one_undo_takes_it_off_sharit": {
+  "small": 1
+ },
+ "sculpt_divide.reconstruct_in_the_panel_rebuilds_levels_under_a_dense_mesh_sharit": {
+  "small": 1
+ },
+ "sculpt_divide.the_panel_shows_no_words_and_its_rows_stand_as_the_user_drew_them_sharit": {
+  "small": 1
+ },
+ "sculpt_divide.the_panels_level_and_delete_higher_sharit": {
+  "small": 1
+ },
+ "sculpt_divide.the_rail_replaces_the_old_subdivision_controls_sharit": {
+  "small": 1
+ },
+ "sculpt_drag_frames.a_grab_drag_on_dense_multires_draws_whole_frames_sharit": {
+  "small": 1
+ },
+ "sculpt_frame_text.the_sharit_styles_view_text_is_drawn_in_its_frame": {
+  "small": 1
+ },
+ "sculpt_objects_actions.a_folder_made_in_sculpt_mode_after_a_stroke_undoes_in_one_step_sharit": {
+  "small": 1
+ },
+ "sculpt_objects_actions.combine_joins_one_object_into_another_in_one_undo_step_sharit": {
+  "small": 1
+ },
+ "sculpt_objects_actions.delete_of_the_last_mesh_leaves_object_mode_sharit": {
+  "small": 1
+ },
+ "sculpt_objects_actions.delete_takes_the_object_away_sculpts_the_next_and_one_undo_brings_it_back_sharit": {
+  "small": 1
+ },
+ "sculpt_objects_actions.duplicate_makes_a_copy_and_sculpts_it_and_one_undo_takes_it_away_sharit": {
+  "small": 1
+ },
+ "sculpt_objects_actions.sculpt_this_object_takes_sculpt_mode_to_it_and_undo_gives_it_back_sharit": {
+  "small": 1
+ },
+ "sculpt_objects_actions.separate_keeps_each_parts_levels_and_detail_sharit": {
+  "small": 1
+ },
+ "sculpt_objects_actions.separate_of_an_object_in_one_piece_does_nothing_sharit": {
+  "small": 1
+ },
+ "sculpt_objects_actions.separate_takes_a_joined_object_apart_and_one_undo_puts_it_back_sharit": {
+  "small": 1
+ },
+ "sculpt_objects_actions.the_eye_of_the_object_being_sculpted_never_hides_it_sharit": {
+  "small": 1
+ },
+ "sculpt_objects_panel.a_folders_eye_hides_and_shows_what_it_holds": {
+  "small": 1
+ },
+ "sculpt_objects_panel.a_row_let_go_between_rows_moves_into_that_folder": {
+  "small": 1
+ },
+ "sculpt_objects_panel.a_second_tap_on_a_row_opens_its_name_for_typing": {
+  "small": 1
+ },
+ "sculpt_objects_panel.a_tap_on_a_folder_closes_and_opens_it": {
+  "small": 1
+ },
+ "sculpt_objects_panel.a_tap_on_a_row_sculpts_that_object_from_object_mode": {
+  "small": 1
+ },
+ "sculpt_objects_panel.an_object_let_go_on_a_folder_goes_into_it": {
+  "small": 1
+ },
+ "sculpt_objects_panel.an_object_let_go_on_another_is_combined_into_it": {
+  "small": 1
+ },
+ "sculpt_objects_panel.duplicate_copies_the_sculpted_object_under_its_row_and_sculpts_the_copy": {
+  "small": 1
+ },
+ "sculpt_objects_panel.new_folder_goes_above_the_sculpted_object_and_asks_its_name": {
+  "small": 1
+ },
+ "sculpt_objects_panel.the_eye_hides_an_object_but_never_the_sculpted_one": {
+  "small": 1
+ },
+ "sculpt_objects_panel.the_eye_is_large_and_still_hides_the_object": {
+  "small": 1
+ },
+ "sculpt_objects_panel.the_objects_panel_lists_meshes_and_folders": {
+  "small": 1
+ },
+ "sculpt_objects_top.delete_sculpts_the_next_row_and_one_undo_brings_it_back": {
+  "small": 1
+ },
+ "sculpt_objects_top.rows_show_each_objects_own_render_and_big_folders": {
+  "small": 1
+ },
+ "sculpt_objects_top.separate_on_one_piece_does_nothing": {
+  "small": 1
+ },
+ "sculpt_objects_top.separate_puts_the_parts_under_it_and_one_undo_joins_them": {
+  "small": 1
+ },
+ "sculpt_objects_top.the_list_grows_a_row_at_a_time_up_to_seven": {
+  "small": 1
+ },
+ "sculpt_objects_top.the_top_row_is_four_square_icon_buttons": {
+  "small": 1
+ },
+ "sculpt_objects_undo.a_folders_eye_in_sculpt_mode_is_one_undo_step": {
+  "small": 1
+ },
+ "sculpt_objects_undo.a_move_between_rows_in_sculpt_mode_is_one_undo_step": {
+  "small": 1
+ },
+ "sculpt_objects_undo.a_move_into_a_folder_in_sculpt_mode_is_one_undo_step": {
+  "small": 1
+ },
+ "sculpt_objects_undo.new_folder_in_sculpt_mode_is_one_undo_step": {
+  "small": 1
+ },
+ "sculpt_objects_undo.the_eye_in_sculpt_mode_is_one_undo_step": {
+  "small": 1
+ },
+ "sculpt_rail.a_tap_opens_a_panel_beside_the_rail_and_a_second_closes_it": {
+  "small": 1
+ },
+ "sculpt_rail.panels_open_together_stack_in_the_rails_order_and_fit_the_window": {
+  "small": 1
+ },
+ "sculpt_rail.the_three_panels_are_in_the_app_and_open_as_themselves": {
+  "small": 1
+ },
+ "sculpt_wires.dense_quads_wires_are_drawn_in_the_frame_as_blenders": {
+  "small": 1
+ },
+ "sculpt_wires.dense_triangles_and_ngons_wires_are_drawn_in_the_frame_as_blenders": {
+  "small": 1
+ },
+ "sculpt_wires.wires_orbit_times_on_a_mixed_dense_mesh": {
+  "small": 1
+ },
+ "search.a_tap_on_a_result_of_typed_text_runs_that_result": {
+  "blender-drawn": 1
+ },
+ "search.a_tap_on_a_search_result_runs_that_result": {
+  "blender-drawn": 1
+ },
+ "sharit_gear.the_gear_is_the_top_bars_rightmost_control_and_opens_preferences": {
+  "small": 1
+ },
+ "sharit_workspace_only.a_fresh_start_is_in_sculpting_and_offers_no_other_workspace": {
+  "small": 1
+ },
+ "sound.a_speaker_added_and_given_a_sound_by_touch_plays_in_the_scene": {
+  "cut": 1
+ },
+ "sound.display_waveform_set_by_touch_draws_the_strips_waveform": {
+  "blender-drawn": 2
+ },
+ "sound.play_audio_off_mutes_all_sound": {
+  "cut": 1
+ },
+ "switch_rows.switch_names_in_every_properties_tab_are_whole_and_lead_their_rows": {
+  "small": 1
+ },
+ "text_fields.a_tap_on_a_text_field_opens_it_and_a_second_tap_places_the_cursor": {
+  "small": 1
+ },
+ "undo_above_drawer.the_redo_capsule_stands_right_of_undo_above_the_drawer": {
+  "blender-drawn": 4,
+  "small": 1
+ },
+ "undo_above_drawer.undo_stays_then_rides_the_drawer_up_and_back": {
+  "blender-drawn": 2,
+  "small": 1
+ },
+ "workspace_drawer.compositing_drawer_button_shows_its_editor": {
+  "content": 1
+ },
+ "workspace_drawer.scripting_drawer_button_shows_its_editor": {
+  "blender-drawn": 3
+ },
+ "workspace_main.compositing_main_editor_fills_the_screen": {
+  "content": 1
+ },
+ "workspace_main.compositing_way_back_is_named_for_its_main_editor": {
+  "content": 1
+ },
+ "workspace_main.scripting_drawer_button_shows_the_console": {
+  "blender-drawn": 3
+ },
+ "workspace_main.scripting_has_the_3d_view_in_the_editors_list": {
+  "blender-drawn": 3
+ },
+ "workspace_main.scripting_main_editor_fills_the_screen": {
+  "blender-drawn": 3
+ },
+ "workspace_opening.a_new_file_opens_its_workspaces_as_arranged_again": {
+  "blender-drawn": 2
+ },
+ "workspace_opening.a_side_drawer_closed_by_touch_stays_closed_for_the_workspace": {
+  "blender-drawn": 2
+ },
+ "workspace_opening.a_tap_in_the_3d_view_beside_the_drawer_selects": {
+  "blender-drawn": 2
+ },
+ "workspace_opening.animation_opens_with_its_second_editor_below": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "workspace_opening.compositing_opens_with_its_second_editor_below": {
+  "content": 1
+ },
+ "workspace_opening.geometry_nodes_opens_with_its_second_editor_below": {
+  "content": 1
+ },
+ "workspace_opening.scripting_opens_with_its_main_editor_alone": {
+  "blender-drawn": 3
+ },
+ "workspace_opening.texture_paint_opens_with_its_second_editor_beside": {
+  "blender-drawn": 4
+ },
+ "workspace_opening.texture_paint_row_is_whole_beside_the_drawer_at_half_and_widest": {
+  "blender-drawn": 4
+ },
+ "workspace_opening.the_dock_open_beside_a_side_drawer_leaves_the_3d_view_its_room": {
+  "blender-drawn": 2
+ },
+ "workspace_opening.the_side_drawers_divider_resizes_and_hides_it": {
+  "blender-drawn": 2
+ },
+ "workspace_opening.uv_editing_opens_with_its_second_editor_beside": {
+  "blender-drawn": 2
+ },
+ "workspace_opening.uv_editing_row_is_whole_beside_the_drawer_at_half_and_widest": {
+  "blender-drawn": 2
+ },
+ "workspaces.animation_has_every_editor_of_blenders": {
+  "blender-drawn": 3,
+  "small": 1
+ },
+ "workspaces.compositing_has_every_editor_of_blenders": {
+  "content": 1
+ },
+ "workspaces.scripting_has_every_editor_of_blenders": {
+  "blender-drawn": 3
+ },
+ "workspaces.texture_paint_has_every_editor_of_blenders": {
+  "blender-drawn": 4
+ },
+ "workspaces.uv_editing_has_every_editor_of_blenders": {
+  "blender-drawn": 2
+ }
+}

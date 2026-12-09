@@ -31,6 +31,12 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 
@@ -52,6 +58,8 @@ struct ScrapeSampleData {
 };
 
 struct LocalData {
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts), in node order. */
+  Vector<int> node_verts;
   Vector<float3> positions;
   Vector<float3> local_positions;
   Vector<float3> normals;
@@ -186,6 +194,33 @@ static void sample_node_surface_mesh(const Depsgraph &depsgraph,
   accumulate_samples(positions, local_positions, normals, factors, sample);
 }
 
+/** #sparse_grid_verts for the sample's sphere (`radius`), the vertices sorted into node order (so
+ * sums over them come out as over the whole node). False when the node can't be restricted. */
+static bool sparse_sample_verts(const SculptSession &ss,
+                                const Brush &brush,
+                                const bke::pbvh::GridsNode &node,
+                                const float radius,
+                                Vector<int> &r_node_verts)
+{
+  r_node_verts.clear();
+  if (eBrushFalloffShape(brush.falloff_shape) != PAINT_FALLOFF_SHAPE_SPHERE ||
+      (brush.flag & BRUSH_FRONTFACE) || ss.cache->automasking)
+  {
+    return false;
+  }
+  const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  const int tiles = bke::pbvh::grid_tiles(key.grid_size);
+  bke::pbvh::ensure_grid_tile_bounds(key.grid_area, subdiv_ccg.positions, node);
+  if (node.tile_bounds_.size() != int64_t(node.grids().size()) * tiles * tiles) {
+    return false;
+  }
+  sparse_grid_verts_in_sphere(
+      subdiv_ccg, node, node.tile_bounds_, ss.cache->location_symm, radius, r_node_verts);
+  std::sort(r_node_verts.begin(), r_node_verts.end());
+  return true;
+}
+
 static void sample_node_surface_grids(const Depsgraph &depsgraph,
                                       const Object &object,
                                       const Brush &brush,
@@ -199,6 +234,39 @@ static void sample_node_surface_grids(const Depsgraph &depsgraph,
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
 
   const Span<int> grids = node.grids();
+  const float radius = cache.radius * brush.normal_radius_factor;
+
+  /* iPad: only the vertices in tiles the sample's sphere reaches, visited in node order, when
+   * nothing needs the whole node. The others add nothing (their factor is zero), so the sums are
+   * the same, bit for bit. */
+  if (sparse_sample_verts(ss, brush, node, radius, tls.node_verts)) {
+    const Span<int> node_verts = tls.node_verts;
+    const MutableSpan positions = gather_grids_positions_sparse(
+        subdiv_ccg, grids, node_verts, tls.positions);
+    tls.factors.resize(positions.size());
+    const MutableSpan<float> factors = tls.factors;
+    fill_factor_from_hide_and_mask_sparse(subdiv_ccg, grids, node_verts, factors);
+    filter_region_clip_factors(ss, positions, factors);
+    tls.distances.resize(positions.size());
+    const MutableSpan<float> distances = tls.distances;
+    calc_brush_distances(ss, positions, eBrushFalloffShape(brush.falloff_shape), distances);
+    filter_distances_with_radius(radius, distances, factors);
+    apply_hardness_to_distances(radius, cache.hardness, distances);
+    BKE_brush_calc_curve_factors(eBrushCurvePreset(brush.curve_distance_falloff_preset),
+                                 brush.curve_distance_falloff,
+                                 distances,
+                                 radius,
+                                 factors);
+    tls.local_positions.resize(positions.size());
+    MutableSpan<float3> local_positions = tls.local_positions;
+    math::transform_points(positions, mat, local_positions, false);
+    tls.normals.resize(positions.size());
+    MutableSpan<float3> normals = tls.normals;
+    gather_grids_normals_sparse(subdiv_ccg, grids, node_verts, normals);
+    accumulate_samples(positions, local_positions, normals, factors, sample);
+    return;
+  }
+
   const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
 
   tls.factors.resize(positions.size());
@@ -209,8 +277,6 @@ static void sample_node_surface_grids(const Depsgraph &depsgraph,
     calc_front_face(cache.view_normal_symm, subdiv_ccg, grids, factors);
   }
   auto_mask::calc_grids_factors(depsgraph, object, cache.automasking.get(), node, grids, factors);
-
-  const float radius = cache.radius * brush.normal_radius_factor;
 
   tls.distances.resize(positions.size());
   const MutableSpan<float> distances = tls.distances;
@@ -290,7 +356,8 @@ static void sample_node_surface_bmesh(const Depsgraph &depsgraph,
  * \returns an empty optional to indicate that no samples were taken.
  */
 static std::optional<ScrapeSampleData> sample_surface(const Depsgraph &depsgraph,
-                                                      const Object &object,
+                                                      const Sculpt &sd,
+                                                      Object &object,
                                                       const Brush &brush,
                                                       const float4x4 &mat,
                                                       const IndexMask &node_mask)
@@ -328,6 +395,18 @@ static std::optional<ScrapeSampleData> sample_surface(const Depsgraph &depsgraph
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: summed on the GPU when it can take the dab. */
+      gpu_sculpt::GridsMultiplaneSample gpu_sample;
+      if (gpu_sculpt::grids_multiplane_sample(sd, object, brush, mat, node_mask, gpu_sample)) {
+        for (const int side : IndexRange(2)) {
+          result.area_cos[side] = gpu_sample.area_cos[side];
+          result.area_nos[side] = gpu_sample.area_nos[side];
+          result.area_count[side] = gpu_sample.area_count[side];
+        }
+        break;
+      }
+#endif
       const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
       result = threading::parallel_reduce(
           node_mask.index_range(),
@@ -440,16 +519,28 @@ static void calc_grids(const Depsgraph &depsgraph,
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
 
   const Span<int> grids = node.grids();
-  const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+  /* iPad: only the vertices the dab can reach (#sparse_grid_verts), when nothing needs the whole
+   * node: those out of the brush's sphere get nothing (the first radius filter below). */
+  const bool sparse = sparse_grid_verts(ss, brush, node, tls.node_verts);
+  const MutableSpan positions = sparse ? gather_grids_positions_sparse(
+                                             subdiv_ccg, grids, tls.node_verts, tls.positions) :
+                                         gather_grids_positions(subdiv_ccg, grids, tls.positions);
 
   tls.factors.resize(positions.size());
   const MutableSpan<float> factors = tls.factors;
-  fill_factor_from_hide_and_mask(subdiv_ccg, grids, factors);
-  filter_region_clip_factors(ss, positions, factors);
-  if (brush.flag & BRUSH_FRONTFACE) {
-    calc_front_face(cache.view_normal_symm, subdiv_ccg, grids, factors);
+  if (sparse) {
+    fill_factor_from_hide_and_mask_sparse(subdiv_ccg, grids, tls.node_verts, factors);
+    filter_region_clip_factors(ss, positions, factors);
   }
-  auto_mask::calc_grids_factors(depsgraph, object, cache.automasking.get(), node, grids, factors);
+  else {
+    fill_factor_from_hide_and_mask(subdiv_ccg, grids, factors);
+    filter_region_clip_factors(ss, positions, factors);
+    if (brush.flag & BRUSH_FRONTFACE) {
+      calc_front_face(cache.view_normal_symm, subdiv_ccg, grids, factors);
+    }
+    auto_mask::calc_grids_factors(
+        depsgraph, object, cache.automasking.get(), node, grids, factors);
+  }
 
   tls.distances.resize(positions.size());
   const MutableSpan<float> distances = tls.distances;
@@ -483,7 +574,12 @@ static void calc_grids(const Depsgraph &depsgraph,
   scale_translations(translations, factors);
 
   clip_and_lock_translations(sd, ss, positions, translations);
-  apply_translations(translations, grids, subdiv_ccg);
+  if (sparse) {
+    apply_translations_sparse(translations, grids, tls.node_verts, subdiv_ccg);
+  }
+  else {
+    apply_translations(translations, grids, subdiv_ccg);
+  }
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,
@@ -604,7 +700,7 @@ void do_multiplane_scrape_brush(const Depsgraph &depsgraph,
   if (brush.flag2 & BRUSH_MULTIPLANE_SCRAPE_DYNAMIC) {
     /* Sample the individual normal and area center of the areas at both sides of the cursor. */
     const std::optional<ScrapeSampleData> sample = sample_surface(
-        depsgraph, object, brush, mat, node_mask);
+        depsgraph, sd, object, brush, mat, node_mask);
     if (!sample) {
       return;
     }
@@ -682,6 +778,22 @@ void do_multiplane_scrape_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::mesh_multiplane_scrape_brush(depsgraph,
+                                                   sd,
+                                                   object,
+                                                   brush,
+                                                   mat,
+                                                   multiplane_scrape_planes[0],
+                                                   multiplane_scrape_planes[1],
+                                                   ss.cache->multiplane_scrape_angle,
+                                                   strength,
+                                                   node_mask))
+      {
+        break;
+      }
+#endif
       Mesh &mesh = *id_cast<Mesh *>(object.data);
       const MeshAttributeData attribute_data(mesh);
       MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
@@ -707,6 +819,21 @@ void do_multiplane_scrape_brush(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::grids_multiplane_scrape_brush(sd,
+                                                    object,
+                                                    brush,
+                                                    mat,
+                                                    multiplane_scrape_planes[0],
+                                                    multiplane_scrape_planes[1],
+                                                    ss.cache->multiplane_scrape_angle,
+                                                    strength,
+                                                    node_mask))
+      {
+        break;
+      }
+#endif
       SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
       MutableSpan<float3> positions = subdiv_ccg.positions;
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();

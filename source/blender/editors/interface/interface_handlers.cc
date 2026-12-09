@@ -85,6 +85,11 @@
 #include "WM_types.hh"
 #include "wm_event_system.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_panels.hh"
+#  include "ED_sharit_popups.hh"
+#endif
+
 namespace blender::ui {
 
 static CLG_LogRef LOG = {"ui.handler"};
@@ -1304,6 +1309,9 @@ static void apply_but_BLOCK(bContext *C, Button *but, HandleButtonData *data)
 
 static void apply_but_TOG(bContext *C, Button *but, HandleButtonData *data)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  WM_ios_haptic(0);
+#endif
   const double value = button_value_get(but);
   int value_toggle;
   if (but->bit) {
@@ -1326,6 +1334,9 @@ static void apply_but_TOG(bContext *C, Button *but, HandleButtonData *data)
 
 static void apply_but_ROW(bContext *C, Block *block, Button *but, HandleButtonData *data)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  WM_ios_haptic(0);
+#endif
   button_value_set(but, but->hardmax);
 
   apply_but_func(C, but);
@@ -1400,6 +1411,9 @@ static void apply_but_TEX(bContext *C, Button *but, HandleButtonData *data)
 
 static void apply_but_TAB(bContext *C, Button *but, HandleButtonData *data)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  WM_ios_haptic(0);
+#endif
   if (data->text_edit.edit_string) {
     button_string_set(C, but, data->text_edit.edit_string);
     button_update_edited(but);
@@ -3277,6 +3291,9 @@ static void textedit_string_ensure_max_length(Button *but, TextEdit &text_edit, 
 
 static void textedit_string_set(Button *but, TextEdit &text_edit, const char *str)
 {
+  if (str == nullptr) {
+    str = "";
+  }
   if (text_edit.is_str_dynamic) {
     textedit_string_ensure_max_length(but, text_edit, strlen(str) + 1);
   }
@@ -3830,6 +3847,7 @@ static void textedit_begin(bContext *C, Button *but, HandleButtonData *data)
   const bool is_textbox = ELEM(but->type, ButtonType::TextBox);
 
   bool no_zero_strip = false;
+  GHOST_ISystem *ghost_system = GHOST_ISystem::getSystem();
 
   MEM_SAFE_DELETE(text_edit.edit_string);
 
@@ -3965,13 +3983,58 @@ static void textedit_begin(bContext *C, Button *but, HandleButtonData *data)
      * that region to ensure it is in view can't work and causes issues. #97530 */
     but_ensure_in_view(C, data->region, but);
   }
+#if (WITH_APPLE_CROSSPLATFORM)
+  /*
+   IOS_FIXME - this seems a long winded way to generate window coords,
+   there must be a better way
+   */
+  rcti button_pixel_rect = {0, 0, 0, 0};
+  /* The button's own region: a text edit begun from a popup's handler (a popup's semi-modal
+   * search field, the asset shelf popover's) has no region in the context. */
+  ARegion *region = data->region ? data->region : CTX_wm_region(C);
+  rcti region_rect = {0, 0, 0, 0};
+  if (region) {
+    button_to_pixelrect(&button_pixel_rect, region, but->block, but);
+    region_rect = region->winrct;
+  }
+  GHOST_Rect text_box(button_pixel_rect.xmin + region_rect.xmin,
+                      button_pixel_rect.ymin + region_rect.ymin,
+                      button_pixel_rect.xmax + region_rect.xmin,
+                      button_pixel_rect.ymax + region_rect.ymin);
+
+  /* IOS_FIXME - Is this the right place to get the font? */
+  uiFontStyle fstyle = style_get()->widget;
+
+  GHOST_KeyboardProperties keyboard_properties;
+  keyboard_properties.keyboard_type = is_num_but ?
+                                          GHOST_KeyboardProperties::decimal_numpad_keyboard_type :
+                                          GHOST_KeyboardProperties::ascii_keyboard_type;
+  keyboard_properties.font_size = fstyle.points;
+  /* IOS_FIXME - get the font colour from some appropriate place.. */
+  keyboard_properties.font_color[0] = 1.0f;
+  keyboard_properties.font_color[1] = 1.0f;
+  keyboard_properties.font_color[2] = 1.0f;
+  keyboard_properties.font_color[3] = 1.0f;
+  keyboard_properties.inital_text_state = GHOST_KeyboardProperties::select_all_text;
+  keyboard_properties.text_select_range[0] = 0;
+  keyboard_properties.text_select_range[1] = 0;
+  keyboard_properties.text_box_origin[0] = text_box.l_;
+  keyboard_properties.text_box_origin[1] = text_box.b_;
+  keyboard_properties.text_box_size[0] = text_box.getWidth();
+  keyboard_properties.text_box_size[1] = text_box.getHeight();
+  keyboard_properties.tip_text = but->tip.data();
+  keyboard_properties.text_string = text_edit.edit_string;
+
+  ghost_system->popupOnScreenKeyboard(static_cast<GHOST_IWindow *>(win->runtime->ghostwin),
+                                      keyboard_properties);
+#endif
+
   /* Text buttons already shows text exit cursor. */
   if (but->type != ButtonType::TextBox) {
     WM_cursor_modal_set(win, WM_CURSOR_TEXT_EDIT);
   }
 
   /* Temporarily turn off window auto-focus on platforms that support it. */
-  GHOST_ISystem *ghost_system = GHOST_ISystem::getSystem();
   ghost_system->setAutoFocus(false);
 
   /* While Blender's own on-screen keyboard is up it is the keyboard: raising the platform one as
@@ -3992,8 +4055,26 @@ static void textedit_end(bContext *C, Button *but, HandleButtonData *data)
 {
   TextEdit &text_edit = data->text_edit;
   wmWindow *win = data->window;
+  GHOST_ISystem *ghost_system = GHOST_ISystem::getSystem();
 
   ED_workspace_status_text(C, nullptr);
+
+#if (WITH_APPLE_CROSSPLATFORM)
+  /* Hide keyboard and retrieve keyboard text */
+  ghost_system->hideOnScreenKeyboard(static_cast<GHOST_IWindow *>(win->runtime->ghostwin));
+  const char *keyboard_string = ghost_system->getKeyboardInput(
+      static_cast<GHOST_IWindow *>(win->runtime->ghostwin));
+
+  /*
+   * IOS_FIXME:
+   * This doesn't seem ideal but dynamically generating keyboard events to modify the
+   * text is tricky on iOS since you also need to take into account cuts, pastes and
+   * any other editing you can do with an iOS keyboard
+   */
+  if (but) {
+    textedit_string_set(but, but->active->text_edit, keyboard_string);
+  }
+#endif
 
   if (but) {
     if (but_is_utf8(but)) {
@@ -4046,7 +4127,6 @@ static void textedit_end(bContext *C, Button *but, HandleButtonData *data)
   WM_cursor_modal_restore(win);
 
   /* Turn back on the auto-focusing of windows. */
-  GHOST_ISystem *ghost_system = GHOST_ISystem::getSystem();
   ghost_system->setAutoFocus(true);
 
   ghost_system->hideOnScreenKeyboard(static_cast<GHOST_IWindow *>(win->runtime->ghostwin));
@@ -4537,6 +4617,28 @@ static int do_but_textedit(
         }
         break;
       }
+#if (WITH_APPLE_CROSSPLATFORM)
+      case EVT_TEXTEDIT: {
+        if (but) {
+          GHOST_ISystem *ghost_system = GHOST_ISystem::getSystem();
+          const char *keyboard_string = ghost_system->getKeyboardInput(
+              static_cast<GHOST_IWindow *>(win->runtime->ghostwin));
+          if (but->active->text_edit.edit_string) {
+            textedit_string_set(but, but->active->text_edit, keyboard_string);
+            /* Show what's typed as it's typed: the cursor at the end, nothing selected. */
+            but->pos = short(strlen(but->active->text_edit.edit_string));
+            but->selsta = but->selend = but->pos;
+          }
+          changed = true;
+          /* Applied as typed only where Blender does (search fields: `BUT_TEXTEDIT_UPDATE`);
+           * elsewhere the field shows it and it applies when the entry ends. Applying every field
+           * live gave the original text away on the first keystroke (`apply_but_TEX`), so Esc and
+           * the bar's Cancel had nothing to restore. */
+          update = (but->flag & BUT_TEXTEDIT_UPDATE) != 0;
+        }
+        break;
+      }
+#endif
       default: {
         break;
       }
@@ -9204,6 +9306,36 @@ static int do_but_TRACKPREVIEW(
   return WM_UI_HANDLER_CONTINUE;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * Classic on iOS, a finger: a tap activates a control, a drag looks for something to drag.
+ * A finger drag that starts on a control that only responds to a tap (a text field, a button,
+ * a menu, a toggle, a list row) leaves it alone, so the drag moves an editor edge or scrolls the
+ * region instead (as in an iOS scroll view). A number field or slider is dragged sideways; a
+ * mostly vertical drag on one scrolls. Menus and popups keep Blender's press-drag-release.
+ * The Apple Pencil, a mouse and a trackpad are not affected.
+ */
+static bool button_ios_finger_drag_passes(const Block *block,
+                                          const Button *but,
+                                          const wmEvent *event)
+{
+  if (event->type != LEFTMOUSE || event->val != KM_PRESS || !WM_ios_touch_ux()) {
+    return false;
+  }
+  const unsigned char touch = event->tablet.ios_touch;
+  if (!(touch & WM_IOS_TOUCH_FINGER) || !(touch & WM_IOS_TOUCH_DRAG)) {
+    return false;
+  }
+  if (but->active == nullptr || but->active->state != BUTTON_STATE_HIGHLIGHT) {
+    return false;
+  }
+  if (block_is_menu(block) || (block->flag & (BLOCK_POPUP | BLOCK_POPOVER))) {
+    return false;
+  }
+  return UI_ios_button_is_tap_only(but, (touch & WM_IOS_TOUCH_VERTICAL) != 0);
+}
+#endif
+
 static int do_button(bContext *C, Block *block, Button *but, const wmEvent *event)
 {
   HandleButtonData *data = but->active;
@@ -9351,6 +9483,12 @@ static int do_button(bContext *C, Block *block, Button *but, const wmEvent *even
      * through to parts of the UI that are logically behind this button, see: #92364. */
     return WM_UI_HANDLER_CONTINUE;
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (button_ios_finger_drag_passes(block, but, event)) {
+    return WM_UI_HANDLER_CONTINUE;
+  }
+#endif
 
   switch (but->type) {
     case ButtonType::But:
@@ -9603,6 +9741,13 @@ static ARegion *but_tooltip_init(
 
 static void button_tooltip_timer_reset(bContext *C, Button *but)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Classic on iOS: no tooltips under a finger (it can't hover; a held finger is a press). */
+  if (WM_ios_touch_ux() && WM_ios_touch_last_is_finger()) {
+    WM_tooltip_timer_clear(C, but->active ? but->active->window : CTX_wm_window(C));
+    return;
+  }
+#endif
   wmWindowManager *wm = CTX_wm_manager(C);
   HandleButtonData *data = but->active;
 
@@ -10282,6 +10427,38 @@ Button *context_active_but_prop_get(const bContext *C,
                                     PropertyRNA **r_prop,
                                     int *r_index)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's own panels (decision 15): while SHARiT runs a property operator for a row, that
+   * row's property stands in for the active button. */
+  {
+    static Button sharit_but;
+    int state = 0;
+    if (ed::sharit::active_property_override(r_ptr, r_prop, r_index, &state)) {
+      sharit_but.rnapoin = *r_ptr;
+      sharit_but.rnaprop = *r_prop;
+      sharit_but.rnaindex = *r_index;
+      sharit_but.flag = 0;
+      if (state & ed::sharit::ACTIVE_PROPERTY_ANIMATED) {
+        sharit_but.flag |= BUT_ANIMATED;
+      }
+      if (state & ed::sharit::ACTIVE_PROPERTY_KEYED) {
+        sharit_but.flag |= BUT_ANIMATED_KEY;
+      }
+      if (state & ed::sharit::ACTIVE_PROPERTY_DRIVEN) {
+        sharit_but.flag |= BUT_DRIVEN;
+      }
+      /* As Blender's own button for this property would be: a data-block field is a clearable
+       * search menu (the eyedropper's poll asks), and every row pushes undo. */
+      sharit_but.type = ButtonType::Num;
+      if (*r_prop && RNA_property_type(*r_prop) == PROP_POINTER) {
+        sharit_but.type = ButtonType::SearchMenu;
+        sharit_but.flag |= BUT_VALUE_CLEAR;
+      }
+      sharit_but.flag |= BUT_UNDO;
+      return &sharit_but;
+    }
+  }
+#endif
   ARegion *region_popup = CTX_wm_region_popup(C);
   return region_active_but_prop_get(
       region_popup ? region_popup : CTX_wm_region(C), r_ptr, r_prop, r_index);
@@ -10625,6 +10802,14 @@ static void foreach_semi_modal_but_as_active(bContext *C,
   for (Block &block : region->runtime->uiblocks) {
     for (Button &but : block.buttons()) {
       if ((but.flag & BUT_FORCE_SEMI_MODAL_ACTIVE) || but.semi_modal_state) {
+#ifdef WITH_APPLE_CROSSPLATFORM
+        if (!but.semi_modal_state && ed::sharit::popup_skips_text_entry_on_open(C, region, &block))
+        {
+          /* SHARiT Classic Touch: a popup's always-typing search field (the brush popup's) waits
+           * for a tap, so the keyboard doesn't come up over the popup as it opens. */
+          continue;
+        }
+#endif
         with_but_active_as_semi_modal(C, region, &but, [&]() { fn(&but); });
       }
     }
@@ -13251,6 +13436,16 @@ static int region_handler(bContext *C, const wmEvent *event, void * /*userdata*/
   if (retval == WM_UI_HANDLER_CONTINUE) {
     if (but) {
       retval = handle_button_event(C, event, but);
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (retval == WM_UI_HANDLER_CONTINUE && event->type == MOUSEMOVE &&
+          region_find_active_but(region) == nullptr && ed::sharit::finger_move_enters_button())
+      {
+        /* SHARiT Classic Touch: a finger doesn't hover. The move that begins a tap and leaves a
+         * button still highlighted (the one a closed menu was opened from) also enters the
+         * button under the finger, so the press that follows reaches it. */
+        retval = handle_button_over(C, event, region);
+      }
+#endif
     }
     else {
       retval = handle_button_over(C, event, region);
@@ -13276,6 +13471,23 @@ static int region_handler(bContext *C, const wmEvent *event, void * /*userdata*/
 
   return retval;
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT: the postponed functions run now, as after an event (a native control that ran a button
+ * with #button_execute, sharit_outliner.mm). */
+void button_funcs_after_apply(bContext *C)
+{
+  apply_but_funcs_after(C);
+}
+
+/* SHARiT: a button run with #button_execute queues no undo step (its exit is told the caller
+ * handles undo, as Blender's own callers of it do); this queues the step a click on the button
+ * would, for #button_funcs_after_apply to push. */
+void button_undo_queue(Button *but)
+{
+  apply_but_undo(but);
+}
+#endif
 
 static void region_handler_remove(bContext *C, void * /*userdata*/)
 {
@@ -13506,6 +13718,11 @@ static int handler_region_menu(bContext *C, const wmEvent *event, void * /*userd
 static int popup_handler(bContext *C, const wmEvent *event, void *userdata)
 {
   PopupBlockHandle *menu = static_cast<PopupBlockHandle *>(userdata);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (ed::sharit::popup_event_held(C, menu, event)) {
+    return WM_UI_HANDLER_BREAK; /* SHARiT Classic Touch: the pointer is the native menu's. */
+  }
+#endif
   /* we block all events, this is modal interaction,
    * except for drop events which is described below */
   int retval = WM_UI_HANDLER_BREAK;

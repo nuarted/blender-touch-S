@@ -20,6 +20,10 @@
 #  include <tbb/blocked_range.h>
 #  include <tbb/task_arena.h>
 #  include <tbb/task_scheduler_observer.h>
+#  ifdef __APPLE__
+#    include <TargetConditionals.h>
+#    include <pthread/qos.h>
+#  endif
 #  if TBB_INTERFACE_VERSION_MAJOR >= 10
 #    include <tbb/global_control.h>
 #    define WITH_TBB_GLOBAL_CONTROL
@@ -65,10 +69,40 @@ static void ensure_flush_denormals_observer()
 {
   static FlushDenormalsObserver observer;
 }
+
+#  if defined(__APPLE__) && TARGET_OS_IOS
+/**
+ * iOS: the task scheduler's worker threads do interactive work (a sculpt stroke, the viewport), so
+ * they get the interactive quality of service. Without it they run at the default class, and iOS
+ * can place them on the efficiency cores while the main thread waits for them.
+ */
+class InteractiveQosObserver : public tbb::task_scheduler_observer {
+ public:
+  InteractiveQosObserver()
+  {
+    this->observe(true);
+  }
+
+  ~InteractiveQosObserver() override
+  {
+    this->observe(false);
+  }
+
+  void on_scheduler_entry(bool is_worker) override
+  {
+    if (is_worker) {
+      pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    }
+  }
+};
+#  endif
 #endif
 
 void BLI_task_scheduler_init(const bool use_flush_denormals_to_zero)
 {
+#if defined(WITH_TBB) && defined(__APPLE__) && TARGET_OS_IOS
+  static InteractiveQosObserver qos_observer;
+#endif
   if (use_flush_denormals_to_zero) {
     /* The main thread is not observed by the task scheduler, set it directly. */
     SIMD_SET_FLUSH_TO_ZERO;

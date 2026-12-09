@@ -1,0 +1,27 @@
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "NODE_PT_gizmo_display",
+      "title": "Gizmos",
+      "closed": false,
+      "hide_header": true,
+      "data": "space",
+      "when": "tree_type == 'CompositorNodeTree'",
+      "rows": [
+        {
+          "label": "Viewport Gizmos",
+          "active": "show_gizmo"
+        },
+        {
+          "separator": true
+        },
+        {
+          "prop": "show_gizmo_active_node",
+          "text": "Active Node",
+          "active": "show_gizmo and node_tree"
+        }
+      ]
+    }
+  ]
+}

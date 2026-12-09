@@ -1,0 +1,16 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_denoise.cc",
+  "sections": [
+    {
+      "id": "CompositorNodeDenoise_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": []
+    }
+  ],
+  "unresolved": [
+    "error label depends on the build (OpenImageDenoise) and platform support, not on node data"
+  ]
+}

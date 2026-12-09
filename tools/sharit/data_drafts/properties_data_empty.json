@@ -1,0 +1,31 @@
+{
+  "root": "object",
+  "needs": "object",
+  "sections": [
+    {
+      "id": "DATA_PT_empty",
+      "title": "Empty",
+      "when": "object.type == 'EMPTY'",
+      "rows": [
+        {"prop": "empty_display_type", "text": "Display As"},
+        {"prop": "empty_display_size", "text": "Size"},
+        {"prop": "empty_image_offset", "index": 0, "text": "Offset X", "when": "empty_display_type == 'IMAGE'"},
+        {"prop": "empty_image_offset", "index": 1, "text": "Y", "when": "empty_display_type == 'IMAGE'"},
+        {"prop": "empty_image_depth", "text": "Depth", "expand": true, "when": "empty_display_type == 'IMAGE'", "enabled": "not show_in_front"},
+        {"prop": "empty_image_side", "text": "Side", "expand": true, "when": "empty_display_type == 'IMAGE'"},
+        {"prop": "show_empty_image_orthographic", "text": "Orthographic", "heading": "Show In", "when": "empty_display_type == 'IMAGE'"},
+        {"prop": "show_empty_image_perspective", "text": "Perspective", "when": "empty_display_type == 'IMAGE'"},
+        {"prop": "show_empty_image_only_axis_aligned", "text": "Only Axis Aligned", "when": "empty_display_type == 'IMAGE'"},
+        {"prop": "color", "index": 3, "text": "Opacity", "leading": "use_empty_image_alpha", "slider": true, "when": "empty_display_type == 'IMAGE'"}
+      ]
+    },
+    {
+      "id": "DATA_PT_empty_image",
+      "title": "Image",
+      "when": "object.type == 'EMPTY' and empty_display_type == 'IMAGE'",
+      "rows": [
+        {"id_picker": "data", "open": "image.open", "unlink": "object.unlink_data"}
+      ]
+    }
+  ]
+}

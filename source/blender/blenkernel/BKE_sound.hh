@@ -194,6 +194,22 @@ void BKE_sound_seek_scene(Main *bmain, Scene *scene);
 
 double BKE_sound_sync_scene(Scene *scene);
 
+/** -=S=- (bench tests): what the scene's sound is doing, read from Blender's own state. */
+struct SoundBenchState {
+  /** Blender's sound device is open. */
+  bool device_open = false;
+  /** The scene's playback and scrub handles: 0 none, 1 playing, 2 paused, 3 stopped. */
+  int playback = 0;
+  int scrub = 0;
+  /** The playback handle's position in seconds (0 without one). */
+  double position = 0.0;
+  /** Peak of each channel of the scene's own mix (scene volume and mute, each strip's volume,
+   * pan and mute) over `seconds` from the current frame; at most 8 channels. */
+  int channels = 0;
+  float peak[8] = {};
+};
+bool BKE_sound_bench_state(Scene *scene, double seconds, SoundBenchState *r_state);
+
 void BKE_sound_read_waveform(Main *bmain, bSound *sound, bool *stop);
 
 void BKE_sound_update_scene(Depsgraph *depsgraph, Scene *scene);

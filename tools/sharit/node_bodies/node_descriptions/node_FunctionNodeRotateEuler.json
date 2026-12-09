@@ -1,0 +1,22 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/function/nodes/node_fn_rotate_euler.cc",
+  "sections": [
+    {
+      "id": "FunctionNodeRotateEuler_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "rotation_type",
+          "expand": true
+        },
+        {
+          "prop": "space",
+          "expand": true
+        }
+      ]
+    }
+  ]
+}

@@ -50,6 +50,10 @@
 
 #include "action_intern.hh" /* own include */
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_action.hh"
+#endif
+
 namespace blender {
 
 /* -------------------------------------------------------------------- */
@@ -206,8 +210,21 @@ static void set_v2d_height(View2D *v2d, const size_t item_count, const bool add_
   ui::view2d_curRect_clamp_y(v2d);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT: set while #action_main_region_draw_sharit runs (the native canvas draws the region). */
+static bool g_sharit_canvas = false;
+#endif
+
 static void action_main_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the native Dope Sheet for Touch (style 1; `editors/sharit/sharit_action_editor.mm`)
+   * draws the region itself when it covers it (through #action_main_region_draw_sharit);
+   * otherwise Blender draws as always. */
+  if (!g_sharit_canvas && ed::sharit::action_region_draw(C, region)) {
+    return;
+  }
+#endif
   /* draw entirely, view changes should be handled here */
   SpaceAction *saction = CTX_wm_space_action(C);
   Scene *scene = CTX_data_scene(C);
@@ -294,6 +311,11 @@ static void action_main_region_draw(const bContext *C, ARegion *region)
   /* gizmos */
   WM_gizmomap_draw(region->runtime->gizmo_map, C, WM_GIZMOMAP_DRAWSTEP_2D);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (g_sharit_canvas) {
+    return; /* (SHARiT: interface, the canvas's native ruler.) */
+  }
+#endif
   /* scrubbing region */
   const int fps = round_db_to_int(scene->frames_per_second());
   ED_time_scrub_draw(region, scene, saction->flag & SACTION_DRAWTIME, true, fps);
@@ -301,6 +323,12 @@ static void action_main_region_draw(const bContext *C, ARegion *region)
 
 static void action_main_region_draw_overlay(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the native canvas drew the overlay's content (#action_main_region_draw_sharit). */
+  if (!g_sharit_canvas && ed::sharit::action_region_overlay_covered(C, region)) {
+    return;
+  }
+#endif
   /* draw entirely, view changes should be handled here */
   const SpaceAction *saction = CTX_wm_space_action(C);
   const Scene *scene = CTX_data_scene(C);
@@ -313,6 +341,13 @@ static void action_main_region_draw_overlay(const bContext *C, ARegion *region)
   timeline_draw_cache(saction, obact, scene);
   GPU_matrix_pop_projection();
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* (SHARiT: the scrub box and the scrollers are interface; the canvas draws the current frame's
+   * line itself.) */
+  if (g_sharit_canvas) {
+    return;
+  }
+#endif
   /* scrubbing region */
   ED_time_scrub_draw_current_frame(
       region, scene, saction->flag & SACTION_DRAWTIME, region->winy >= UI_ANIM_MINY);
@@ -322,6 +357,16 @@ static void action_main_region_draw_overlay(const bContext *C, ARegion *region)
   ui::view2d_scrollers_draw(v2d, &scroller_mask);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+void action_main_region_draw_sharit(const bContext *C, ARegion *region)
+{
+  g_sharit_canvas = true;
+  action_main_region_draw(C, region);
+  action_main_region_draw_overlay(C, region);
+  g_sharit_canvas = false;
+}
+#endif
+
 /* add handlers, stuff you only do once or on area/region changes */
 static void action_channel_region_init(wmWindowManager *wm, ARegion *region)
 {
@@ -329,6 +374,13 @@ static void action_channel_region_init(wmWindowManager *wm, ARegion *region)
 
   /* ensure the 2d view sync works - main region has bottom scroller */
   region->v2d.scroll = V2D_SCROLL_BOTTOM;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (iOS): no bottom scroller. A list never scrolls sideways (#V2D_COMMONVIEW_LIST: zoom
+   * locked, `keeptot` strict), SHARiT does not draw View2D scrollers, and the scroller lies over
+   * the list (it does not shorten the mask, so the vertical sync above is the same without it):
+   * an unseen strip that took a tap on the rows under it (`view2d.scroller_activate`). */
+  region->v2d.scroll &= ~V2D_SCROLL_BOTTOM;
+#endif
 
   view2d_region_reinit(&region->v2d, ui::V2D_COMMONVIEW_LIST, region->winx, region->winy);
 
@@ -342,8 +394,24 @@ static void action_channel_region_init(wmWindowManager *wm, ARegion *region)
   WM_event_add_keymap_handler(&region->runtime->handlers, keymap);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+void action_channel_region_v2d_height_sharit(View2D *v2d,
+                                             const size_t item_count,
+                                             const bool add_marker_padding)
+{
+  set_v2d_height(v2d, item_count, add_marker_padding);
+}
+#endif
+
 static void action_channel_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the channels as a native list for Touch (style 1; `editors/sharit/sharit_action_editor.mm`)
+   * when it covers the region; otherwise Blender draws as always. */
+  if (ed::sharit::action_channels_region_draw(C, region)) {
+    return;
+  }
+#endif
   /* draw entirely, view changes should be handled here */
   bAnimContext ac;
   const bool has_valid_animcontext = ANIM_animdata_get_context(C, &ac);

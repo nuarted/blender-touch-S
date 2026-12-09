@@ -1,0 +1,42 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_defocus.cc",
+  "sections": [
+    {
+      "id": "CompositorNodeDefocus_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "label": "Bokeh Type:"
+        },
+        {
+          "prop": "bokeh",
+          "text": "-"
+        },
+        {
+          "prop": "angle"
+        },
+        {
+          "prop": "f_stop",
+          "active": "use_zbuffer"
+        },
+        {
+          "prop": "blur_max"
+        },
+        {
+          "id_picker": "scene",
+          "text": "-"
+        },
+        {
+          "prop": "use_zbuffer"
+        },
+        {
+          "prop": "z_scale",
+          "active": "not use_zbuffer"
+        }
+      ]
+    }
+  ]
+}

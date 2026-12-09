@@ -363,6 +363,8 @@ set(SRC
   BLI_serialize.hh
   BLI_session_uid.hh
   BLI_set.hh
+  BLI_sharit_dev_switch.hh
+  BLI_sharit_support.hh
   BLI_set_slots.hh
   BLI_shared_cache.hh
   BLI_simd.hh

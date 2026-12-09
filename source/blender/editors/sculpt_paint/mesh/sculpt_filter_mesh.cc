@@ -13,6 +13,7 @@
 
 #include "MEM_guardedalloc.h"
 
+#include "BLI_bit_span_ops.hh"
 #include "BLI_enumerable_thread_specific.hh"
 #include "BLI_hash_c.hh"
 #include "BLI_index_range.hh"
@@ -32,6 +33,7 @@
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
+#include "BKE_sharit_damage.hh"
 #include "BKE_paint_types.hh"
 
 #include "WM_api.hh"
@@ -48,6 +50,12 @@
 #include "sculpt_cloth.hh"
 #include "sculpt_face_set.hh"
 #include "sculpt_intern.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "BLI_string.hh"
+
+#  include "sculpt_gpu.hh"
+#  include "sculpt_gpu_mesh.hh"
+#endif
 #include "sculpt_smooth.hh"
 #include "sculpt_undo.hh"
 
@@ -140,6 +148,10 @@ void cache_init(bContext *C,
   bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(ob);
 
   ss.filter_cache = MEM_new<filter::Cache>(__func__);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the dense GPU module's per-stroke state starts over. */
+  gpu_sculpt::mesh_stroke_begin();
+#endif
   ss.filter_cache->start_filter_strength = start_strength;
   ss.filter_cache->has_dragged = false;
   ss.filter_cache->random_seed = rand();
@@ -1337,8 +1349,13 @@ static void calc_surface_smooth_filter(const Depsgraph &depsgraph,
       const GroupedSpan<int> vert_to_face_map = mesh.vert_to_face_map();
       threading::EnumerableThreadSpecific<LocalData> all_tls;
       MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (F6): the neighbors found once a filter run. */
+      const sharit::MeshNeighbors *kept_neighbors = sharit::mesh_neighbors(
+          object, *ss.filter_cache, node_mask);
+#endif
       node_mask.foreach_index(
-          [&](const int i) {
+          [&](const int i, [[maybe_unused]] const int pos) {
             LocalData &tls = all_tls.local();
             const Span<int> verts = nodes[i].verts();
             const Span<float3> positions = gather_data_mesh(
@@ -1354,13 +1371,17 @@ static void calc_surface_smooth_filter(const Depsgraph &depsgraph,
             scale_factors(factors, strength);
             clamp_factors(factors, 0.0f, 1.0f);
 
-            const GroupedSpan<int> neighbors = calc_vert_neighbors(faces,
-                                                                   corner_verts,
-                                                                   vert_to_face_map,
-                                                                   attribute_data.hide_poly,
-                                                                   verts,
-                                                                   tls.neighbor_offsets,
-                                                                   tls.neighbor_data);
+            const GroupedSpan<int> neighbors =
+#ifdef WITH_APPLE_CROSSPLATFORM
+                kept_neighbors ? kept_neighbors->get(pos) :
+#endif
+                calc_vert_neighbors(faces,
+                                    corner_verts,
+                                    vert_to_face_map,
+                                    attribute_data.hide_poly,
+                                    verts,
+                                    tls.neighbor_offsets,
+                                    tls.neighbor_data);
 
             tls.average_positions.reinitialize(verts.size());
             const MutableSpan<float3> average_positions = tls.average_positions;
@@ -1387,7 +1408,7 @@ static void calc_surface_smooth_filter(const Depsgraph &depsgraph,
           },
           exec_mode::grain_size(1));
       node_mask.foreach_index(
-          [&](const int i) {
+          [&](const int i, [[maybe_unused]] const int pos) {
             LocalData &tls = all_tls.local();
             const Span<int> verts = nodes[i].verts();
 
@@ -1403,13 +1424,17 @@ static void calc_surface_smooth_filter(const Depsgraph &depsgraph,
             const MutableSpan<float3> laplacian_disp = gather_data_mesh(
                 all_laplacian_disp.as_span(), verts, tls.laplacian_disp);
 
-            const GroupedSpan<int> neighbors = calc_vert_neighbors(faces,
-                                                                   corner_verts,
-                                                                   vert_to_face_map,
-                                                                   attribute_data.hide_poly,
-                                                                   verts,
-                                                                   tls.neighbor_offsets,
-                                                                   tls.neighbor_data);
+            const GroupedSpan<int> neighbors =
+#ifdef WITH_APPLE_CROSSPLATFORM
+                kept_neighbors ? kept_neighbors->get(pos) :
+#endif
+                calc_vert_neighbors(faces,
+                                    corner_verts,
+                                    vert_to_face_map,
+                                    attribute_data.hide_poly,
+                                    verts,
+                                    tls.neighbor_offsets,
+                                    tls.neighbor_data);
 
             tls.average_positions.resize(verts.size());
             const MutableSpan<float3> average_laplacian_disps = tls.average_positions;
@@ -1636,8 +1661,13 @@ static void calc_sharpen_filter(const Depsgraph &depsgraph,
       const GroupedSpan<int> vert_to_face_map = mesh.vert_to_face_map();
       threading::EnumerableThreadSpecific<LocalData> all_tls;
       MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (F6): the neighbors found once a filter run. */
+      const sharit::MeshNeighbors *kept_neighbors = sharit::mesh_neighbors(
+          object, *ss.filter_cache, node_mask);
+#endif
       node_mask.foreach_index(
-          [&](const int node_index) {
+          [&](const int node_index, [[maybe_unused]] const int pos) {
             LocalData &tls = all_tls.local();
             const Span<int> verts = nodes[node_index].verts();
             const Span<float3> positions = gather_data_mesh(
@@ -1659,13 +1689,17 @@ static void calc_sharpen_filter(const Depsgraph &depsgraph,
              * stable state. */
             clamp_factors(factors, 0.0f, 0.5f);
 
-            const GroupedSpan<int> neighbors = calc_vert_neighbors(faces,
-                                                                   corner_verts,
-                                                                   vert_to_face_map,
-                                                                   attribute_data.hide_poly,
-                                                                   verts,
-                                                                   tls.neighbor_offsets,
-                                                                   tls.neighbor_data);
+            const GroupedSpan<int> neighbors =
+#ifdef WITH_APPLE_CROSSPLATFORM
+                kept_neighbors ? kept_neighbors->get(pos) :
+#endif
+                calc_vert_neighbors(faces,
+                                    corner_verts,
+                                    vert_to_face_map,
+                                    attribute_data.hide_poly,
+                                    verts,
+                                    tls.neighbor_offsets,
+                                    tls.neighbor_data);
 
             tls.smooth_positions.resize(verts.size());
             const MutableSpan<float3> smooth_positions = tls.smooth_positions;
@@ -1749,6 +1783,7 @@ static void calc_sharpen_filter(const Depsgraph &depsgraph,
 
             tls.translations.resize(positions.size());
             const MutableSpan<float3> translations = tls.translations;
+            const bool fast = smooth::grid_inner_fast_path();
             for (const int i : grids.index_range()) {
               const int node_verts_start = i * key.grid_area;
               const int grid = grids[i];
@@ -1760,13 +1795,27 @@ static void calc_sharpen_filter(const Depsgraph &depsgraph,
                   const float3 &position = positions[node_vert];
 
                   float3 disp_sharpen(0.0f);
-                  SubdivCCGNeighbors neighbors;
-                  BKE_subdiv_ccg_neighbor_coords_get(
-                      subdiv_ccg, SubdivCCGCoord{grid, x, y}, false, neighbors);
-                  for (const SubdivCCGCoord neighbor : neighbors.coords) {
-                    float3 disp_n = vert_positions[neighbor.to_index(key)] - position;
-                    disp_n *= ss.filter_cache->sharpen_factor[neighbor.to_index(key)];
+                  const auto add_neighbor = [&](const int neighbor) {
+                    float3 disp_n = vert_positions[neighbor] - position;
+                    disp_n *= ss.filter_cache->sharpen_factor[neighbor];
                     disp_sharpen += disp_n;
+                  };
+                  if (fast && x > 0 && y > 0 && x < key.grid_size - 1 && y < key.grid_size - 1) {
+                    /* Inside the grid: the four neighbors in
+                     * #BKE_subdiv_ccg_neighbor_coords_get's order, without the lookup. */
+                    const int vert = grid * key.grid_area + offset;
+                    add_neighbor(vert - key.grid_size);
+                    add_neighbor(vert + key.grid_size);
+                    add_neighbor(vert - 1);
+                    add_neighbor(vert + 1);
+                  }
+                  else {
+                    SubdivCCGNeighbors neighbors;
+                    BKE_subdiv_ccg_neighbor_coords_get(
+                        subdiv_ccg, SubdivCCGCoord{grid, x, y}, false, neighbors);
+                    for (const SubdivCCGCoord neighbor : neighbors.coords) {
+                      add_neighbor(neighbor.to_index(key));
+                    }
                   }
 
                   disp_sharpen *= (1.0f - sharpen_factors[node_vert]);
@@ -2049,6 +2098,31 @@ static void calc_limit_surface_positions(const Object &object, MutableSpan<float
   });
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT (F6): #calc_limit_surface_positions from the limit positions kept between strokes and
+ * filters (#BKE_subdiv_ccg_limit_positions_begin: the same values, made once for a subdivision and
+ * shared with the Displacement Eraser and Smear brushes), each grid by its own thread. False when
+ * the cache is off or can't be made: the stock evaluation then. */
+static bool limit_surface_positions_from_cache(const Object &object,
+                                               MutableSpan<float3> limit_positions)
+{
+  const SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
+  const Span<float3> cached = BKE_subdiv_ccg_limit_positions_begin(subdiv_ccg);
+  if (cached.is_empty() || cached.size() != limit_positions.size()) {
+    return false;
+  }
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  threading::parallel_for(IndexRange(subdiv_ccg.grids_num), 1, [&](const IndexRange range) {
+    for (const int grid : range) {
+      BKE_subdiv_ccg_limit_positions_fill(subdiv_ccg, grid, {});
+      const IndexRange grid_range = bke::ccg::grid_range(key, grid);
+      limit_positions.slice(grid_range).copy_from(cached.slice(grid_range));
+    }
+  });
+  return true;
+}
+#endif
+
 static void mesh_filter_sharpen_init(const Depsgraph &depsgraph,
                                      const Object &object,
                                      const float smooth_ratio,
@@ -2069,22 +2143,53 @@ static void mesh_filter_sharpen_init(const Depsgraph &depsgraph,
   MutableSpan<float3> detail_directions = filter_cache.detail_directions;
   MutableSpan<float> sharpen_factors = filter_cache.sharpen_factor;
 
-  calc_smooth_translations(depsgraph, object, node_mask, filter_cache.detail_directions);
-
-  for (int i = 0; i < totvert; i++) {
-    sharpen_factors[i] = math::length(detail_directions[i]);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (F6): on multires the detail directions come from the GPU. */
+  bool detail_gpu_done = false;
+  if (pbvh.type() == bke::pbvh::Type::Grids) {
+    const Span<bke::pbvh::GridsNode> grids_nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+    Vector<int> slot_grids;
+    node_mask.foreach_index([&](const int i) { slot_grids.extend(grids_nodes[i].grids()); });
+    detail_gpu_done = gpu_sculpt::grids_detail_directions_step(
+        *ss.subdiv_ccg, slot_grids, filter_cache.detail_directions);
+  }
+  /* SHARiT (F6): on a dense mesh with the neighbors found once a filter run. */
+  if (!detail_gpu_done) {
+    detail_gpu_done = sharit::smooth_translations_mesh(
+        depsgraph, object, filter_cache, filter_cache.detail_directions);
+  }
+  if (!detail_gpu_done)
+#endif
+  {
+    calc_smooth_translations(depsgraph, object, node_mask, filter_cache.detail_directions);
   }
 
-  float max_factor = 0.0f;
-  for (int i = 0; i < totvert; i++) {
-    max_factor = std::max(sharpen_factors[i], max_factor);
-  }
+  /* (In parallel: each value on its own, and the maximum doesn't depend on the order.) */
+  threading::parallel_for(IndexRange(totvert), 4096, [&](const IndexRange range) {
+    for (const int i : range) {
+      sharpen_factors[i] = math::length(detail_directions[i]);
+    }
+  });
+
+  float max_factor = threading::parallel_reduce(
+      IndexRange(totvert),
+      4096,
+      0.0f,
+      [&](const IndexRange range, float max_value) {
+        for (const int i : range) {
+          max_value = std::max(sharpen_factors[i], max_value);
+        }
+        return max_value;
+      },
+      [](const float a, const float b) { return std::max(a, b); });
 
   max_factor = math::safe_rcp(max_factor);
-  for (int i = 0; i < totvert; i++) {
-    sharpen_factors[i] *= max_factor;
-    sharpen_factors[i] = 1.0f - pow2f(1.0f - sharpen_factors[i]);
-  }
+  threading::parallel_for(IndexRange(totvert), 4096, [&](const IndexRange range) {
+    for (const int i : range) {
+      sharpen_factors[i] *= max_factor;
+      sharpen_factors[i] = 1.0f - pow2f(1.0f - sharpen_factors[i]);
+    }
+  });
 
   /* Smooth the calculated factors and directions to remove high frequency detail. */
   struct LocalData {
@@ -2104,18 +2209,26 @@ static void mesh_filter_sharpen_init(const Depsgraph &depsgraph,
         const GroupedSpan<int> vert_to_face_map = mesh.vert_to_face_map();
         const Span<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
         const MeshAttributeData attribute_data(mesh);
+#ifdef WITH_APPLE_CROSSPLATFORM
+        const sharit::MeshNeighbors *kept_neighbors = sharit::mesh_neighbors(
+            object, filter_cache, node_mask);
+#endif
         node_mask.foreach_index(
-            [&](const int i) {
+            [&](const int i, [[maybe_unused]] const int pos) {
               LocalData &tls = all_tls.local();
               const Span<int> verts = nodes[i].verts();
 
-              const GroupedSpan<int> neighbors = calc_vert_neighbors(faces,
-                                                                     corner_verts,
-                                                                     vert_to_face_map,
-                                                                     attribute_data.hide_poly,
-                                                                     verts,
-                                                                     tls.neighbor_offsets,
-                                                                     tls.neighbor_data);
+              const GroupedSpan<int> neighbors =
+#ifdef WITH_APPLE_CROSSPLATFORM
+                kept_neighbors ? kept_neighbors->get(pos) :
+#endif
+                calc_vert_neighbors(faces,
+                                    corner_verts,
+                                    vert_to_face_map,
+                                    attribute_data.hide_poly,
+                                    verts,
+                                    tls.neighbor_offsets,
+                                    tls.neighbor_data);
 
               tls.smooth_directions.resize(verts.size());
               smooth::neighbor_data_average_mesh_check_loose(
@@ -2229,6 +2342,11 @@ static void sculpt_mesh_filter_apply(bContext *C, wmOperator *op, bool is_replay
   const Sculpt &sd = *CTX_data_tool_settings(C)->sculpt;
   const MeshFilterType filter_type = MeshFilterType(RNA_enum_get(op->ptr, "type"));
   const float strength = RNA_float_get(op->ptr, "strength");
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=-: the filter moves vertices in place: the frame still being drawn from them first
+   * (#bke::pbvh::direct_draw_wait, 12-07). */
+  bke::pbvh::direct_draw_wait();
+#endif
 
   vert_random_access_ensure(ob);
 
@@ -2238,6 +2356,256 @@ static void sculpt_mesh_filter_apply(bContext *C, wmOperator *op, bool is_replay
   {
     ss.filter_cache->automasking->calc_cavity_factor(depsgraph, ob, node_mask);
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: Smooth, Scale, Inflate, Sphere, Random, Sharpen, Surface Smooth, Enhance Details, Relax and
+   * Relax Face Sets on the GPU when it can take them (the node bounds are made there too). */
+  bool gpu_done = false;
+  if (bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Mesh &&
+      ELEM(filter_type,
+           MeshFilterType::Smooth,
+           MeshFilterType::Scale,
+           MeshFilterType::Inflate,
+           MeshFilterType::Sphere,
+           MeshFilterType::Random,
+           MeshFilterType::Sharpen,
+           MeshFilterType::SurfaceSmooth,
+           MeshFilterType::EnhanceDetails,
+           MeshFilterType::Relax,
+           MeshFilterType::RelaxFaceSets))
+  {
+    gpu_done = gpu_sculpt::mesh_filter(
+        depsgraph,
+        ob,
+        filter_type == MeshFilterType::Smooth ? gpu_sculpt::MeshFilterKind::Smooth :
+        filter_type == MeshFilterType::Scale  ? gpu_sculpt::MeshFilterKind::Scale :
+        filter_type == MeshFilterType::Sphere ? gpu_sculpt::MeshFilterKind::Sphere :
+        filter_type == MeshFilterType::Random ? gpu_sculpt::MeshFilterKind::Random :
+        filter_type == MeshFilterType::Sharpen ? gpu_sculpt::MeshFilterKind::Sharpen :
+        filter_type == MeshFilterType::SurfaceSmooth ? gpu_sculpt::MeshFilterKind::SurfaceSmooth :
+        filter_type == MeshFilterType::EnhanceDetails ? gpu_sculpt::MeshFilterKind::EnhanceDetails :
+        filter_type == MeshFilterType::Relax ? gpu_sculpt::MeshFilterKind::Relax :
+        filter_type == MeshFilterType::RelaxFaceSets ? gpu_sculpt::MeshFilterKind::RelaxFaceSets :
+                                                gpu_sculpt::MeshFilterKind::Inflate,
+        strength,
+        is_replay && ss.filter_cache->iteration_count == 0,
+        node_mask);
+  }
+  if (!gpu_done) {
+    /* In a batch of iterations (#gpu_sculpt::mesh_filter_batch) the last one's GPU work may still
+     * be running. */
+    gpu_sculpt::mesh_gpu_wait();
+  }
+  /* SHARiT (F6): Smooth on multires on the GPU, where it does what the CPU path does. */
+  bool grids_gpu_done = false;
+  if (!gpu_done && filter_type == MeshFilterType::Smooth &&
+      bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Grids && ss.cache == nullptr &&
+      !(is_replay && ss.filter_cache->iteration_count == 0) && !ss.filter_cache->automasking &&
+      ss.filter_cache->enabled_axis[0] && ss.filter_cache->enabled_axis[1] &&
+      ss.filter_cache->enabled_axis[2] && ss.boundary_info_cache &&
+      !bits::any_bit_set(ss.boundary_info_cache->verts))
+  {
+    const Span<bke::pbvh::GridsNode> grids_nodes =
+        bke::object::pbvh_get(ob)->nodes<bke::pbvh::GridsNode>();
+    Vector<int> slot_grids;
+    node_mask.foreach_index([&](const int i) { slot_grids.extend(grids_nodes[i].grids()); });
+    grids_gpu_done = gpu_sculpt::grids_filter_smooth_step(*ss.subdiv_ccg, slot_grids, strength);
+  }
+  /* SHARiT (F6): Sharpen on multires on the GPU, on the same terms (it doesn't use the mesh
+   * boundaries). */
+  if (!gpu_done && filter_type == MeshFilterType::Sharpen &&
+      bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Grids && ss.cache == nullptr &&
+      !ss.filter_cache->automasking && ss.filter_cache->enabled_axis[0] &&
+      ss.filter_cache->enabled_axis[1] && ss.filter_cache->enabled_axis[2])
+  {
+    const Span<bke::pbvh::GridsNode> grids_nodes =
+        bke::object::pbvh_get(ob)->nodes<bke::pbvh::GridsNode>();
+    Vector<int> slot_grids;
+    node_mask.foreach_index([&](const int i) { slot_grids.extend(grids_nodes[i].grids()); });
+    grids_gpu_done = gpu_sculpt::grids_filter_sharpen_step(
+        *ss.subdiv_ccg,
+        slot_grids,
+        strength,
+        ss.filter_cache->sharpen_factor.as_span(),
+        ss.filter_cache->detail_directions.as_span(),
+        ss.filter_cache->sharpen_smooth_ratio,
+        ss.filter_cache->sharpen_intensify_detail_strength);
+  }
+  /* SHARiT (F6): Surface Smooth on multires on the GPU, on the same terms. */
+  if (!gpu_done && filter_type == MeshFilterType::SurfaceSmooth &&
+      bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Grids && ss.cache == nullptr &&
+      !ss.filter_cache->automasking && ss.filter_cache->enabled_axis[0] &&
+      ss.filter_cache->enabled_axis[1] && ss.filter_cache->enabled_axis[2])
+  {
+    const Span<bke::pbvh::GridsNode> grids_nodes =
+        bke::object::pbvh_get(ob)->nodes<bke::pbvh::GridsNode>();
+    Vector<int> slot_grids;
+    Vector<int> node_indices;
+    Vector<int> node_starts;
+    node_mask.foreach_index([&](const int i) {
+      node_indices.append(i);
+      node_starts.append(int(slot_grids.size()));
+      slot_grids.extend(grids_nodes[i].grids());
+    });
+    const int grid_area = BKE_subdiv_ccg_key_top_level(*ss.subdiv_ccg).grid_area;
+    grids_gpu_done = gpu_sculpt::grids_filter_surface_smooth_step(
+        *ss.subdiv_ccg,
+        slot_grids,
+        strength,
+        ss.filter_cache->surface_smooth_shape_preservation,
+        ss.filter_cache->surface_smooth_current_vertex,
+        ss.filter_cache->surface_smooth_laplacian_disp,
+        ss.filter_cache->iteration_count == 0,
+        [&](MutableSpan<float3> orig) {
+          /* Each node's original positions (its undo data, in its grids' order) at its grids'
+           * place in `slot_grids`. */
+          threading::parallel_for(node_indices.index_range(), 1, [&](const IndexRange range) {
+            for (const int k : range) {
+              const Span<float3> node_orig =
+                  orig_position_data_get_grids(ob, grids_nodes[node_indices[k]]).positions;
+              orig.slice(int64_t(node_starts[k]) * grid_area, node_orig.size())
+                  .copy_from(node_orig);
+            }
+          });
+        });
+  }
+  /* SHARiT (F6): Relax on multires on the GPU, on Smooth's terms (no mesh boundaries). */
+  if (!gpu_done && filter_type == MeshFilterType::Relax &&
+      bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Grids && ss.cache == nullptr &&
+      !ss.filter_cache->automasking && ss.filter_cache->enabled_axis[0] &&
+      ss.filter_cache->enabled_axis[1] && ss.filter_cache->enabled_axis[2] &&
+      ss.boundary_info_cache && !bits::any_bit_set(ss.boundary_info_cache->verts) &&
+      ss.subdiv_ccg->grid_hidden.is_empty())
+  {
+    bke::pbvh::Tree &relax_pbvh = *bke::object::pbvh_get(ob);
+    bke::pbvh::update_normals(depsgraph, ob, relax_pbvh);
+    const Span<bke::pbvh::GridsNode> grids_nodes = relax_pbvh.nodes<bke::pbvh::GridsNode>();
+    Vector<int> slot_grids;
+    node_mask.foreach_index([&](const int i) { slot_grids.extend(grids_nodes[i].grids()); });
+    grids_gpu_done = gpu_sculpt::grids_filter_relax_step(*ss.subdiv_ccg, slot_grids, strength);
+  }
+  /* SHARiT (F6): Erase Displacement on multires on the GPU (each vertex toward its place on the
+   * limit surface), with no auto-masking and all axes. */
+  if (!gpu_done && filter_type == MeshFilterType::EraseDisplacement &&
+      bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Grids && ss.cache == nullptr &&
+      !ss.filter_cache->automasking && ss.filter_cache->enabled_axis[0] &&
+      ss.filter_cache->enabled_axis[1] && ss.filter_cache->enabled_axis[2])
+  {
+    const Span<bke::pbvh::GridsNode> grids_nodes =
+        bke::object::pbvh_get(ob)->nodes<bke::pbvh::GridsNode>();
+    Vector<int> slot_grids;
+    node_mask.foreach_index([&](const int i) { slot_grids.extend(grids_nodes[i].grids()); });
+    grids_gpu_done = gpu_sculpt::grids_filter_erase_displacement_step(
+        *ss.subdiv_ccg, slot_grids, strength, ss.filter_cache->limit_surface_co.as_span());
+  }
+  /* SHARiT (brushes, 11-22): Sphere on multires on the GPU, on Erase Displacement's terms. */
+  if (!gpu_done && filter_type == MeshFilterType::Sphere &&
+      bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Grids && ss.cache == nullptr &&
+      !ss.filter_cache->automasking && ss.filter_cache->enabled_axis[0] &&
+      ss.filter_cache->enabled_axis[1] && ss.filter_cache->enabled_axis[2])
+  {
+    const Span<bke::pbvh::GridsNode> grids_nodes =
+        bke::object::pbvh_get(ob)->nodes<bke::pbvh::GridsNode>();
+    Vector<int> slot_grids;
+    node_mask.foreach_index([&](const int i) { slot_grids.extend(grids_nodes[i].grids()); });
+    grids_gpu_done = gpu_sculpt::grids_filter_sphere_step(*ss.subdiv_ccg, slot_grids, strength);
+  }
+  /* SHARiT (brushes, 11-23): Inflate, Scale and Random on multires on the GPU, on Sphere's terms,
+   * from the nodes' undo copies (wrapped, not copied). */
+  if (!gpu_done && ELEM(filter_type,
+                        MeshFilterType::Inflate,
+                        MeshFilterType::Scale,
+                        MeshFilterType::Random) &&
+      bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Grids && ss.cache == nullptr &&
+      !ss.filter_cache->automasking && ss.filter_cache->enabled_axis[0] &&
+      ss.filter_cache->enabled_axis[1] && ss.filter_cache->enabled_axis[2])
+  {
+    const int mode = filter_type == MeshFilterType::Inflate ? 0 :
+                     filter_type == MeshFilterType::Scale   ? 1 :
+                                                              2;
+    const bool verify = bke::pbvh::sculpt_debug_verify();
+    Array<float3> before;
+    if (verify) {
+      before = Array<float3>(ss.subdiv_ccg->positions.as_span());
+    }
+    grids_gpu_done = gpu_sculpt::grids_filter_orig_step(
+        ob, node_mask, mode, strength, ss.filter_cache->random_seed, ss.filter_cache);
+    if (grids_gpu_done && verify) {
+      /* Self-check (`sculpt_verify_`): the CPU step from the same positions, compared; the CPU's
+       * kept. */
+      const Array<float3> gpu_positions(ss.subdiv_ccg->positions.as_span());
+      ss.subdiv_ccg->positions.as_mutable_span().copy_from(before);
+      int64_t differ = 0;
+      float max_diff = 0.0f;
+      switch (filter_type) {
+        case MeshFilterType::Inflate:
+          calc_inflate_filter(depsgraph, sd, strength, ob, node_mask);
+          break;
+        case MeshFilterType::Scale:
+          calc_scale_filter(depsgraph, sd, strength, ob, node_mask);
+          break;
+        default:
+          calc_random_filter(depsgraph, sd, strength, ob, node_mask);
+          break;
+      }
+      const Span<float3> cpu_positions = ss.subdiv_ccg->positions;
+      for (const int64_t v : gpu_positions.index_range()) {
+        if (gpu_positions[v] != cpu_positions[v]) {
+          differ++;
+          max_diff = std::max(max_diff,
+                              math::reduce_max(math::abs(gpu_positions[v] - cpu_positions[v])));
+        }
+      }
+      char line[160];
+      SNPRINTF(line,
+               "filter %s gpu vs cpu: %lld of %lld vertices differ, max %g",
+               mode == 0 ? "inflate" : (mode == 1 ? "scale" : "random"),
+               (long long)differ,
+               (long long)gpu_positions.size(),
+               double(max_diff));
+      bke::pbvh::sculpt_debug_log(line);
+      /* The CPU's result is in place; `grids_gpu_done` stays true so the CPU switch below doesn't
+       * run it again (and the bounds are made as after a CPU step). */
+    }
+  }
+  /* SHARiT (F6): Relax Face Sets on multires on the GPU, on Relax's terms. */
+  if (!gpu_done && filter_type == MeshFilterType::RelaxFaceSets &&
+      bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Grids && ss.cache == nullptr &&
+      !ss.filter_cache->automasking && ss.filter_cache->enabled_axis[0] &&
+      ss.filter_cache->enabled_axis[1] && ss.filter_cache->enabled_axis[2] &&
+      ss.boundary_info_cache && !bits::any_bit_set(ss.boundary_info_cache->verts) &&
+      ss.subdiv_ccg->grid_hidden.is_empty())
+  {
+    bke::pbvh::Tree &relax_pbvh = *bke::object::pbvh_get(ob);
+    bke::pbvh::update_normals(depsgraph, ob, relax_pbvh);
+    const Span<bke::pbvh::GridsNode> grids_nodes = relax_pbvh.nodes<bke::pbvh::GridsNode>();
+    Vector<int> slot_grids;
+    node_mask.foreach_index([&](const int i) { slot_grids.extend(grids_nodes[i].grids()); });
+    const Mesh &base_mesh = *id_cast<const Mesh *>(ob.data);
+    const OffsetIndices faces = base_mesh.faces();
+    const Span<int> corner_verts = base_mesh.corner_verts();
+    const GroupedSpan<int> vert_to_face_map = base_mesh.vert_to_face_map();
+    const bke::AttributeAccessor attributes = base_mesh.attributes();
+    const VArraySpan face_sets = *attributes.lookup<int>(".sculpt_face_set",
+                                                         bke::AttrDomain::Face);
+    /* The GPU keeps which grid-edge vertices lie between face sets while the face sets stay. */
+    uint64_t face_sets_key = uint64_t(face_sets.size()) + 1469598103934665603ull;
+    for (const int face_set : face_sets) {
+      face_sets_key = (face_sets_key ^ uint32_t(face_set)) * 1099511628211ull;
+    }
+    const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
+    grids_gpu_done = gpu_sculpt::grids_filter_relax_face_sets_step(
+        *ss.subdiv_ccg,
+        slot_grids,
+        strength,
+        !(ss.filter_cache->iteration_count % 3 == 0),
+        face_sets_key,
+        [&](const SubdivCCGCoord &coord) {
+          return face_set::vert_has_unique_face_set(
+              faces, corner_verts, vert_to_face_map, face_sets, subdiv_ccg, coord);
+        });
+  }
+  if (!gpu_done && !grids_gpu_done)
+#endif
   switch (filter_type) {
     case MeshFilterType::Smooth:
       calc_smooth_filter(depsgraph,
@@ -2281,11 +2649,21 @@ static void sculpt_mesh_filter_apply(bContext *C, wmOperator *op, bool is_replay
 
   bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(ob);
   pbvh.tag_positions_changed(node_mask);
-  pbvh.update_bounds(depsgraph, ob);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (gpu_done) {
+    pbvh.flush_bounds_to_parents();
+  }
+  else
+#endif
+  {
+    pbvh.update_bounds(depsgraph, ob);
+  }
 
   ss.filter_cache->iteration_count++;
 
   flush_update_step(C, UpdateType::Position);
+  /* SHARiT (F3): a filter moves the whole object. */
+  bke::sharit_damage::add_full(ob);
 }
 
 static void sculpt_mesh_update_strength(wmOperator *op,
@@ -2466,12 +2844,38 @@ static void sculpt_filter_specific_init(const Depsgraph &depsgraph,
     }
     case MeshFilterType::EnhanceDetails: {
       ss.filter_cache->detail_directions.reinitialize(vertex_count_get(object));
-      calc_smooth_translations(
-          depsgraph, object, ss.filter_cache->node_mask, ss.filter_cache->detail_directions);
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (F6): on multires the detail directions come from the GPU, as for Sharpen. */
+      bool detail_gpu_done = false;
+      const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
+      if (pbvh.type() == bke::pbvh::Type::Grids) {
+        const Span<bke::pbvh::GridsNode> grids_nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+        Vector<int> slot_grids;
+        ss.filter_cache->node_mask.foreach_index(
+            [&](const int i) { slot_grids.extend(grids_nodes[i].grids()); });
+        detail_gpu_done = gpu_sculpt::grids_detail_directions_step(
+            *ss.subdiv_ccg, slot_grids, ss.filter_cache->detail_directions);
+      }
+      /* SHARiT (F6): on a dense mesh with the neighbors found once a filter run, as for Sharpen. */
+      if (!detail_gpu_done) {
+        detail_gpu_done = sharit::smooth_translations_mesh(
+            depsgraph, object, *ss.filter_cache, ss.filter_cache->detail_directions);
+      }
+      if (!detail_gpu_done)
+#endif
+      {
+        calc_smooth_translations(
+            depsgraph, object, ss.filter_cache->node_mask, ss.filter_cache->detail_directions);
+      }
       break;
     }
     case MeshFilterType::EraseDisplacement: {
       ss.filter_cache->limit_surface_co.reinitialize(vertex_count_get(object));
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (limit_surface_positions_from_cache(object, ss.filter_cache->limit_surface_co)) {
+        break;
+      }
+#endif
       calc_limit_surface_positions(object, ss.filter_cache->limit_surface_co);
       break;
     }
@@ -2583,9 +2987,16 @@ static wmOperatorStatus sculpt_mesh_filter_exec(bContext *C, wmOperator *op)
   if (ret == OPERATOR_PASS_THROUGH) {
     int iterations = RNA_int_get(op->ptr, "iteration_count");
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT: the iterations' GPU work back to back, waited for once. */
+    gpu_sculpt::mesh_filter_batch(true);
+#endif
     for (int i = 0; i < iterations; i++) {
       sculpt_mesh_filter_apply_with_history(C, op);
     }
+#ifdef WITH_APPLE_CROSSPLATFORM
+    gpu_sculpt::mesh_filter_batch(false);
+#endif
 
     sculpt_mesh_filter_end(C);
     undo::push_end(*CTX_data_active_object(C));

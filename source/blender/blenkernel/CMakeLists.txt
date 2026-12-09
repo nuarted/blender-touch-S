@@ -270,6 +270,8 @@ set(SRC
   intern/scene_context.cc
   intern/screen.cc
   intern/shader_fx.cc
+  intern/sharit_damage.cc
+  intern/sharit_preset_bounds.cc
   intern/shrinkwrap.cc
   intern/softbody.cc
   intern/sound.cc
@@ -515,7 +517,11 @@ set(SRC
   BKE_scene_context.hh
   BKE_scene_runtime.hh
   BKE_screen.hh
+  BKE_sculpt_timing.hh
   BKE_shader_fx.hh
+  BKE_sharit_damage.hh
+  BKE_sharit_stage_log.hh
+  BKE_sharit_preset_bounds.hh
   BKE_shrinkwrap.hh
   BKE_softbody.h
   BKE_sound.hh

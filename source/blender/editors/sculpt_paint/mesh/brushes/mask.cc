@@ -25,6 +25,10 @@
 #include "editors/sculpt_paint/mesh/paint_mask.hh"
 #include "editors/sculpt_paint/mesh/sculpt_automask.hh"
 #include "editors/sculpt_paint/mesh/sculpt_intern.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
 
 #include "bmesh.hh"
 
@@ -228,6 +232,14 @@ void do_mask_brush(const Depsgraph &depsgraph,
           ".sculpt_mask", bke::AttrDomain::Point);
       const VArraySpan hide_vert = *attributes.lookup<bool>(".hide_vert", bke::AttrDomain::Point);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab (the node flags are made there too). */
+      if (gpu_sculpt::mesh_mask_brush(depsgraph, sd, object, brush, bstrength, mask.span, node_mask))
+      {
+        mask.finish();
+        break;
+      }
+#endif
       node_mask.foreach_index(
           [&](const int i) {
             calc_faces(depsgraph,
@@ -250,6 +262,15 @@ void do_mask_brush(const Depsgraph &depsgraph,
       const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
       MutableSpan<float> masks = subdiv_ccg.masks;
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (brushes): on the GPU when it can take the dab; the nodes' mask flags here. */
+      if (gpu_sculpt::grids_mask_brush(sd, object, brush, bstrength, node_mask)) {
+        node_mask.foreach_index(
+            [&](const int i) { bke::pbvh::node_update_mask_grids(key, masks, nodes[i]); },
+            exec_mode::grain_size(1));
+        break;
+      }
+#endif
       node_mask.foreach_index(
           [&](const int i) {
             LocalData &tls = all_tls.local();

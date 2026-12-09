@@ -97,6 +97,63 @@ endif()
 
 
 # -----------------------------------------------------------------------------
+# Cross-platform build support for Apple platforms.
+if(APPLE)
+  # IOS_FIXME: TODO: Set to ios by default for this branch, but should be macos.
+  set(APPLE_TARGET_DEVICE ios CACHE STRING "Target build device for Apple platforms ('macos' or 'ios'). Default: macos")
+  #set(APPLE_TARGET_DEVICE macos CACHE STRING "Target build device for Apple platforms ('macos' or 'ios'). Default: macos")
+  mark_as_advanced(APPLE_TARGET_DEVICE)
+
+  if(APPLE_TARGET_DEVICE STREQUAL "ios" OR APPLE_TARGET_DEVICE STREQUAL "ios-simulator")
+    set(WITH_APPLE_CROSSPLATFORM ON CACHE BOOL "Build for iOS devices. WARNING: CMake Cache must be manually cleared when toggling this setting as find_package will not update paths to host dependencies." FORCE)
+    set(CMAKE_SYSTEM_NAME "iOS" CACHE INTERNAL "" FORCE)
+    # With CMP0126 NEW (cmake_minimum_required >= 3.21) the cache write no longer
+    # replaces the normal variable that project() set, so set it explicitly too.
+    set(CMAKE_SYSTEM_NAME "iOS")
+  elseif (APPLE_TARGET_DEVICE STREQUAL "macos")
+    set(WITH_APPLE_CROSSPLATFORM OFF CACHE BOOL "" FORCE)
+    set(CMAKE_SYSTEM_NAME "Darwin" CACHE INTERNAL "" FORCE)
+    set(CMAKE_SYSTEM_NAME "Darwin")
+  else()
+    message(FATAL_ERROR "Valid values for APPLE_TARGET_DEVICE are 'macos' or 'ios'")
+  endif()
+
+  if(WITH_APPLE_CROSSPLATFORM)
+    message(STATUS "Building for cross-compilation platform target: ${APPLE_TARGET_DEVICE}, CMAKE_SYSTEM_NAME:${CMAKE_SYSTEM_NAME}")
+    if (NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+       message(FATAL_ERROR "CMAKE_SYSTEM_NAME should be 'iOS' if WITH_APPLE_CROSSPLATFORM set. CMAKE_SYSTEM_NAME='${CMAKE_SYSTEM_NAME}'")
+    endif()
+    add_definitions(-DWITH_APPLE_CROSSPLATFORM)
+    # SHARiT: Apple Pay donations in Preferences > Donate (`tools/sharit/donate_server/README.md`).
+    # OFF: none of it is built (no PassKit, no code, no button). Needs the paid Apple Developer
+    # Program, a merchant ID and the in-app-payments entitlement before it is turned on.
+    option(WITH_SHARIT_APPLE_PAY "SHARiT: Apple Pay donations (needs the paid Apple Developer Program)" OFF)
+    # SHARiT: the Apple Pay tests' stand-ins (bench builds only; never in an iPad build).
+    option(WITH_SHARIT_APPLE_PAY_BENCH "SHARiT: Apple Pay test stand-ins (bench builds only)" OFF)
+    mark_as_advanced(WITH_SHARIT_APPLE_PAY_BENCH)
+    if(WITH_SHARIT_APPLE_PAY)
+      add_definitions(-DWITH_SHARIT_APPLE_PAY)
+      if(WITH_SHARIT_APPLE_PAY_BENCH)
+        add_definitions(-DWITH_SHARIT_APPLE_PAY_BENCH)
+      endif()
+    endif()
+    # SHARiT (F6, on or out): the development switches (`Documents/<prefix><n>` files), the
+    # self-tests and the test bench's hooks are in bench builds only. ON (the default) keeps them,
+    # as every build had them before; the iPad app is configured OFF, which defines
+    # WITH_SHARIT_IPAD: no switch reads a file there, and the bench-only files are left out
+    # (`source/blender/editors/sharit/CMakeLists.txt`, `BLI_sharit_dev_switch.hh`). (The define
+    # names the iPad build, so the bench builds' flags don't change.)
+    option(WITH_SHARIT_BENCH "SHARiT: development switches, self-tests and test bench hooks (off for the iPad app)" ON)
+    if(NOT WITH_SHARIT_BENCH)
+      add_definitions(-DWITH_SHARIT_IPAD)
+    endif()
+  else()
+    message(STATUS "Building for native platform target: ${APPLE_TARGET_DEVICE}, CMAKE_SYSTEM_NAME:${CMAKE_SYSTEM_NAME}")
+  endif()
+endif()
+
+
+# -----------------------------------------------------------------------------
 # Test Compiler Support
 #
 # Keep in sync with: https://developer.blender.org/docs/handbook/building_blender/
@@ -197,11 +254,19 @@ intended for use by file-managers to extract PNG images from `.blend` files."
     ON
   )
 elseif(APPLE)
-  option(WITH_BLENDER_THUMBNAILER "\
+  if(WITH_APPLE_CROSSPLATFORM)
+    option(WITH_BLENDER_THUMBNAILER "\
 Build \"blender-thumbnailer.appex\" extension for Finder/QuickLook thumbnail \
 support for blend files."
-    ON
-  )
+      OFF
+    )
+  else()
+    option(WITH_BLENDER_THUMBNAILER "\
+Build \"blender-thumbnailer.appex\" extension for Finder/QuickLook thumbnail \
+support for blend files."
+      ON
+    )
+  endif()
 endif()
 
 option(WITH_INTERNATIONAL "Enable I18N (UI translation)" ON)
@@ -399,6 +464,12 @@ mark_as_advanced(WITH_HEADLESS)
 option(WITH_QUADRIFLOW "Build with QuadriFlow remesher support" ON)
 
 option(WITH_AUDASPACE "Build with Audaspace (base Blender audio library)" ON)
+if(WITH_APPLE_CROSSPLATFORM)
+  # -=S=-: sound on the iPad (plan decision 36). Forced on here, before anything reads it (NumPy,
+  # the audio devices' options, Audaspace's include folders), so one configure pass is right;
+  # folders whose cache still has it off from older trees get it on.
+  set(WITH_AUDASPACE ON CACHE BOOL "Build with Audaspace (base Blender audio library)" FORCE)
+endif()
 option(WITH_SYSTEM_AUDASPACE "Build with external Audaspace library installed on the system" OFF)
 option(WITH_RUBBERBAND "\
 Build with Rubber Band for audio time-stretching and pitch-scaling (used by Audaspace)"
@@ -2682,6 +2753,12 @@ if(FIRST_RUN)
       info_cfg_option(WITH_CYCLES_HIP_BINARIES)
       info_cfg_option(WITH_CYCLES_DEVICE_HIPRT)
     endif()
+  endif()
+
+  if(APPLE)
+    info_cfg_text("Apple Platform Configuration Options:")
+    info_cfg_option(APPLE_TARGET_DEVICE)
+    info_cfg_option(WITH_APPLE_CROSSPLATFORM)
   endif()
 
   info_cfg_text("Tests:")

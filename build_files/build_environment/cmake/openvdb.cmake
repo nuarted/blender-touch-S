@@ -45,6 +45,16 @@ set(OPENVDB_EXTRA_ARGS
   # -DLLVM_DIR=${LIBDIR}/llvm/lib/cmake/llvm
 )
 
+if(WITH_APPLE_CROSSPLATFORM) 
+  set(OPENVDB_EXTRA_ARGS
+    ${OPENVDB_EXTRA_ARGS}
+    #-DCMAKE_POLICY_DEFAULT_CMP0144:STRING=NEW 
+    # TEMP: Disable python module as library discovery fails.
+    -DOPENVDB_BUILD_PYTHON_MODULE=OFF
+  )
+endif()
+
+
 set(OPENVDB_PATCH
   ${PATCH_CMD} -p 1 -d
     ${BUILD_DIR}/openvdb/src/external_openvdb <

@@ -1,0 +1,23 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_set_mesh_normal.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeSetMeshNormal_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "mode",
+          "text": "-"
+        },
+        {
+          "prop": "domain",
+          "text": "-",
+          "when": "mode == 'FREE'"
+        }
+      ]
+    }
+  ]
+}

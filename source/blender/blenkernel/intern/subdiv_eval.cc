@@ -12,6 +12,7 @@
 #include "BLI_array_utils.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_math_vector_c.hh"
+#include "BLI_task.hh"
 #include "BLI_task_c.hh"
 
 #include "BKE_customdata.hh"
@@ -323,6 +324,135 @@ void eval_limit_point_and_derivatives(Subdiv *subdiv,
   }
 #else
   UNUSED_VARS(subdiv, ptex_face_index, u, v, r_P, r_dPdu, r_dPdv);
+#endif
+}
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* Development switches (`mtl_ios_shader_stats.mm`): `subdiv_cpu_` "on" evaluates on the CPU. */
+#include "BLI_sharit_dev_switch.hh"
+#endif
+
+void eval_limit_points_and_derivatives(Subdiv *subdiv,
+                                       const Span<PatchPoint> points,
+                                       const bool nudge_degenerate,
+                                       MutableSpan<float3> r_P,
+                                       MutableSpan<float3> r_dPdu,
+                                       MutableSpan<float3> r_dPdv)
+{
+#ifdef WITH_OPENSUBDIV
+  static_assert(sizeof(PatchPoint) == sizeof(OpenSubdiv_PatchCoord));
+  BLI_assert(r_P.size() == points.size() && r_dPdu.size() == points.size() &&
+             r_dPdv.size() == points.size());
+  if (points.is_empty()) {
+    return;
+  }
+  opensubdiv::EvalOutputAPI &eval_output = *subdiv->evaluator->eval_output;
+  const OpenSubdiv_PatchCoord *coords = reinterpret_cast<const OpenSubdiv_PatchCoord *>(
+      points.data());
+  bool done = false;
+  /* The GPU pays off from about this many points (one round trip a batch). */
+  if (points.size() >= 16384) {
+#  ifdef WITH_APPLE_CROSSPLATFORM
+    const bool use_gpu = !SHARIT_DEV_SWITCH("subdiv_cpu_");
+#  else
+    const bool use_gpu = true;
+#  endif
+    if (use_gpu) {
+      done = eval_output.evaluatePatchesLimitMetal(coords,
+                                                   int(points.size()),
+                                                   reinterpret_cast<float *>(r_P.data()),
+                                                   reinterpret_cast<float *>(r_dPdu.data()),
+                                                   reinterpret_cast<float *>(r_dPdv.data()));
+    }
+  }
+  if (!done) {
+    threading::parallel_for(points.index_range(), 1024, [&](const IndexRange range) {
+      eval_output.evaluatePatchesLimit(coords + range.start(),
+                                       int(range.size()),
+                                       reinterpret_cast<float *>(&r_P[range.start()]),
+                                       reinterpret_cast<float *>(&r_dPdu[range.start()]),
+                                       reinterpret_cast<float *>(&r_dPdv[range.start()]));
+    });
+  }
+  if (nudge_degenerate) {
+    /* As #eval_limit_point_and_derivatives: rare points whose derivatives are unusable. */
+    threading::parallel_for(points.index_range(), 4096, [&](const IndexRange range) {
+      for (const int64_t i : range) {
+        if (math::is_zero(r_dPdu[i]) || math::is_zero(r_dPdv[i]) ||
+            math::is_equal(r_dPdu[i], r_dPdv[i]))
+        {
+          const PatchPoint &point = points[i];
+          eval_output.evaluateLimit(point.ptex_face,
+                                    point.u * 0.999f + 0.0005f,
+                                    point.v * 0.999f + 0.0005f,
+                                    r_P[i],
+                                    r_dPdu[i],
+                                    r_dPdv[i]);
+        }
+      }
+    });
+  }
+#else
+  UNUSED_VARS(subdiv, points, nudge_degenerate, r_P, r_dPdu, r_dPdv);
+#endif
+}
+
+void eval_limit_points_as_batch(Subdiv *subdiv,
+                                const Span<PatchPoint> points,
+                                const int64_t batch_points,
+                                MutableSpan<float3> r_P)
+{
+#ifdef WITH_OPENSUBDIV
+  BLI_assert(r_P.size() == points.size());
+  if (points.is_empty()) {
+    return;
+  }
+  opensubdiv::EvalOutputAPI &eval_output = *subdiv->evaluator->eval_output;
+  const OpenSubdiv_PatchCoord *coords = reinterpret_cast<const OpenSubdiv_PatchCoord *>(
+      points.data());
+  /* As #eval_limit_points_and_derivatives decides for a batch of `batch_points`. */
+  if (batch_points >= 16384) {
+#  ifdef WITH_APPLE_CROSSPLATFORM
+    const bool use_gpu = !SHARIT_DEV_SWITCH("subdiv_cpu_");
+#  else
+    const bool use_gpu = true;
+#  endif
+    if (use_gpu) {
+      Array<float3> dPdu(points.size()), dPdv(points.size());
+      if (eval_output.evaluatePatchesLimitMetal(coords,
+                                                int(points.size()),
+                                                reinterpret_cast<float *>(r_P.data()),
+                                                reinterpret_cast<float *>(dPdu.data()),
+                                                reinterpret_cast<float *>(dPdv.data())))
+      {
+        return;
+      }
+    }
+  }
+  /* On the CPU the positions don't depend on whether derivatives are made. */
+  threading::parallel_for(points.index_range(), 1024, [&](const IndexRange range) {
+    eval_output.evaluatePatchesLimit(coords + range.start(),
+                                     int(range.size()),
+                                     reinterpret_cast<float *>(&r_P[range.start()]),
+                                     nullptr,
+                                     nullptr);
+  });
+#else
+  UNUSED_VARS(subdiv, points, batch_points, r_P);
+#endif
+}
+
+uint64_t eval_data_generation(const Subdiv *subdiv)
+{
+#ifdef WITH_OPENSUBDIV
+  if (subdiv == nullptr || subdiv->evaluator == nullptr || subdiv->evaluator->eval_output == nullptr)
+  {
+    return 0;
+  }
+  return subdiv->evaluator->eval_output->getDataGeneration();
+#else
+  UNUSED_VARS(subdiv);
+  return 0;
 #endif
 }
 

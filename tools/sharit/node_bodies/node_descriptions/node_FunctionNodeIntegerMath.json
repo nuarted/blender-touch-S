@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/function/nodes/node_fn_integer_math.cc",
+  "sections": [
+    {
+      "id": "FunctionNodeIntegerMath_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "operation",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

@@ -24,6 +24,7 @@
  */
 #include "sculpt_undo.hh"
 
+#include <algorithm>
 #include <mutex>
 #include <zstd.h>
 
@@ -36,8 +37,10 @@
 #include "BLI_listbase.hh"
 #include "BLI_map.hh"
 #include "BLI_memory_counter.hh"
+#include "BLI_string.hh"
 #include "BLI_string_utf8.hh"
 #include "BLI_task_c.hh"
+#include "BLI_time.hh"
 #include "BLI_utildefines.hh"
 #include "BLI_vector.hh"
 
@@ -62,6 +65,7 @@
 #include "BKE_paint.hh"
 #include "BKE_paint_types.hh"
 #include "BKE_scene.hh"
+#include "BKE_sharit_damage.hh"
 #include "BKE_subdiv_ccg.hh"
 #include "BKE_undo_system.hh"
 
@@ -85,6 +89,15 @@
 #include "sculpt_dyntopo.hh"
 #include "sculpt_face_set.hh"
 #include "sculpt_intern.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "sculpt_gpu.hh"
+#  include "sculpt_gpu_mesh.hh"
+#  include "sculpt_undo_bounds.hh"
+#endif
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+#include "BLI_sharit_dev_switch.hh"
+#endif
 
 namespace blender {
 
@@ -265,6 +278,10 @@ struct StepData {
    * This is only accessible when building the undo step, in between #push_begin and #push_end.
    */
   Map<const bke::pbvh::Node *, std::unique_ptr<Node>> undo_nodes_by_pbvh_node;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /** SHARiT: the nodes' bounds after the next restore (`sculpt_undo_bounds.hh`). */
+  std::unique_ptr<sharit_bounds::StepBounds> sharit_bounds;
+#endif
 
   /** Storage of per-node undo data after creation of the undo step is finished. */
   Vector<std::unique_ptr<Node>> nodes;
@@ -355,6 +372,13 @@ template void filter_decompress<int>(Span<std::byte>, Vector<std::byte> &, Vecto
 
 }  // namespace compression
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+struct PositionUndoStorage;
+/** SHARiT: the one step kept uncompressed (#PositionUndoStorage::compress_delayed), or null. Main
+ * thread only. */
+static PositionUndoStorage *sharit_raw_step = nullptr;
+#endif
+
 struct PositionUndoStorage : NonMovable {
   Vector<std::unique_ptr<Node>> nodes_to_compress;
   bool multires_undo;
@@ -370,7 +394,58 @@ struct PositionUndoStorage : NonMovable {
   TaskPool *compression_task_pool;
   std::atomic<bool> compression_ready = false;
   std::atomic<bool> compression_started = false;
+  /** Set when the step is freed: a compression that hasn't run yet is skipped (it would compress
+   * data that is about to be freed, on the freeing thread). */
+  std::atomic<bool> discard = false;
   StepData *owner_step_data = nullptr;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /**
+   * SHARiT (section A, dense undo): positions an undo or redo swapped out of the mesh, per node,
+   * not compressed yet (empty: none). #restore_position_mesh leaves them here and returns;
+   * #recompress_fn compresses them into #compressed_positions in the background. Everything that
+   * reads #compressed_positions calls #ensure_compression_complete first.
+   */
+  Array<Vector<float3>> deferred_positions;
+  /** Set by a restore that takes #deferred_positions as they are: #recompress_fn stops between
+   * nodes (each node is then either compressed, or still raw in #deferred_positions). */
+  std::atomic<bool> cancel_recompress = false;
+  bool recompress_pushed = false;
+
+  /**
+   * SHARiT (section A, dense first undo): the step is kept as the stroke left it, not compressed,
+   * while it is the newest position step pushed or restored (#sharit_raw_step). Its undo and redo
+   * swap positions with the nodes' own arrays (#restore_position_mesh_raw): no wait for a
+   * compression, nothing to decompress, the same bytes. The compression starts when another
+   * position step is pushed or restored, or when something asks for the compressed data
+   * (#ensure_compression_complete). Dense meshes whose step has no separate original positions
+   * (no deform modifiers). Off switch `undo_raw_off_`.
+   */
+  bool compress_delayed = false;
+
+  void start_delayed_compression()
+  {
+    if (!this->compress_delayed) {
+      return;
+    }
+    this->compress_delayed = false;
+    if (sharit_raw_step == this) {
+      sharit_raw_step = nullptr;
+    }
+    BLI_task_pool_push(this->compression_task_pool, compress_fn, this, false, nullptr);
+  }
+
+  /** For a restore: the compression after the stroke done, a pending recompression stopped. */
+  void stop_deferred_compression()
+  {
+    if (!this->recompress_pushed) {
+      this->ensure_compression_complete();
+      return;
+    }
+    this->cancel_recompress.store(true, std::memory_order_release);
+    BLI_task_pool_work_and_wait(this->compression_task_pool);
+    this->cancel_recompress.store(false, std::memory_order_release);
+  }
+#endif
 
   explicit PositionUndoStorage(StepData &step_data)
       : nodes_to_compress(std::move(step_data.nodes)), owner_step_data(&step_data)
@@ -386,12 +461,35 @@ struct PositionUndoStorage : NonMovable {
     this->compression_task_pool = BLI_task_pool_create_background(this, TASK_PRIORITY_LOW);
     this->compression_started = true;
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT: the step kept raw until now is no longer the newest; this one is kept instead. */
+    if (sharit_raw_step) {
+      sharit_raw_step->start_delayed_compression();
+    }
+    if (!this->multires_undo && !SHARIT_DEV_SWITCH("undo_raw_off_") &&
+        std::all_of(this->nodes_to_compress.begin(),
+                    this->nodes_to_compress.end(),
+                    [](const std::unique_ptr<Node> &node) {
+                      return node && node->orig_position.is_empty();
+                    }))
+    {
+      this->compress_delayed = true;
+      sharit_raw_step = this;
+      return;
+    }
+#endif
     BLI_task_pool_push(this->compression_task_pool, compress_fn, this, false, nullptr);
   }
 
   ~PositionUndoStorage()
   {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    if (sharit_raw_step == this) {
+      sharit_raw_step = nullptr;
+    }
+#endif
     if (compression_started.load() && compression_task_pool) {
+      this->discard.store(true, std::memory_order_release);
       BLI_task_pool_work_and_wait(compression_task_pool);
       BLI_task_pool_free(compression_task_pool);
     }
@@ -399,10 +497,52 @@ struct PositionUndoStorage : NonMovable {
 
   void ensure_compression_complete()
   {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT: a step kept raw is compressed now. */
+    this->start_delayed_compression();
+#endif
     if (!compression_ready.load(std::memory_order_acquire)) {
       BLI_task_pool_work_and_wait(compression_task_pool);
     }
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /** Compresses #deferred_positions on the step's background pool (#ensure_compression_complete
+   * waits for it). */
+  void defer_compression()
+  {
+    this->recompress_pushed = true;
+    this->compression_ready.store(false, std::memory_order_release);
+    BLI_task_pool_push(this->compression_task_pool, recompress_fn, this, false, nullptr);
+  }
+
+  static void recompress_fn(TaskPool * /*pool*/, void *task_data)
+  {
+    auto *data = static_cast<PositionUndoStorage *>(task_data);
+    if (data->discard.load(std::memory_order_acquire)) {
+      return;
+    }
+    /* On this background thread alone, not all cores: it runs while the redraw after the undo
+     * does, which it would otherwise slow down (the next undo or redo waits for it anyway). */
+    Vector<std::byte> filtered;
+    Vector<std::byte> compressed;
+    for (const int i : data->deferred_positions.index_range()) {
+      if (data->discard.load(std::memory_order_acquire) ||
+          data->cancel_recompress.load(std::memory_order_acquire))
+      {
+        return;
+      }
+      Vector<float3> &raw = data->deferred_positions[i];
+      if (raw.is_empty()) {
+        continue;
+      }
+      compression::filter_compress<float3>(raw, filtered, compressed);
+      data->compressed_positions[i] = compressed.as_span();
+      raw.clear_and_shrink();
+    }
+    data->compression_ready.store(true, std::memory_order_release);
+  }
+#endif
 
   static void compress_fn(TaskPool * /*pool*/, void *task_data)
   {
@@ -410,6 +550,10 @@ struct PositionUndoStorage : NonMovable {
     SCOPED_TIMER_AVERAGED(__func__);
 #endif
     auto *data = static_cast<PositionUndoStorage *>(task_data);
+    if (data->discard.load(std::memory_order_acquire)) {
+      /* The step is being freed: its nodes go with it (#nodes_to_compress), nothing to compress. */
+      return;
+    }
     MutableSpan<std::unique_ptr<Node>> nodes = data->nodes_to_compress;
     const int nodes_num = nodes.size();
 
@@ -554,6 +698,31 @@ static void swap_indexed_data(MutableSpan<T> full, const Span<int> indices, Muta
   }
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: #restore_position_mesh for a step that was never compressed
+ * (#PositionUndoStorage::compress_delayed): each node's own vertices swap with its stored array in
+ * place. What the compressed path does with the same bytes after decompressing them, and before
+ * compressing them again.
+ */
+static void restore_position_mesh_raw(PositionUndoStorage &undo_data,
+                                      MutableSpan<float3> positions,
+                                      const MutableSpan<bool> modified_verts)
+{
+  MutableSpan<std::unique_ptr<Node>> nodes = undo_data.nodes_to_compress;
+  threading::parallel_for(nodes.index_range(), 1, [&](const IndexRange range) {
+    for (const int i : range) {
+      Node &node = *nodes[i];
+      const int unique_verts_num = node.unique_verts_num;
+      const Span<int> verts = node.vert_indices.as_span().take_front(unique_verts_num);
+      swap_indexed_data(
+          node.position.as_mutable_span().take_front(unique_verts_num), verts, positions);
+      modified_verts.fill_indices(verts, true);
+    }
+  });
+}
+#endif
+
 static void restore_position_mesh(Object &object,
                                   PositionUndoStorage &undo_data,
                                   const MutableSpan<bool> modified_verts)
@@ -564,9 +733,47 @@ static void restore_position_mesh(Object &object,
   MutableSpan<float3> positions = mesh.vert_positions_for_write();
   std::optional<ShapeKeyData> shape_key_data = ShapeKeyData::from_object(object);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: a step not compressed yet swaps with its nodes' own arrays, and stays as it is. */
+  if (undo_data.compress_delayed && !ss.deform_modifiers_active && !shape_key_data) {
+    restore_position_mesh_raw(undo_data, positions, modified_verts);
+    if (SHARIT_DEV_SWITCH("undo_time_log_")) {
+      bke::pbvh::sculpt_debug_log("dense undo: raw step (no compression wait, no decompress)");
+    }
+    return;
+  }
+  /* Another step is restored: the one kept raw is compressed in the background from now. (Or
+   * this one, when it can't swap in place: shape keys, deform modifiers.) */
+  if (sharit_raw_step) {
+    sharit_raw_step->start_delayed_compression();
+  }
+#endif
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  const double tw0 = SHARIT_DEV_SWITCH("undo_time_log_") ? BLI_time_now_seconds() : 0.0;
+  /* A recompression from the last undo or redo still running is stopped, not waited for: its
+   * nodes still raw are taken as they are below. */
+  undo_data.stop_deferred_compression();
+#else
   undo_data.ensure_compression_complete();
+#endif
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (tw0 != 0.0) {
+    char line[96];
+    SNPRINTF(line, "dense undo: compression wait %.3f ms", (BLI_time_now_seconds() - tw0) * 1e3);
+    bke::pbvh::sculpt_debug_log(line);
+  }
+#endif
 
   const int nodes_num = undo_data.unique_verts_nums.size();
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (section A): the swapped-out positions are compressed in the background, after the
+   * undo or redo returns (the same bytes, later). Off switch `undo_defer_off_`. */
+  const bool defer = !SHARIT_DEV_SWITCH("undo_defer_off_");
+  if (defer && undo_data.deferred_positions.size() != nodes_num) {
+    undo_data.deferred_positions.reinitialize(nodes_num);
+  }
+#endif
 
   struct LocalData {
     Vector<std::byte> compress_buffer;
@@ -583,8 +790,19 @@ static void restore_position_mesh(Object &object,
       const int unique_verts_num = undo_data.unique_verts_nums[i];
       const Span<int> verts = tls.indices.as_span().take_front(unique_verts_num);
 
-      compression::filter_decompress<float3>(
-          undo_data.compressed_positions[i], tls.compress_buffer, tls.positions);
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* Positions the last restore swapped out and nothing has compressed yet: as they are. */
+      if (i < undo_data.deferred_positions.size() && !undo_data.deferred_positions[i].is_empty())
+      {
+        tls.positions = std::move(undo_data.deferred_positions[i]);
+        undo_data.deferred_positions[i] = {};
+      }
+      else
+#endif
+      {
+        compression::filter_decompress<float3>(
+            undo_data.compressed_positions[i], tls.compress_buffer, tls.positions);
+      }
       MutableSpan undo_positions = tls.positions.as_mutable_span();
 
       if (!ss.deform_modifiers_active && !shape_key_data) {
@@ -623,10 +841,22 @@ static void restore_position_mesh(Object &object,
 
       modified_verts.fill_indices(verts, true);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (defer) {
+        undo_data.deferred_positions[i] = std::move(tls.positions);
+        tls.positions = {};
+        continue;
+      }
+#endif
       compression::filter_compress<float3>(undo_positions, tls.filter_buffer, tls.compress_buffer);
       undo_data.compressed_positions[i] = tls.compress_buffer.as_span();
     }
   });
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (defer) {
+    undo_data.defer_compression();
+  }
+#endif
 }
 
 static void restore_position_grids(const MutableSpan<float3> positions,
@@ -1068,6 +1298,8 @@ static void refine_subdiv(Depsgraph *depsgraph,
 
 static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
 {
+  /* Positions come back from the undo step: no brush move may stand for them. */
+  bke::pbvh::clear_grid_moved_tiles();
   PRF_scope(ProfileCategory::Editor);
   const Main *bmain = CTX_data_main(C);
   Scene *scene = CTX_data_scene(C);
@@ -1149,17 +1381,120 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
           return;
         }
         const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+#ifdef WITH_APPLE_CROSSPLATFORM
+        /* SHARiT (development, `undo_time_log_`): where a dense undo or redo spends its time. */
+        const bool time_log = SHARIT_DEV_SWITCH("undo_time_log_");
+        const double t0 = time_log ? BLI_time_now_seconds() : 0.0;
+#endif
         Array<bool> modified_verts(mesh.verts_num, false);
+#ifdef WITH_APPLE_CROSSPLATFORM
+        const double t1 = time_log ? BLI_time_now_seconds() : 0.0;
+#endif
         restore_position_mesh(object, *step_data.position_step_storage, modified_verts);
+#ifdef WITH_APPLE_CROSSPLATFORM
+        const double t2 = time_log ? BLI_time_now_seconds() : 0.0;
+#endif
 
-        const IndexMask changed_nodes = IndexMask::from_predicate(
+#ifdef WITH_APPLE_CROSSPLATFORM
+        /* SHARiT: every restore of a step changes the same nodes; after the first, no scan. */
+        const bool use_step_bounds = step_data.sharit_bounds && !ss.deform_modifiers_active &&
+                                     !ShapeKeyData::from_object(object) &&
+                                     sharit_bounds::enabled();
+        std::optional<IndexMask> cached_changed;
+        if (use_step_bounds) {
+          cached_changed = sharit_bounds::cached_changed_nodes(
+              *step_data.sharit_bounds, pbvh, memory);
+        }
+        /* SHARiT: the first restore knows the nodes the step pushed (their own vertices are the
+         * ones restored), so its scan reads only each node's shared vertices. */
+        const Map<int, sharit_bounds::KeptBounds> *pushed =
+            use_step_bounds && !cached_changed && !SHARIT_DEV_SWITCH("undo_scan_full_") ?
+                sharit_bounds::pushed_nodes(*step_data.sharit_bounds, pbvh) :
+                nullptr;
+        if (pushed &&
+            pushed->size() != step_data.position_step_storage->unique_verts_nums.size())
+        {
+            /* (Not every stored node was recorded as pushed: the full scan.) */
+            pushed = nullptr;
+        }
+        const IndexMask changed_nodes = cached_changed ? *cached_changed :
+#else
+        const IndexMask changed_nodes =
+#endif
+            IndexMask::from_predicate(
             node_mask,
             memory,
             [&](const int i) {
+#ifdef WITH_APPLE_CROSSPLATFORM
+              if (pushed) {
+                return (!nodes[i].verts().is_empty() && pushed->contains(i)) ||
+                       indices_contain_true(modified_verts, nodes[i].shared_verts());
+              }
+#endif
               return indices_contain_true(modified_verts, nodes[i].all_verts());
             },
             exec_mode::grain_size(1));
+#ifdef WITH_APPLE_CROSSPLATFORM
+        /* SHARiT: the changed nodes' kept bounds for the bounds update below. */
+        if (use_step_bounds) {
+          if (pushed && bke::pbvh::sculpt_debug_verify()) {
+            /* Development: the short scan against the full one. */
+            IndexMaskMemory scan_memory;
+            const IndexMask scanned = IndexMask::from_predicate(
+                node_mask,
+                scan_memory,
+                [&](const int i) {
+                  return indices_contain_true(modified_verts, nodes[i].all_verts());
+                },
+                exec_mode::grain_size(1));
+            char line[128];
+            SNPRINTF(line,
+                     "undo changed nodes short scan %lld, full scan %lld, %s",
+                     (long long)changed_nodes.size(),
+                     (long long)scanned.size(),
+                     scanned == changed_nodes ? "equal" : "DIFFERENT");
+            bke::pbvh::sculpt_debug_log(line);
+          }
+          if (!cached_changed) {
+            sharit_bounds::cache_changed_nodes(*step_data.sharit_bounds, pbvh, changed_nodes);
+          }
+          else if (bke::pbvh::sculpt_debug_verify()) {
+            /* Development: the kept list against the scan it replaces. */
+            IndexMaskMemory scan_memory;
+            const IndexMask scanned = IndexMask::from_predicate(
+                node_mask,
+                scan_memory,
+                [&](const int i) {
+                  return indices_contain_true(modified_verts, nodes[i].all_verts());
+                },
+                exec_mode::grain_size(1));
+            char line[128];
+            SNPRINTF(line,
+                     "undo changed nodes kept %lld, scan %lld, %s",
+                     (long long)changed_nodes.size(),
+                     (long long)scanned.size(),
+                     scanned == changed_nodes ? "equal" : "DIFFERENT");
+            bke::pbvh::sculpt_debug_log(line);
+          }
+          sharit_bounds::before_bounds_update(
+              *step_data.sharit_bounds, pbvh, changed_nodes, mesh.vert_positions());
+        }
+#endif
         pbvh.tag_positions_changed(changed_nodes);
+#ifdef WITH_APPLE_CROSSPLATFORM
+        if (time_log) {
+          const double t3 = BLI_time_now_seconds();
+          char line[256];
+          SNPRINTF(line,
+                   "dense undo: %d of %d nodes, flags %.3f restore %.3f changed+tag %.3f ms",
+                   int(changed_nodes.size()),
+                   int(node_mask.size()),
+                   (t1 - t0) * 1e3,
+                   (t2 - t1) * 1e3,
+                   (t3 - t2) * 1e3);
+          bke::pbvh::sculpt_debug_log(line);
+        }
+#endif
       }
 
       if (tag_update) {
@@ -1174,8 +1509,26 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
          * We need to manually clear that cache. */
         mesh.runtime->corner_normals_cache.tag_dirty();
       }
+#ifdef WITH_APPLE_CROSSPLATFORM
+      const bool time_log_end = SHARIT_DEV_SWITCH("undo_time_log_");
+      const double tb0 = time_log_end ? BLI_time_now_seconds() : 0.0;
+#endif
       pbvh.update_bounds(*depsgraph, object);
+#ifdef WITH_APPLE_CROSSPLATFORM
+      sharit_bounds::after_bounds_update();
+      const double tb1 = time_log_end ? BLI_time_now_seconds() : 0.0;
+#endif
       bke::pbvh::store_bounds_orig(pbvh);
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (time_log_end) {
+        char line[128];
+        SNPRINTF(line,
+                 "undo positions end: bounds %.3f bounds_orig %.3f ms",
+                 (tb1 - tb0) * 1e3,
+                 (BLI_time_now_seconds() - tb1) * 1e3);
+        bke::pbvh::sculpt_debug_log(line);
+      }
+#endif
       break;
     }
     case Type::HideVert: {
@@ -1377,6 +1730,8 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
       BLI_assert(!ss.bm);
 
       restore_geometry(step_data, object);
+      /* SHARiT (F3): whole-mesh undo and redo. */
+      bke::sharit_damage::add_full(object);
       BKE_sculptsession_free_deformMats(&ss);
       if (SubdivCCG *subdiv_ccg = ss.subdiv_ccg) {
         refine_subdiv(depsgraph, ss, object, subdiv_ccg->subdiv);
@@ -1394,6 +1749,8 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
   if (tag_update) {
     DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
   }
+  /* SHARiT (F3, development: `sculpt_verify_`): what the undo or redo added to the damage. */
+  bke::sharit_damage::debug_log(object, "damage undo");
 }
 
 static void free_step_data(StepData &step_data)
@@ -1475,10 +1832,26 @@ static void store_positions_mesh(const Depsgraph &depsgraph, const Object &objec
 static void store_positions_grids(const SubdivCCG &subdiv_ccg, Node &unode)
 {
   PRF_scope(ProfileCategory::Editor);
-  gather_data_grids(
-      subdiv_ccg, subdiv_ccg.positions.as_span(), unode.grids, unode.position.as_mutable_span());
-  gather_data_grids(
-      subdiv_ccg, subdiv_ccg.normals.as_span(), unode.grids, unode.normal.as_mutable_span());
+  /* SHARiT: grid by grid in parallel (a level-10 grid is ~3 MB of positions and as much of
+   * normals; a node's copy on one thread was most of a big dab's undo time). */
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  const Span<float3> positions = subdiv_ccg.positions;
+  const Span<float3> normals = subdiv_ccg.normals;
+  MutableSpan<float3> node_positions = unode.position;
+  MutableSpan<float3> node_normals = unode.normal;
+  threading::parallel_for(IndexRange(unode.grids.size() * 2), 1, [&](const IndexRange range) {
+    for (const int64_t task : range) {
+      const int i = int(task / 2);
+      const IndexRange grids_range = bke::ccg::grid_range(key, unode.grids[i]);
+      const IndexRange node_range = bke::ccg::grid_range(key, i);
+      if (task % 2 == 0) {
+        node_positions.slice(node_range).copy_from(positions.slice(grids_range));
+      }
+      else if (!normals.is_empty()) {
+        node_normals.slice(node_range).copy_from(normals.slice(grids_range));
+      }
+    }
+  });
 }
 
 static void store_vert_visibility_mesh(const Mesh &mesh, const bke::pbvh::Node &node, Node &unode)
@@ -1901,11 +2274,29 @@ void push_nodes(const Depsgraph &depsgraph,
     case bke::pbvh::Type::Mesh: {
       const Span<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
       Vector<std::pair<const bke::pbvh::MeshNode *, Node *>, 32> nodes_to_fill;
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: the node's bounds before the stroke changes it (`sculpt_undo_bounds.hh`). */
+      sharit_bounds::StepBounds *step_bounds = nullptr;
+      if (type == Type::Position && !ss.deform_modifiers_active &&
+          !ShapeKeyData::from_object(object) && sharit_bounds::enabled())
+      {
+        if (!step_data->sharit_bounds) {
+          step_data->sharit_bounds = std::make_unique<sharit_bounds::StepBounds>();
+        }
+        step_bounds = step_data->sharit_bounds.get();
+      }
+#endif
       node_mask.foreach_index([&](const int i) {
         bool newly_added;
         Node *unode = ensure_node(*step_data, nodes[i], newly_added);
         if (newly_added) {
           nodes_to_fill.append({&nodes[i], unode});
+#ifdef WITH_APPLE_CROSSPLATFORM
+          if (step_bounds) {
+            sharit_bounds::record_push(
+                *step_bounds, pbvh, i, nodes[i].bounds(), nodes[i].all_verts().size());
+          }
+#endif
         }
       });
       threading::parallel_for(nodes_to_fill.index_range(), 1, [&](const IndexRange range) {
@@ -1916,6 +2307,12 @@ void push_nodes(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* (Development: the state a stroke's first undo push stores, as hashes in the log.) */
+      if (step_data->undo_nodes_by_pbvh_node.is_empty() && ss.subdiv_ccg != nullptr) {
+        gpu_sculpt::dev_log_grids(*ss.subdiv_ccg, "undo first push");
+      }
+#endif
       const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
       Vector<std::pair<const bke::pbvh::GridsNode *, Node *>, 32> nodes_to_fill;
       node_mask.foreach_index([&](const int i) {
@@ -1928,6 +2325,12 @@ void push_nodes(const Depsgraph &depsgraph,
       threading::parallel_for(nodes_to_fill.index_range(), 1, [&](const IndexRange range) {
         for (const auto &[node, unode] : nodes_to_fill.as_span().slice(range)) {
           fill_node_data_grids(object, *node, type, *unode);
+          /* SHARiT: the node's original tile bounds are its current ones (saves making them
+           * from the copied positions). */
+          if (type == Type::Position && ss.cache != nullptr) {
+            /* (A brush stroke only: its end clears these, #clear_orig_tile_bounds.) */
+            orig_tile_bounds_seed(BKE_subdiv_ccg_key_top_level(*ss.subdiv_ccg), *node);
+          }
         }
       });
       break;
@@ -2074,6 +2477,10 @@ static size_t node_size_in_bytes(const Node &node)
 
 void push_end_ex(Object &ob, const bool use_nested_undo)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  gpu_sculpt::grids_queue_drain(false);
+  gpu_sculpt::mesh_queue_drain(false);
+#endif
   StepData *step_data = get_step_data();
 
   /* Move undo node storage from map to vector. */
@@ -2289,6 +2696,13 @@ static void step_decode(
 {
   /* NOTE: behavior for undo/redo closely matches image undo. */
   BLI_assert(dir != STEP_INVALID);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: no queued GPU dab still writing what the step restores. */
+  gpu_sculpt::grids_queue_drain(true);
+  gpu_sculpt::mesh_queue_drain(true);
+  /* -=S=-: nor a frame still being drawn from the positions the step puts back (12-07). */
+  bke::pbvh::direct_draw_wait();
+#endif
 
   Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
 

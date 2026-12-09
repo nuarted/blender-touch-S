@@ -27,6 +27,12 @@
 
 #include "UI_abstract_view.hh"
 
+#include "BKE_global.hh"
+#include "BKE_main.hh"
+#include "BKE_wm_runtime.hh"
+
+#include "ED_screen.hh"
+
 #include "WM_api.hh"
 #include "WM_types.hh"
 
@@ -285,6 +291,14 @@ bool button_contains_rect(const Button *but, const rctf *rect)
   return BLI_rctf_isect(&but->rect, rect, nullptr);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+static Button *button_find_touch_slop(const ARegion *region,
+                                      const int xy[2],
+                                      bool labeledit,
+                                      ButtonFindPollFn find_poll,
+                                      const void *find_custom_data);
+#endif
+
 bool button_contains_point_px(const Button *but, const ARegion *region, const int xy[2])
 {
   Block *block = but->block;
@@ -301,6 +315,14 @@ bool button_contains_point_px(const Button *but, const ARegion *region, const in
     }
   }
   else if (!button_contains_pt(but, mx, my)) {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* A finger's grown hit area (see #button_find_touch_slop): keep the button it chose. */
+    if (WM_ios_touch_ux() && WM_ios_touch_last_is_finger() &&
+        button_find_touch_slop(region, xy, false, nullptr, nullptr) == but)
+    {
+      return true;
+    }
+#endif
     return false;
   }
 
@@ -346,6 +368,118 @@ static Button *but_find(const ARegion *region,
 
   return nullptr;
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * Classic on iOS, a finger that missed every button: the nearest button whose hit area, grown
+ * toward Apple's 44 pt minimum touch target (by up to 12 pt a side), contains the point. Only
+ * when nothing was hit exactly, so a precise touch is never taken away from its button.
+ */
+static Button *button_find_touch_slop(const ARegion *region,
+                                      const int xy[2],
+                                      const bool labeledit,
+                                      const ButtonFindPollFn find_poll,
+                                      const void *find_custom_data)
+{
+  /* Never next to an editor edge: there a finger drag moves the edge, and a grown button would
+   * take the touches meant for it (the Properties search field under the Outliner's edge). */
+  if (wmWindowManager *wm = G_MAIN ? G_MAIN->wm.first() : nullptr) {
+    if (wmWindow *win = wm->runtime ? wm->runtime->winactive : nullptr) {
+      if (ED_screen_ios_finger_edge(win, WM_window_get_active_screen(win), xy[0], xy[1])) {
+        return nullptr;
+      }
+    }
+  }
+  const float target_px = WM_ios_touch_target_px();
+  const float max_pad_px = target_px * (12.0f / 44.0f);
+  Button *best = nullptr;
+  float best_dist = FLT_MAX;
+  for (Block &block : region->runtime->uiblocks) {
+    float mx = xy[0], my = xy[1];
+    window_to_block_fl(region, &block, &mx, &my);
+    /* Block units per window pixel (blocks can be zoomed). */
+    float mx2 = xy[0] + 100.0f, my2 = xy[1] + 100.0f;
+    window_to_block_fl(region, &block, &mx2, &my2);
+    const float sx = fabsf(mx2 - mx) / 100.0f, sy = fabsf(my2 - my) / 100.0f;
+    if ((block.flag & BLOCK_CLIPTOP && block.rect.ymax - UI_MENU_SCROLL_MOUSE < my) ||
+        (block.flag & BLOCK_CLIPBOTTOM && block.rect.ymin + UI_MENU_SCROLL_MOUSE > my))
+    {
+      continue;
+    }
+    for (Button &but : block.buttons() | std::views::reverse) {
+      if (find_poll && find_poll(&but, find_custom_data) == false) {
+        continue;
+      }
+      if (but.pie_dir != UI_RADIAL_NONE || !button_is_interactive_ex(&but, labeledit, false)) {
+        continue;
+      }
+      const float w_px = BLI_rctf_size_x(&but.rect) / std::max(sx, 1e-6f);
+      const float h_px = BLI_rctf_size_y(&but.rect) / std::max(sy, 1e-6f);
+      const float pad_x = std::clamp((target_px - w_px) * 0.5f, 0.0f, max_pad_px) * sx;
+      const float pad_y = std::clamp((target_px - h_px) * 0.5f, 0.0f, max_pad_px) * sy;
+      if (pad_x <= 0.0f && pad_y <= 0.0f && !BLI_rctf_isect_pt(&but.rect, mx, my)) {
+        continue;
+      }
+      rctf grown = but.rect;
+      BLI_rctf_pad(&grown, pad_x, pad_y);
+      if (!BLI_rctf_isect_pt(&grown, mx, my)) {
+        continue;
+      }
+      /* Distance from the point to the button itself, in window pixels. */
+      const float dx = std::max({but.rect.xmin - mx, 0.0f, mx - but.rect.xmax}) /
+                       std::max(sx, 1e-6f);
+      const float dy = std::max({but.rect.ymin - my, 0.0f, my - but.rect.ymax}) /
+                       std::max(sy, 1e-6f);
+      const float dist = dx * dx + dy * dy;
+      if (dist < best_dist) {
+        best_dist = dist;
+        best = &but;
+      }
+    }
+    if (block.flag & BLOCK_CLIP_EVENTS) {
+      if (BLI_rctf_isect_pt(&block.rect, mx, my)) {
+        break;
+      }
+    }
+  }
+  return best;
+}
+#endif
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+bool UI_ios_button_is_tap_only(const Button *but, const bool vertical)
+{
+  switch (but->type) {
+    case ButtonType::Text:
+    case ButtonType::SearchMenu:
+    case ButtonType::TextBox:
+    case ButtonType::But:
+    case ButtonType::Decorator:
+    case ButtonType::Menu:
+    case ButtonType::Pulldown:
+    case ButtonType::Popover:
+    case ButtonType::Tab:
+    case ButtonType::Toggle:
+    case ButtonType::ToggleN:
+    case ButtonType::IconToggle:
+    case ButtonType::IconToggleN:
+    case ButtonType::Checkbox:
+    case ButtonType::CheckboxN:
+    case ButtonType::Row:
+    case ButtonType::ListRow:
+    case ButtonType::Label:
+    case ButtonType::Color:
+    case ButtonType::ButMenu:
+    case ButtonType::ButToggle:
+      return true;
+    case ButtonType::Num:
+    case ButtonType::NumSlider:
+      return vertical;
+    default:
+      return false;
+  }
+}
+#endif
 
 Button *button_find_mouse_over_ex(const ARegion *region,
                                   const int xy[2],
@@ -394,6 +528,13 @@ Button *button_find_mouse_over_ex(const ARegion *region,
       }
     }
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (butover == nullptr && !for_tooltip && WM_ios_touch_ux() && WM_ios_touch_last_is_finger())
+  {
+    butover = button_find_touch_slop(region, xy, labeledit, find_poll, find_custom_data);
+  }
+#endif
 
   return butover;
 }

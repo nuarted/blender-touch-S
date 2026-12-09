@@ -8,6 +8,7 @@
 #include "usd_reader_camera.hh"
 #include "usd_reader_curve.hh"
 #include "usd_reader_instance.hh"
+#include "usd_reader_instance_group.hh"
 #include "usd_reader_light.hh"
 #include "usd_reader_material.hh"
 #include "usd_reader_mesh.hh"
@@ -408,6 +409,11 @@ bool USDStageReader::merge_with_parent(USDPrimReader *reader) const
     return false;
   }
 
+  /* -=S=- (U6): a group of instances as points sits at its parent's origin, its own. */
+  if (dynamic_cast<USDInstanceGroupReader *>(reader)) {
+    return false;
+  }
+
   /* Check if the Xform reader is already merged. */
   if (xform_reader->use_parent_xform()) {
     return false;
@@ -434,6 +440,68 @@ bool USDStageReader::merge_with_parent(USDPrimReader *reader) const
   xform_reader->set_use_parent_xform(true);
 
   return true;
+}
+
+UsdPathSet USDStageReader::collect_instance_groups(const pxr::UsdPrimSiblingRange &children,
+                                                  const UsdPathSet &pruned_prims,
+                                                  Vector<USDPrimReader *> &r_child_readers,
+                                                  Vector<USDPrimReader *> &r_readers)
+{
+  UsdPathSet as_points;
+  if (!params_.support_scene_instancing || params_.instances_mode == InstancesMode::Objects) {
+    return as_points;
+  }
+  /* By prototype, in child order (a Map keeps insertion order for its values' contents). */
+  Vector<pxr::SdfPath> order;
+  Map<pxr::SdfPath, std::vector<pxr::UsdPrim>> by_proto;
+  /* Prototypes with an instance here that can't be a point: Automatic keeps all of them objects
+   * (nothing of the group is lost), Points only that one. */
+  Map<pxr::SdfPath, int64_t> unfit;
+  for (const pxr::UsdPrim &child : children) {
+    if (pruned_prims.contains(child.GetPath()) || !child.IsInstance()) {
+      continue;
+    }
+    const pxr::UsdPrim proto = child.GetPrototype();
+    if (!proto) {
+      continue;
+    }
+    if (!usd_instance_fits_points(child)) {
+      unfit.lookup_or_add(proto.GetPath(), 0)++;
+      continue;
+    }
+    if (!by_proto.contains(proto.GetPath())) {
+      order.append(proto.GetPath());
+    }
+    by_proto.lookup_or_add_default(proto.GetPath()).push_back(child);
+  }
+  const int64_t min = params_.instances_mode == InstancesMode::Points ? 1 :
+                                                                        USD_INSTANCES_POINTS_MIN;
+  for (const pxr::SdfPath &proto_path : order) {
+    const std::vector<pxr::UsdPrim> &instances = by_proto.lookup(proto_path);
+    if (int64_t(instances.size()) < min) {
+      continue;
+    }
+    const int64_t unfit_here = unfit.lookup_default(proto_path, 0);
+    if (params_.instances_mode == InstancesMode::Automatic && unfit_here > 0) {
+      continue;
+    }
+    instances_kept_as_objects_ += unfit_here;
+    USDInstanceGroupReader *reader = new USDInstanceGroupReader(
+        instances, proto_path, params_, settings_);
+    if (!reader->valid()) {
+      delete reader;
+      continue;
+    }
+    r_readers.append(reader);
+    reader->incref();
+    r_child_readers.append(reader);
+    for (const pxr::UsdPrim &instance : instances) {
+      as_points.add(instance.GetPath());
+    }
+    instances_as_points_ += int64_t(instances.size());
+    instance_groups_as_points_++;
+  }
+  return as_points;
 }
 
 USDPrimReader *USDStageReader::collect_readers(const pxr::UsdPrim &prim,
@@ -475,8 +543,14 @@ USDPrimReader *USDStageReader::collect_readers(const pxr::UsdPrim &prim,
 
   pxr::UsdPrimSiblingRange children = prim.GetFilteredChildren(filter_predicate);
 
+  /* -=S=- hook (usd U6): instances of one prototype under this prim as one points group. */
+  const UsdPathSet as_points = collect_instance_groups(children, pruned_prims, child_readers, r_readers);
+
   for (const auto &child_prim : children) {
     if (pruned_prims.contains(child_prim.GetPath())) {
+      continue;
+    }
+    if (as_points.contains(child_prim.GetPath())) {
       continue;
     }
     if (USDPrimReader *child_reader = collect_readers(
@@ -575,6 +649,25 @@ void USDStageReader::collect_readers()
 
   if (!instancer_proto_paths.is_empty()) {
     create_point_instancer_proto_readers(instancer_proto_paths);
+  }
+
+  /* -=S=- (U6): what became points, and how to have objects back. */
+  if (instance_groups_as_points_ > 0 && reports()) {
+    BKE_reportf(reports(),
+                RPT_INFO,
+                "USD: %lld instances imported as points in %lld group(s), to save memory; "
+                "Make USD Instances Real brings them back as objects",
+                (long long)instances_as_points_,
+                (long long)instance_groups_as_points_);
+  }
+  if (params_.instances_mode == InstancesMode::Points && instances_kept_as_objects_ > 0 &&
+      reports())
+  {
+    BKE_reportf(reports(),
+                RPT_INFO,
+                "USD: %lld instances kept as objects (animated, sheared, or with a material, "
+                "visibility or attribute of their own)",
+                (long long)instances_kept_as_objects_);
   }
 }
 
@@ -822,6 +915,15 @@ void USDStageReader::create_proto_collections(Main *bmain, Collection *parent_co
   for (USDPrimReader *reader : readers_) {
     if (USDInstanceReader *instance_reader = dynamic_cast<USDInstanceReader *>(reader)) {
       set_instance_collection(instance_reader, proto_collection_map);
+    }
+  }
+
+  /* -=S=- (U6): each points group instances its prototype's collection. */
+  for (USDPrimReader *reader : readers_) {
+    if (USDInstanceGroupReader *group = dynamic_cast<USDInstanceGroupReader *>(reader)) {
+      if (Collection *coll = proto_collection_map.lookup_default(group->proto_path(), nullptr)) {
+        group->set_collection(bmain, *coll);
+      }
     }
   }
 

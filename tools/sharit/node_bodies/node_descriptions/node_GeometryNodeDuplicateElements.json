@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_duplicate_elements.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeDuplicateElements_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "domain",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

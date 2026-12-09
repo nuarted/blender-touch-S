@@ -15,6 +15,8 @@
 
 #include "ED_view3d.hh"
 
+#include "sculpt_filter_mesh_sharit.hh"
+
 namespace blender {
 
 struct wmOperatorType;
@@ -95,6 +97,9 @@ struct Cache {
   ViewContext vc;
   float start_filter_strength;
   bool has_dragged;
+
+  /* SHARiT (F6): the nodes' vertex neighbors, found once a run (#sharit::mesh_neighbors). */
+  std::unique_ptr<sharit::MeshNeighbors> sharit_neighbors;
 
   ~Cache();
 };

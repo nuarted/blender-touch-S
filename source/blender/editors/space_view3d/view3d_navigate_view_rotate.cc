@@ -367,8 +367,75 @@ static wmOperatorStatus viewrotate_invoke_impl(bContext *C,
   return OPERATOR_RUNNING_MODAL;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** Touch navigation: radians the view turns per pixel of one finger's drag. */
+#  define TOUCH_ORBIT_RAD_PER_PIXEL 0.008f
+
+/**
+ * Touch navigation (fingers over the 3D View's main region, see `wm_ghost_touch_region_flags`):
+ * one finger orbits turntable-style round the view's centre, two fingers pan so that what lies
+ * under them at the centre's depth follows them.
+ */
+wmOperatorStatus view3d_touch_navigate(bContext *C, const wmEvent *event)
+{
+  ARegion *region = CTX_wm_region(C);
+  RegionView3D *rv3d = CTX_wm_region_view3d(C);
+  if (region == nullptr || rv3d == nullptr) {
+    return OPERATOR_CANCELLED;
+  }
+
+  const float delta[2] = {float(event->xy[0] - event->prev_xy[0]),
+                          float(event->xy[1] - event->prev_xy[1])};
+  if (delta[0] == 0.0f && delta[1] == 0.0f) {
+    return OPERATOR_FINISHED;
+  }
+
+  if (rv3d->persp == RV3D_CAMOB) {
+    rv3d->persp = RV3D_PERSP;
+  }
+
+  if (event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS) {
+    float view_location[3], dvec[3];
+    negate_v3_v3(view_location, rv3d->ofs);
+    const float zfac = ED_view3d_calc_zfac(rv3d, view_location);
+    ED_view3d_win_to_delta(region, delta, zfac, dvec, true);
+    add_v3_v3(rv3d->ofs, dvec);
+  }
+  else {
+    if (RV3D_LOCK_FLAGS(rv3d) & RV3D_LOCK_ROTATION) {
+      return OPERATOR_FINISHED;
+    }
+    /* Yaw round the world's up axis, pitch round the view's horizontal axis. On the view's
+     * rotation (the inverse of `viewquat`) that is: `yaw * rotation * pitch`. */
+    float yaw[4], pitch[4], rotation[4], tmp[4];
+    axis_angle_to_quat_single(yaw, 'Z', -delta[0] * TOUCH_ORBIT_RAD_PER_PIXEL);
+    axis_angle_to_quat_single(pitch, 'X', delta[1] * TOUCH_ORBIT_RAD_PER_PIXEL);
+    invert_qt_qt_normalized(rotation, rv3d->viewquat);
+    mul_qt_qtqt(tmp, yaw, rotation);
+    mul_qt_qtqt(rotation, tmp, pitch);
+    normalize_qt(rotation);
+    invert_qt_qt_normalized(rv3d->viewquat, rotation);
+    rv3d->view = RV3D_VIEW_USER;
+  }
+
+  ED_region_tag_redraw(region);
+  return OPERATOR_FINISHED;
+}
+#endif
+
 static wmOperatorStatus viewrotate_invoke(bContext *C, wmOperator *op, const wmEvent *event)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Touch navigation: one finger orbits, two fingers pan. */
+  if (event->type == MOUSEPAN) {
+    return view3d_touch_navigate(C, event);
+  }
+  /* Only scroll view with multiple fingers on iOS. */
+  if (!(event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS)) {
+    return OPERATOR_FINISHED;
+  }
+#endif
+
   return view3d_navigate_invoke_impl(C, op, event, &ViewOpsType_rotate);
 }
 

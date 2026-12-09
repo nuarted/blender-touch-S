@@ -1,0 +1,17 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_mapping.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeMapping_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "vector_type"
+        }
+      ]
+    }
+  ]
+}

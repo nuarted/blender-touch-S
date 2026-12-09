@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_curve_spline_type.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeCurveSplineType_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "spline_type",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

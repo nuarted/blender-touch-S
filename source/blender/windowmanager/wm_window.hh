@@ -95,6 +95,12 @@ void wm_window_close(bContext *C, wmWindowManager *wm, wmWindow *win);
  */
 void wm_window_ghostwindows_ensure(wmWindowManager *wm);
 /**
+ * -=S=-: import `path`, a document iPadOS handed the app, when one of Blender's file handlers
+ * imports it (`wm_sharit_open_document.cc`). False for a `.blend` file and for a file no handler
+ * takes: Blender opens it as before.
+ */
+bool wm_open_document_import(bContext *C, wmWindow *win, const char *path);
+/**
  * Call after #wm_window_ghostwindows_ensure or #WM_check
  * (after loading a new file) in the unlikely event a window couldn't be created.
  */

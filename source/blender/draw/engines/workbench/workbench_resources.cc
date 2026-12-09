@@ -218,6 +218,9 @@ void SceneResources::init(const SceneState &scene_state, const DRWContext *ctx)
                                      GPU_TEXTURE_USAGE_SHADER_READ,
                                      float4(0.0f, 0.0f, 0.0f, 0.0f));
 
+  dummy_face_color_buf.push_update();
+  dummy_face_normal_buf.push_update();
+
   if (volume_cube_batch == nullptr) {
     volume_cube_batch = GPU_batch_unit_cube();
   }

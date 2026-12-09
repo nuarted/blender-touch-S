@@ -836,6 +836,14 @@ float3 tilt_apply_to_normal(const float3 &normal, const StrokeCache &cache, floa
  * Get effective surface normal with pen tilt and tilt strength applied to it.
  */
 float3 tilt_effective_normal_get(const SculptSession &ss, const Brush &brush);
+/**
+ * SHARiT: computes a sculpt normal that was left to the GPU (`update_sculpt_normal`) on the CPU
+ * after all, as `update_sculpt_normal` would have. For a brush whose GPU pass declined the dab.
+ */
+void calc_deferred_sculpt_normal(const Depsgraph &depsgraph,
+                                 const Sculpt &sd,
+                                 Object &ob,
+                                 const IndexMask &node_mask);
 
 /**
  * The brush uses translations calculated at the beginning of the stroke. They can't be calculated

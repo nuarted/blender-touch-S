@@ -31,6 +31,7 @@
 #include "BKE_mesh_sample.hh"
 #include "BKE_modifier.hh"
 #include "BKE_report.hh"
+#include "BKE_sharit_stage_log.hh"
 
 #include "bmesh.hh"
 #include "bmesh_tools.hh"
@@ -200,6 +201,7 @@ static Mesh *remesh_voxel_volume_to_mesh(const openvdb::FloatGrid::Ptr level_set
   std::vector<openvdb::Vec3I> tris;
   openvdb::tools::volumeToMesh<openvdb::FloatGrid>(
       *level_set_grid, vertices, tris, quads, isovalue, adaptivity, relax_disoriented_triangles);
+  blender::bke::sharit_stage_log::lap("volume_to_mesh");
 
   if (vertices.empty() || quads.size() + tris.size() == 0) {
     return nullptr;
@@ -237,7 +239,9 @@ static Mesh *remesh_voxel_volume_to_mesh(const openvdb::FloatGrid::Ptr level_set
     mesh_corner_verts[loopstart + 2] = tris[i][0];
   }
 
+  blender::bke::sharit_stage_log::lap("fill");
   mesh_calc_edges(*mesh, false, false);
+  blender::bke::sharit_stage_log::lap("edges");
 
   return mesh;
 }
@@ -263,8 +267,13 @@ Mesh *BKE_mesh_remesh_voxel(const Mesh *mesh,
         object, modifier_data, "Voxel size of %f too small to be solved", voxel_size);
     return nullptr;
   }
+  /* SHARiT (development): stages for Voxel Remesh's log (#bke::sharit_stage_log; off: no-ops). */
+  blender::bke::sharit_stage_log::lap("start");
   openvdb::FloatGrid::Ptr level_set = remesh_voxel_level_set_create(mesh, transform);
+  blender::bke::sharit_stage_log::lap("level_set");
   Mesh *result = remesh_voxel_volume_to_mesh(level_set, isovalue, adaptivity, false);
+  level_set.reset();
+  blender::bke::sharit_stage_log::lap("grid_free");
   if (result != nullptr) {
     BKE_mesh_copy_parameters(result, mesh);
   }
@@ -293,8 +302,13 @@ Mesh *BKE_mesh_remesh_voxel(const Mesh *mesh,
     BKE_reportf(reports, RPT_ERROR, "Voxel size of %f too small to be solved", voxel_size);
     return nullptr;
   }
+  /* SHARiT (development): stages for Voxel Remesh's log (#bke::sharit_stage_log; off: no-ops). */
+  blender::bke::sharit_stage_log::lap("start");
   openvdb::FloatGrid::Ptr level_set = remesh_voxel_level_set_create(mesh, transform);
+  blender::bke::sharit_stage_log::lap("level_set");
   Mesh *result = remesh_voxel_volume_to_mesh(level_set, isovalue, adaptivity, false);
+  level_set.reset();
+  blender::bke::sharit_stage_log::lap("grid_free");
   if (result != nullptr) {
     BKE_mesh_copy_parameters(result, mesh);
   }

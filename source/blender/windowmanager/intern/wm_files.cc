@@ -123,6 +123,10 @@
 
 #include "NOD_composite.hh"
 
+#include "GHOST_ISystem.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_frame.hh"
+#endif
 #include "GHOST_ISystemPaths.hh"
 #include "GHOST_IWindow.hh"
 
@@ -706,6 +710,13 @@ static void wm_file_read_post(bContext *C,
 
   bool addons_loaded = false;
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (use_data) {
+    /* The native iOS interface forgets the windows, screens and areas from before. */
+    WM_ios_native_ui_file_loaded();
+  }
+#endif
+
   if (use_data) {
     if (!G.background) {
       /* Remove windows which failed to be added via #WM_check. */
@@ -1046,6 +1057,15 @@ bool WM_file_read(bContext *C,
   const bool use_data = true;
   const bool use_userdef = false;
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: a file outside the app that the user picked before and that can't be read any more
+   * (moved, deleted, its permission ended) is asked about natively, Choose File or Cancel, in
+   * place of the error; this read ends with nothing loaded and nothing reported. */
+  if (ed::sharit::file_unreadable_ask(C, filepath)) {
+    return false;
+  }
+#endif
+
   /* NOTE: a matching #wm_read_callback_post_wrapper must be called. */
   wm_read_callback_pre_wrapper(C, filepath);
 
@@ -1055,6 +1075,11 @@ bool WM_file_read(bContext *C,
   errno = 0;
 
   WM_cursor_wait(true);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  GHOST_ISystem *system = GHOST_ISystem::getSystem();
+  system->startSecurityScopedFileAccess(filepath);
+#endif
 
   /* First try to append data from exotic file formats. */
   /* It throws error box when file doesn't exist and returns -1. */
@@ -1166,6 +1191,10 @@ bool WM_file_read(bContext *C,
   wm_read_callback_post_wrapper(C, filepath, success);
 
   BLI_assert(BKE_main_namemap_validate(*CTX_data_main(C)));
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  system->stopSecurityScopedFileAccess(filepath);
+#endif
 
   return success;
 }
@@ -1665,6 +1694,14 @@ void wm_history_file_read()
   }
 
   BLI_file_free_lines(lines);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (iPad): the app's data container gets a new path when the app is installed again;
+   * recent files recorded under an old one are found under the present one. -=S=- (12-05): the
+   * list is written back then, so the old paths don't come back with the next read. */
+  if (WM_ios_recent_files_rebase()) {
+    wm_history_file_write();
+  }
+#endif
 }
 
 static RecentFile *wm_history_file_new(const char *filepath)
@@ -2711,7 +2748,7 @@ static wmOperatorStatus wm_homefile_write_invoke(bContext *C,
     return WM_operator_confirm_ex(C,
                                   op,
                                   IFACE_("Overwrite Startup File"),
-                                  IFACE_("Blender will start next time as it is now."),
+                                  IFACE_("-=S=- will start next time as it is now."),
                                   IFACE_("Overwrite"),
                                   ui::AlertIcon::Question,
                                   false);

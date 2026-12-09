@@ -118,6 +118,13 @@ class Manager {
    */
   Vector<gpu::Texture *> acquired_textures;
 
+  /**
+   * SHARiT: passes submitted with commands in them, counted by #submit_only and #submit. The
+   * Overlay engine compares it around its line and overlay passes to tell whether anything drew
+   * into their buffers (#overlay::State::sharit_grid_direct).
+   */
+  uint64_t submitted_passes = 0;
+
  private:
   /**
    * List of texture that will be deferred loaded in parallel.

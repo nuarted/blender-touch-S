@@ -870,6 +870,11 @@ const EnumPropertyItem *BKE_preferences_active_section_itemf(const UserDef *user
         continue;
       }
     }
+    /* SHARiT: with the developer group hidden, its separator and the one before Donate would
+     * meet: keep one. */
+    if (it->identifier[0] == '\0' && totitem > 0 && items[totitem - 1].identifier[0] == '\0') {
+      continue;
+    }
 
     RNA_enum_item_add(&items, &totitem, it);
   }

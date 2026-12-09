@@ -226,6 +226,13 @@ void SceneState::init(const DRWContext *context,
   if (is_navigating || is_playback) {
     /* Only draw using SMAA or no AA when navigating. */
     _samples_len = min_ii(_samples_len, 1);
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* iPad: no AA at all while the view moves (the display's density hides it; the AA passes
+     * cost about 1.4 ms a frame at 2752x2064). It builds up again as soon as the view stops. */
+    if (is_navigating) {
+      _samples_len = 0;
+    }
+#endif
   }
   /* 0 samples means no AA */
   draw_aa = _samples_len > 0;

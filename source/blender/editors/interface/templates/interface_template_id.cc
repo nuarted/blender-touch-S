@@ -45,6 +45,10 @@
 #include "interface_intern.hh"
 #include "interface_templates_intern.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_panels.hh"
+#endif
+
 namespace blender::ui {
 
 enum {
@@ -319,6 +323,26 @@ void context_active_but_prop_get_templateID(const bContext *C,
 
   *r_ptr = {};
   *r_prop = nullptr;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (Touch): while SHARiT runs a data-block picker's Open or Unlink for one of its rows
+   * (`font.open`, `sound.open`, `font.unlink`), that row's property stands in for the
+   * template's button, as it does for #context_active_but_prop_get. */
+  {
+    PointerRNA ptr = {};
+    PropertyRNA *prop = nullptr;
+    int index = 0, state = 0;
+    if (ed::sharit::active_property_override(&ptr, &prop, &index, &state)) {
+      if (prop && RNA_property_type(prop) == PROP_POINTER) {
+        StructRNA *type = RNA_property_pointer_type(&ptr, prop);
+        if (type && RNA_struct_is_ID(type)) {
+          *r_ptr = ptr;
+          *r_prop = prop;
+        }
+      }
+      return;
+    }
+  }
+#endif
   if (!but || !but->context) {
     return;
   }

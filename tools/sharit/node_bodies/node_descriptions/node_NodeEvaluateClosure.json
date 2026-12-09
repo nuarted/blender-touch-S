@@ -1,0 +1,61 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_evaluate_closure.cc",
+  "sections": [
+    {
+      "id": "NodeEvaluateClosure_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "operator": "node.sockets_sync",
+          "text": "Sync",
+          "icon": "FILE_REFRESH"
+        },
+        {
+          "prop": "define_signature"
+        }
+      ],
+      "children": [
+        {
+          "id": "input_items",
+          "title": "Input Items",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "list": "input_items",
+              "text": "-",
+              "active": "active_input_index",
+              "add": "node.evaluate_closure_input_item_add",
+              "remove": "node.evaluate_closure_input_item_remove",
+              "move": "node.evaluate_closure_input_item_move",
+              "move_prop": "direction"
+            }
+          ]
+        },
+        {
+          "id": "output_items",
+          "title": "Output Items",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "list": "output_items",
+              "text": "-",
+              "active": "active_output_index",
+              "add": "node.evaluate_closure_output_item_add",
+              "remove": "node.evaluate_closure_output_item_remove",
+              "move": "node.evaluate_closure_output_item_move",
+              "move_prop": "direction"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "active item settings (socket_type, structure_type as Shape): the items have no active_item pointer in RNA, only an index"
+  ]
+}

@@ -100,6 +100,22 @@ class GHOST_IEventConsumer;
  *  -# Menus for windows with events generated when they are accessed (this is
  *     work in progress).
  */
+/** Native iOS interface: the brush cursor's look and the sculpt material (colors sRGB 0..1). */
+struct GHOST_NativeSculptLook {
+  float falloff_center[3];
+  float falloff_edge[3];
+  /** The gradient's opacity at full brush strength. */
+  float falloff_opacity;
+  /** 0: the gradient is a flat color over the surface; 1: it tints it (shading shows through). */
+  float falloff_shading;
+  float ring_color[3];
+  float ring_opacity;
+  /** In pixels. */
+  float ring_width;
+  /** The solid shading's single color the sculpt matcap is multiplied with. */
+  float material_gray;
+};
+
 class GHOST_ISystem {
  public:
   /**
@@ -459,6 +475,98 @@ class GHOST_ISystem {
    * \param selection: The clipboard to copy too only used on X11.
    */
   virtual void putClipboard(const char *buffer, bool selection) const = 0;
+
+#if (WITH_APPLE_CROSSPLATFORM)
+  virtual GHOST_TSuccess popupOnScreenKeyboard(
+      GHOST_IWindow *window, const GHOST_KeyboardProperties &keyboard_properties) = 0;
+
+  virtual GHOST_TSuccess hideOnScreenKeyboard(GHOST_IWindow *window) = 0;
+
+  virtual const char *getKeyboardInput(GHOST_IWindow *window) = 0;
+
+  virtual GHOST_TSuccess startSecurityScopedFileAccess(const char *filepath) = 0;
+  virtual GHOST_TSuccess stopSecurityScopedFileAccess(const char *filepath) = 0;
+
+  /**
+   * Touch navigation: asked when a finger gesture starts, what a touch at (x, y) does, in the
+   * same coordinates as GHOST's cursor events. Returns #GHOST_TTouchRegionFlags (zero: the
+   * finger is the mouse).
+   */
+  using TouchRegionFlagsFn = int (*)(GHOST_IWindow *window, int32_t x, int32_t y);
+  static void setTouchRegionFlagsCallback(TouchRegionFlagsFn fn);
+  /** The callback set by #setTouchRegionFlagsCallback, or null. */
+  static TouchRegionFlagsFn getTouchRegionFlagsCallback();
+
+  /**
+   * SHARiT's input table: asked by the window's gesture handlers what a #GHOST_TIOSGesture of a
+   * #GHOST_TIOSPointer at (x, y) becomes (same coordinates as GHOST's cursor events). Returns a
+   * #GHOST_TIOSInputAction. \a native_style: the SHARiT style's interface is up.
+   */
+  using IOSInputActionFn = int (*)(
+      GHOST_IWindow *window, int32_t x, int32_t y, int pointer, int gesture, bool native_style);
+  static void setIOSInputActionCallback(IOSInputActionFn fn);
+  /** The callback set by #setIOSInputActionCallback, or null. */
+  static IOSInputActionFn getIOSInputActionCallback();
+
+  /**
+   * Where Blender's cursor is in \a window, in the coordinates of GHOST's cursor events (it
+   * may have been put somewhere by Blender since GHOST last sent it). False: not known.
+   */
+  using IOSCursorFn = bool (*)(GHOST_IWindow *window, int32_t *r_x, int32_t *r_y);
+  static void setIOSCursorCallback(IOSCursorFn fn);
+  static IOSCursorFn getIOSCursorCallback();
+
+  /**
+   * Gamepad navigation: read the first connected game controller (Apple GameController).
+   * Call from the main thread. Returns false (and a disconnected state) when there is none.
+   */
+  static bool getGamepadState(GHOST_GamepadState &r_state);
+
+  /**
+   * Native iOS interface (Preferences > Interface > Interface Style): show or hide the UIKit
+   * controls over the main window.
+   */
+  static void setNativeUIEnabled(bool enabled);
+  /** What the native controls show, as JSON (see `bl_operators/ios_native_ui.py`). */
+  static void setNativeUIState(const char *json);
+  /** Take the oldest action from the native controls (JSON) into \a r_buf, false when none. */
+  static bool popNativeUICommand(char *r_buf, size_t buf_size);
+  /** The native interface is using the game controller (e.g. the sculpt pie is open). */
+  static bool isNativeUIModal();
+  /**
+   * Gamepad modifier keys: hold Shift / Ctrl / Alt like keyboard keys (sent as key events to
+   * the active window when they change).
+   */
+  static void setGamepadModifierKeys(bool shift, bool ctrl, bool alt);
+
+  /**
+   * Native iOS interface: the 3D Viewport background (type 0 flat, 1 linear, 2 radial; colors
+   * sRGB 0..1; primary is the top / center color). Returns a counter that changes with every
+   * edit.
+   */
+  static uint32_t getNativeViewportBackground(int *r_type, float r_primary[3], float r_secondary[3]);
+
+  /**
+   * Native iOS interface: the brush cursor's look and the sculpt material's gray (the Brush &
+   * Material sheet). Returns a counter that changes with every edit.
+   */
+  static uint32_t getNativeSculptLook(GHOST_NativeSculptLook *r_look);
+
+  /** Native iOS interface: the directory for its files (the sculpt pie's palettes). */
+  static void setNativeUIConfigDir(const char *dir);
+
+  /** File path of the iOS system interface font (San Francisco), false when not found. */
+  static bool getSystemUIFontPath(char *r_buf, size_t buf_size);
+
+  /** File path of the iOS system monospaced font (SF Mono), false when not found. */
+  static bool getSystemMonoFontPath(char *r_buf, size_t buf_size);
+
+  /**
+   * Draw an SF Symbol (by its name, e.g. "magnifyingglass") centered in a size x size coverage
+   * bitmap (one byte a pixel, top row first). False when iOS has no symbol of that name.
+   */
+  static bool renderSystemSymbol(const char *name, int size, unsigned char *r_alpha);
+#endif
 
   /**
    * Returns GHOST_kSuccess if the clipboard contains an image.

@@ -85,6 +85,9 @@
 #include "file_banner.hh"
 #include "filelist.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_file_browser.hh"
+#endif
 #include "file_intern.hh" /* own include */
 
 namespace blender {
@@ -754,6 +757,9 @@ static void file_add_preview_drag_but(const SpaceFile *sfile,
                              0.0,
                              std::nullopt);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: mirrored in sharit_file_drag_configure below. */
+#endif
   const ImBuf *preview_image = filelist_file_get_preview_image(file);
   const ImBuf *drag_image = (preview_image || file->asset) ?
                                 preview_image :
@@ -765,6 +771,42 @@ static void file_add_preview_drag_but(const SpaceFile *sfile,
   file_but_enable_drag(but, sfile, file, path, drag_image, file_type_icon, scale);
   file_but_tooltip_func_set(sfile, file, but);
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT's native file view starts Blender's drag of a file: the button's drag set here as Blender's
+ * own drag buttons set it (`ED_sharit_file_browser.hh`). False for none (the parent entry). */
+bool sharit_file_drag_configure(ui::Button *but, const SpaceFile *sfile, const int file_index)
+{
+  FileList *files = sfile->files;
+  FileDirEntry *file = files ? filelist_file(files, file_index) : nullptr;
+  if (file == nullptr || FILENAME_IS_CURRPAR(file->relpath)) {
+    return false;
+  }
+  const FileSelectParams *params = ED_fileselect_get_active_params(sfile);
+  char path[FILE_MAX_LIBEXTRA];
+  filelist_file_get_full_path(files, file, path);
+  if (params && params->display == FILE_IMGDISPLAY) {
+    /* As #file_add_preview_drag_but. */
+    const int file_type_icon = filelist_geticon_file_type(files, file_index, false);
+    const ImBuf *preview_image = filelist_file_get_preview_image(file);
+    const ImBuf *drag_image = (preview_image || file->asset) ?
+                                  preview_image :
+                                  filelist_geticon_special_file_image_ex(file);
+    const float scale = drag_image ? (PREVIEW_DRAG_DRAW_SIZE * UI_SCALE_FAC) /
+                                         std::max(drag_image->x, drag_image->y) :
+                                     1.0f;
+    file_but_enable_drag(but, sfile, file, path, drag_image, file_type_icon, scale);
+  }
+  else {
+    /* As the list's drag button in #file_draw_list. */
+    const BIFIconID icon = file->asset ? ed::asset::asset_preview_or_icon(*file->asset) :
+                                         BIFIconID(filelist_geticon_file_type(files, file_index, true));
+    button_dragflag_enable(but, ui::BUT_DRAG_FULL_BUT);
+    file_but_enable_drag(but, sfile, file, path, nullptr, icon, UI_SCALE_FAC);
+  }
+  return true;
+}
+#endif
 
 static void file_add_asset_download_but(ui::Block *block,
                                         const FileLayout *layout,
@@ -1347,6 +1389,17 @@ static const char *filelist_get_details_column_string(
   return nullptr;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT's native file list shows the detail columns Blender makes here (`ED_sharit_file_browser.hh`). */
+const char *sharit_file_details_column_string(const FileAttributeColumnType column,
+                                              FileDirEntry *file,
+                                              const bool compact,
+                                              const bool update_stat_strings)
+{
+  return filelist_get_details_column_string(column, file, compact, update_stat_strings);
+}
+#endif
+
 static void draw_details_columns(const FileSelectParams *params,
                                  const FileLayout *layout,
                                  FileDirEntry *file,
@@ -1634,6 +1687,9 @@ void file_draw_list(const bContext *C, ARegion *region)
                                           0,
                                           0,
                                           std::nullopt);
+#ifdef WITH_APPLE_CROSSPLATFORM
+          /* SHARiT: mirrored in sharit_file_drag_configure above. */
+#endif
           button_dragflag_enable(drag_but, ui::BUT_DRAG_FULL_BUT);
           file_but_enable_drag(drag_but, sfile, file, path, nullptr, icon, UI_SCALE_FAC);
           file_but_tooltip_func_set(sfile, file, drag_but);

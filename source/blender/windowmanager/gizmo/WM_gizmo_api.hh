@@ -17,6 +17,7 @@
 #include "wm_gizmo_fn.hh"
 
 #include "BLI_string_ref.hh"
+#include "BLI_vector.hh"
 
 #include "DNA_listBase.h"
 
@@ -357,6 +358,18 @@ void WM_gizmomap_tag_refresh(wmGizmoMap *gzmap);
 bool WM_gizmomap_tag_delay_refresh_for_tweak_check(wmGizmoMap *gzmap);
 
 void WM_gizmomap_draw(wmGizmoMap *gzmap, const bContext *C, eWM_GizmoFlagMapDrawStep drawstep);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: #WM_gizmomap_draw's preparation without its drawing (the groups' poll, setup, refresh and
+ * draw_prepare, the gizmos' own draw_prepare; no group background): a region drawn natively keeps
+ * Blender's gizmos current for Blender's own highlighting and picking, and gets the gizmos that
+ * would be drawn in \a r_visible to draw them itself.
+ */
+void WM_gizmomap_prepare(wmGizmoMap *gzmap,
+                         const bContext *C,
+                         eWM_GizmoFlagMapDrawStep drawstep,
+                         Vector<wmGizmo *> *r_visible);
+#endif
 void WM_gizmomap_add_handlers(ARegion *region, wmGizmoMap *gzmap);
 /**
  * Select/Deselect all selectable gizmos in \a gzmap.

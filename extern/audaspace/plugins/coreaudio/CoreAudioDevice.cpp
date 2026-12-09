@@ -20,7 +20,112 @@
 #include "Exception.h"
 #include "IReader.h"
 
+#ifdef AUD_COREAUDIO_IOS
+#include <algorithm>
+#include <cstring>
+
+#include <mach/mach_time.h>
+
+#include "CoreAudioSessionIOS.h"
+#endif
+
 AUD_NAMESPACE_BEGIN
+
+#ifdef AUD_COREAUDIO_IOS
+static double host_ticks_to_seconds(int64_t ticks)
+{
+	static const double factor = [] {
+		mach_timebase_info_data_t info;
+		mach_timebase_info(&info);
+		return double(info.numer) / double(info.denom) * 1e-9;
+	}();
+	return double(ticks) * factor;
+}
+
+void CoreAudioDevice::clockRestart()
+{
+	m_clock_start_host.store(mach_absolute_time(), std::memory_order_relaxed);
+	m_clock_gen.fetch_add(1, std::memory_order_release);
+}
+
+void CoreAudioDevice::clockCount(const AudioTimeStamp* time_stamp, UInt32 number_frames)
+{
+	if(!m_clock_running.load(std::memory_order_relaxed))
+		return;
+
+	/* The host time at which this buffer's first sample is played. */
+	uint64_t host = (time_stamp && (time_stamp->mFlags & kAudioTimeStampHostTimeValid)) ? time_stamp->mHostTime : mach_absolute_time();
+	uint64_t gen = m_clock_gen.load(std::memory_order_acquire);
+	double rate = m_specs.rate;
+
+	uint64_t samples;
+	if(m_cb_gen.load(std::memory_order_relaxed) != gen)
+	{
+		/* The first buffer of this run: what lies between the synchronizer's start and this
+		 * buffer is time, not silence. */
+		uint64_t start = m_clock_start_host.load(std::memory_order_relaxed);
+		samples = host > start ? uint64_t(host_ticks_to_seconds(int64_t(host - start)) * rate) : 0;
+	}
+	else
+	{
+		uint64_t last_host = m_cb_host.load(std::memory_order_relaxed);
+		uint32_t last_frames = m_cb_frames.load(std::memory_order_relaxed);
+		samples = m_cb_samples.load(std::memory_order_relaxed);
+		double gap = host > last_host ? host_ticks_to_seconds(int64_t(host - last_host)) * rate : 0;
+		/* Normally the previous buffer's length; after the unit was stopped and started again,
+		 * the time it was stopped. */
+		if(gap > last_frames * 1.5 + rate * 0.002)
+			samples += uint64_t(gap);
+		else
+			samples += last_frames;
+	}
+
+	m_cb_seq.fetch_add(1, std::memory_order_acq_rel);
+	m_cb_gen.store(gen, std::memory_order_relaxed);
+	m_cb_samples.store(samples, std::memory_order_relaxed);
+	m_cb_host.store(host, std::memory_order_relaxed);
+	m_cb_frames.store(number_frames, std::memory_order_relaxed);
+	m_cb_seq.fetch_add(1, std::memory_order_release);
+}
+
+double CoreAudioDevice::clockElapsed() const
+{
+	uint64_t now = mach_absolute_time();
+	uint64_t gen = m_clock_gen.load(std::memory_order_acquire);
+
+	for(int tries = 0; tries < 1000; tries++)
+	{
+		uint32_t seq = m_cb_seq.load(std::memory_order_acquire);
+		if(seq & 1)
+			continue;
+		uint64_t cb_gen = m_cb_gen.load(std::memory_order_relaxed);
+		uint64_t samples = m_cb_samples.load(std::memory_order_relaxed);
+		uint64_t host = m_cb_host.load(std::memory_order_relaxed);
+		std::atomic_thread_fence(std::memory_order_acquire);
+		if(m_cb_seq.load(std::memory_order_relaxed) != seq)
+			continue;
+
+		if(cb_gen != gen)
+			break;
+
+		/* The output unit's time stamps lie a little in the future (the output latency): the
+		 * difference may be negative, and then the position is what is heard now. */
+		double elapsed = samples / double(m_specs.rate) + host_ticks_to_seconds(int64_t(now) - int64_t(host));
+		return std::max(elapsed, 0.0);
+	}
+
+	/* No buffer was played yet since the synchronizer started: the host clock. */
+	uint64_t start = m_clock_start_host.load(std::memory_order_relaxed);
+	return now > start ? host_ticks_to_seconds(int64_t(now - start)) : 0;
+}
+
+void CoreAudioDevice::startOutput()
+{
+	m_session_active = AUD_coreaudio_ios_session_acquire();
+	AudioOutputUnitStart(m_audio_unit);
+}
+#endif
+
 
 OSStatus CoreAudioDevice::CoreAudio_mix(void* data, AudioUnitRenderActionFlags* flags, const AudioTimeStamp* time_stamp, UInt32 bus_number, UInt32 number_frames, AudioBufferList* buffer_list)
 {
@@ -46,6 +151,9 @@ OSStatus CoreAudioDevice::CoreAudio_mix(void* data, AudioUnitRenderActionFlags* 
 		device->notifyMixingThread();
 	}
 
+#ifdef AUD_COREAUDIO_IOS
+	device->clockCount(time_stamp, number_frames);
+#else
 	if (!device->m_audio_clock_ready) {
 		// Workaround CoreAudio quirk that corrupts the clock time data when the first mix callback occurs.
 		// Both the start time and current time will be invalid. We need to reset them.
@@ -61,6 +169,7 @@ OSStatus CoreAudioDevice::CoreAudio_mix(void* data, AudioUnitRenderActionFlags* 
 			CAClockStart(device->m_clock_ref);
 		device->m_audio_clock_ready = true;
 	}
+#endif
 
 	return noErr;
 }
@@ -73,6 +182,16 @@ void CoreAudioDevice::preMixingWork(bool playing)
 		{
 			AudioOutputUnitStop(m_audio_unit);
 			m_active = false;
+#ifdef AUD_COREAUDIO_IOS
+			/* Other apps' audio may resume while -=S=- is silent. */
+			/* After a short grace, so that scrubbing (a frame of sound per step) and Play right
+			 * after stop do not switch the session for each sound. */
+			if(m_session_active)
+			{
+				AUD_coreaudio_ios_session_release(AUD_COREAUDIO_IOS_SESSION_GRACE);
+				m_session_active = false;
+			}
+#endif
 		}
 	}
 }
@@ -85,7 +204,11 @@ void CoreAudioDevice::playing(bool playing)
 	{
 		if(playing)
 		{
+#ifdef AUD_COREAUDIO_IOS
+			startOutput();
+#else
 			AudioOutputUnitStart(m_audio_unit);
+#endif
 			m_active = true;
 		}
 	}
@@ -107,7 +230,13 @@ CoreAudioDevice::CoreAudioDevice(DeviceSpecs specs, int buffersize) : m_buffersi
 	AudioComponentDescription component_description = {};
 
 	component_description.componentType = kAudioUnitType_Output;
+#ifdef AUD_COREAUDIO_IOS
+	/* iPadOS has one output unit, RemoteIO, which plays to the current route. */
+	component_description.componentSubType = kAudioUnitSubType_RemoteIO;
+	AUD_coreaudio_ios_session_setup(m_specs.rate, buffersize);
+#else
 	component_description.componentSubType = kAudioUnitSubType_DefaultOutput;
+#endif
 	component_description.componentManufacturer = kAudioUnitManufacturer_Apple;
 
 	AudioComponent component = AudioComponentFindNext(nullptr, &component_description);
@@ -182,6 +311,12 @@ CoreAudioDevice::CoreAudioDevice(DeviceSpecs specs, int buffersize) : m_buffersi
 		AUD_THROW(DeviceException, "The audio device couldn't be opened with CoreAudio.");
 	}
 
+#ifdef AUD_COREAUDIO_IOS
+	/* The buffer length is the audio session's (set up above). With the screen locked iPadOS
+	 * asks for up to 4096 frames per render call; the default maximum is lower. */
+	UInt32 max_frames = 4096;
+	AudioUnitSetProperty(m_audio_unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &max_frames, sizeof(max_frames));
+#else
 	status = AudioUnitSetProperty(m_audio_unit, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Input, 0, &m_buffersize, sizeof(m_buffersize));
 
 	if(status != noErr)
@@ -189,6 +324,7 @@ CoreAudioDevice::CoreAudioDevice(DeviceSpecs specs, int buffersize) : m_buffersi
 		AudioComponentInstanceDispose(m_audio_unit);
 		AUD_THROW(DeviceException, "Could not set the buffer size for the audio device.");
 	}
+#endif
 
 	status = AudioUnitInitialize(m_audio_unit);
 
@@ -198,6 +334,7 @@ CoreAudioDevice::CoreAudioDevice(DeviceSpecs specs, int buffersize) : m_buffersi
 		AUD_THROW(DeviceException, "The audio device couldn't be opened with CoreAudio.");
 	}
 
+#ifndef AUD_COREAUDIO_IOS
 	try
 	{
 		OSStatus status = CAClockNew(0, &m_clock_ref);
@@ -238,6 +375,7 @@ CoreAudioDevice::CoreAudioDevice(DeviceSpecs specs, int buffersize) : m_buffersi
 		AudioComponentInstanceDispose(m_audio_unit);
 		throw;
 	}
+#endif
 
 	create();
 
@@ -250,11 +388,58 @@ CoreAudioDevice::~CoreAudioDevice()
 
 	destroy();
 
+#ifdef AUD_COREAUDIO_IOS
+	AudioOutputUnitStop(m_audio_unit);
+	AudioUnitUninitialize(m_audio_unit);
+	AudioComponentInstanceDispose(m_audio_unit);
+	AUD_coreaudio_ios_session_release(0.0);
+#else
 	CAClockDispose(m_clock_ref);
 	AudioOutputUnitStop(m_audio_unit);
 	AudioUnitUninitialize(m_audio_unit);
 	AudioComponentInstanceDispose(m_audio_unit);
+#endif
 }
+
+#ifdef AUD_COREAUDIO_IOS
+void CoreAudioDevice::seekSynchronizer(double time)
+{
+	m_synchronizerStartTime = time;
+	if(isSynchronizerPlaying())
+		clockRestart();
+
+	SoftwareDevice::seekSynchronizer(time);
+}
+
+double CoreAudioDevice::getSynchronizerPosition()
+{
+	if(isSynchronizerPlaying())
+		return m_synchronizerStartTime + clockElapsed();
+	return m_synchronizerStartTime;
+}
+
+void CoreAudioDevice::playSynchronizer()
+{
+	if(isSynchronizerPlaying())
+		return;
+
+	clockRestart();
+	m_clock_running.store(true, std::memory_order_release);
+
+	SoftwareDevice::playSynchronizer();
+}
+
+void CoreAudioDevice::stopSynchronizer()
+{
+	if(!isSynchronizerPlaying())
+		return;
+
+	m_synchronizerStartTime += clockElapsed();
+	m_clock_running.store(false, std::memory_order_release);
+
+	SoftwareDevice::stopSynchronizer();
+}
+#else
 
 void CoreAudioDevice::seekSynchronizer(double time)
 {
@@ -309,6 +494,7 @@ void CoreAudioDevice::stopSynchronizer()
 
 	SoftwareDevice::stopSynchronizer();
 }
+#endif
 
 class CoreAudioDeviceFactory : public IDeviceFactory
 {

@@ -84,6 +84,8 @@ set(SRC
   intern/draw_pointcloud.cc
   intern/draw_resource.cc
   intern/draw_sculpt.cc
+  intern/sharit_dense_lod.cc
+  intern/sharit_view_motion.cc
   intern/draw_select_buffer.cc
   intern/draw_shader.cc
   intern/draw_view.cc
@@ -91,6 +93,10 @@ set(SRC
   intern/draw_view_data.cc
   intern/draw_volume.cc
   engines/compositor/compositor_engine.cc
+  engines/sharit_sculpt/sharit_frame.cc
+  engines/sharit_sculpt/sharit_frame_damage.cc
+  engines/sharit_sculpt/sharit_frame_grid.cc
+  engines/sharit_sculpt/sharit_sculpt_engine.cc
   engines/image/image_drawing_mode_image_space.cc
   engines/image/image_drawing_mode_screen_space.cc
   engines/image/image_engine.cc
@@ -182,6 +188,8 @@ set(SRC
   intern/draw_pointcloud_private.hh
   intern/draw_resource.hh
   intern/draw_sculpt.hh
+  intern/sharit_dense_lod.hh
+  intern/sharit_view_motion.hh
   intern/draw_shader.hh
   intern/draw_shader_shared.hh
   intern/draw_state.hh
@@ -193,6 +201,12 @@ set(SRC
   intern/draw_view_data.hh
   intern/mesh_extractors/extract_mesh.hh
   engines/compositor/compositor_engine.h
+  engines/sharit_sculpt/sharit_frame.hh
+  engines/sharit_sculpt/sharit_frame_damage.hh
+  engines/sharit_sculpt/sharit_frame_grid.hh
+  engines/sharit_sculpt/sharit_frame_overlay.hh
+  engines/sharit_sculpt/sharit_sculpt_defines.hh
+  engines/sharit_sculpt/sharit_sculpt_engine.h
   engines/eevee/eevee_ambient_occlusion.hh
   engines/eevee/eevee_camera.hh
   engines/eevee/eevee_cryptomatte.hh
@@ -735,6 +749,14 @@ set(SHADER_SRC_WORKBENCH
 
   engines/workbench/workbench_defines.hh
   engines/workbench/workbench_shader_shared.hh
+
+  # SHARiT sculpt renderer (registered with Workbench's shaders, whose matcap code it uses).
+  engines/sharit_sculpt/shaders/sharit_frame_background.bsl.hh
+  engines/sharit_sculpt/shaders/sharit_frame_keep.bsl.hh
+  engines/sharit_sculpt/shaders/sharit_frame_merge.bsl.hh
+  engines/sharit_sculpt/shaders/sharit_sculpt_surface.bsl.hh
+  engines/sharit_sculpt/shaders/sharit_sculpt_tint.bsl.hh
+  engines/sharit_sculpt/sharit_sculpt_defines.hh
 )
 
 # These tests depend on gpu_shader_test, so they're only included when
@@ -768,6 +790,8 @@ set(GLSL_INC
   engines/workbench
   engines/workbench/shaders
   engines/workbench/shaders/infos
+  engines/sharit_sculpt
+  engines/sharit_sculpt/shaders
   engines/eevee
   engines/eevee/shaders
   engines/overlay

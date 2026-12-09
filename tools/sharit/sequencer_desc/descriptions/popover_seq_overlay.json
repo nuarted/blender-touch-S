@@ -1,0 +1,49 @@
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "SEQUENCER_PT_preview_overlay", "title": "Preview Overlays", "closed": false, "data": "space", "when": "view_type in {'PREVIEW', 'SEQUENCER_PREVIEW'} and workspace.sequencer_scene",
+      "rows": [
+        {"prop": "preview_overlay.show_image_outline", "active": "show_overlays and display_mode == 'IMAGE'"},
+        {"prop": "workspace.sequencer_scene.sequence_editor.show_overlay_frame", "text": "Frame Overlay", "active": "show_overlays and display_mode == 'IMAGE'"},
+        {"prop": "preview_overlay.show_metadata", "text": "Metadata", "active": "show_overlays and display_mode == 'IMAGE'"},
+        {"prop": "preview_overlay.show_annotation", "text": "Annotations", "active": "show_overlays and display_mode == 'IMAGE'"},
+        {"prop": "preview_overlay.show_cursor", "active": "show_overlays and display_mode == 'IMAGE'"},
+        {"prop": "preview_overlay.show_safe_areas", "text": "Safe Areas", "active": "show_overlays and display_mode == 'IMAGE'"},
+        {"prop": "preview_overlay.show_composition_guides", "text": "Guides", "active": "show_overlays and display_mode == 'IMAGE'"}
+      ]
+    },
+    {
+      "id": "SEQUENCER_PT_sequencer_overlay", "title": "Sequencer Overlays", "closed": false, "data": "space", "when": "view_type in {'SEQUENCER', 'SEQUENCER_PREVIEW'}",
+      "rows": [
+        {"prop": "timeline_overlay.show_grid", "text": "Grid", "active": "show_overlays"},
+        {"prop": "cache_overlay.show_cache", "text": "Cache", "active": "show_overlays"}
+      ]
+    },
+    {
+      "id": "SEQUENCER_PT_sequencer_overlay_strips", "title": "Strips", "closed": false, "data": "space", "when": "view_type in {'SEQUENCER', 'SEQUENCER_PREVIEW'}",
+      "rows": [
+        {"prop": "timeline_overlay.show_strip_name", "text": "Name", "active": "show_overlays"},
+        {"prop": "timeline_overlay.show_strip_source", "text": "Source", "active": "show_overlays"},
+        {"prop": "timeline_overlay.show_strip_duration", "text": "Duration", "active": "show_overlays"},
+        {"prop": "timeline_overlay.show_fcurves", "text": "Animation Curves", "active": "show_overlays"},
+        {"prop": "timeline_overlay.show_strip_tag_color", "text": "Color Tags", "active": "show_overlays"},
+        {"prop": "timeline_overlay.show_strip_offset", "text": "Offsets", "active": "show_overlays"},
+        {"prop": "timeline_overlay.show_strip_retiming", "text": "Retiming", "active": "show_overlays"}
+      ]
+    },
+    {
+      "id": "SEQUENCER_PT_sequencer_overlay_thumbnails", "title": "Thumbnails", "closed": false, "data": "space", "when": "view_type in {'SEQUENCER', 'SEQUENCER_PREVIEW'}",
+      "rows": [
+        {"prop": "timeline_overlay.thumbnail_display_style", "text": "-", "expand": true, "leading": "timeline_overlay.show_thumbnails", "active": "show_overlays and timeline_overlay.show_thumbnails"}
+      ]
+    },
+    {
+      "id": "SEQUENCER_PT_sequencer_overlay_waveforms", "title": "Waveforms", "closed": false, "data": "space", "when": "view_type in {'SEQUENCER', 'SEQUENCER_PREVIEW'}",
+      "rows": [
+        {"prop": "timeline_overlay.waveform_display_type", "text": "-", "expand": true, "active": "show_overlays"},
+        {"prop": "timeline_overlay.waveform_display_style", "text": "-", "expand": true, "active": "show_overlays and timeline_overlay.waveform_display_type != 'NO_WAVEFORMS'"}
+      ]
+    }
+  ]
+}

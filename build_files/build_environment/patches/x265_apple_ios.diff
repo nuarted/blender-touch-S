@@ -1,0 +1,51 @@
+diff -ruN a/build/aarch64-darwin/crosscompile.cmake b/build/aarch64-darwin/crosscompile.cmake
+--- a/build/aarch64-darwin/crosscompile.cmake	2026-11-14 17:13:58
++++ b/build/aarch64-darwin/crosscompile.cmake	2026-11-14 17:13:58
+@@ -4,7 +4,7 @@
+ # Run cmake with: cmake -DCMAKE_TOOLCHAIN_FILE=crosscompile.cmake -G "Unix Makefiles" ../../source && ccmake ../../source
+ 
+ set(CROSS_COMPILE_ARM64 1)
+-set(CMAKE_SYSTEM_NAME Darwin)
++set(CMAKE_SYSTEM_NAME iOS)
+ set(CMAKE_SYSTEM_PROCESSOR aarch64)
+ 
+ # specify the cross compiler (giving precedence to user-supplied CC/CXX)
+diff -ruN a/source/CMakeLists.txt b/source/CMakeLists.txt
+--- a/source/CMakeLists.txt	2026-11-14 17:13:58
++++ b/source/CMakeLists.txt	2026-11-14 17:13:58
+@@ -7,13 +7,13 @@
+ endif()
+ message(STATUS "cmake version ${CMAKE_VERSION}")
+ if(POLICY CMP0025)
+-    cmake_policy(SET CMP0025 OLD) # report Apple's Clang as just Clang
++    cmake_policy(SET CMP0025 NEW) # CMake 4 requires NEW; AppleClang matched below
+ endif()
+ if(POLICY CMP0042)
+     cmake_policy(SET CMP0042 NEW) # MACOSX_RPATH
+ endif()
+ if(POLICY CMP0054)
+-    cmake_policy(SET CMP0054 OLD) # Only interpret if() arguments as variables or keywords when unquoted
++    cmake_policy(SET CMP0054 NEW) # Only interpret if() arguments as variables or keywords when unquoted
+ endif()
+ 
+ project (x265)
+@@ -168,7 +168,7 @@
+   add_definitions(-DMACOS=1)
+ endif()
+ 
+-if(${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang")
++if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+     set(CLANG 1)
+ endif()
+ if(${CMAKE_CXX_COMPILER_ID} STREQUAL "Intel")
+@@ -611,6 +611,10 @@
+     list(APPEND ASM_FLAGS -DHIGH_BIT_DEPTH=0 -DBIT_DEPTH=8 -DX265_NS=${X265_NS})
+   endif()
+ endif(ARM64)
++
++if(APPLE)
++  list(APPEND ASM_FLAGS -isysroot ${CMAKE_OSX_SYSROOT} ${APPLE_OS_MINVERSION_CFLAG})
++endif()
+ 
+ option(WARNINGS_AS_ERRORS "Stop compiles on first warning" OFF)
+ if(WARNINGS_AS_ERRORS)

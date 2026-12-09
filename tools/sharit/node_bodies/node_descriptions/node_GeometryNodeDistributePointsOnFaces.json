@@ -1,0 +1,29 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_distribute_points_on_faces.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeDistributePointsOnFaces_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "distribute_method",
+          "text": "-"
+        }
+      ]
+    },
+    {
+      "id": "GeometryNodeDistributePointsOnFaces_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "use_legacy_normal"
+        }
+      ]
+    }
+  ]
+}

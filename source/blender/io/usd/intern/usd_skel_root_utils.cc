@@ -11,6 +11,8 @@
 
 #include "BKE_report.hh"
 
+#include "BLI_vector.hh"
+
 #include "WM_types.hh"
 
 #include "CLG_log.h"
@@ -63,6 +65,9 @@ void create_skel_roots(pxr::UsdStageRefPtr stage, const USDExportParams &params)
   /* Whether we converted any prims to UsdSkel. */
   bool converted_to_usdskel = false;
 
+  /* -=S=-: skeletons that carry the binding API themselves (for `skel:animationSource`). */
+  blender::Vector<pxr::UsdPrim> bound_skeletons;
+
   pxr::UsdPrimRange it = stage->Traverse();
   for (pxr::UsdPrim prim : it) {
 
@@ -70,7 +75,14 @@ void create_skel_roots(pxr::UsdStageRefPtr stage, const USDExportParams &params)
       continue;
     }
 
-    if (prim.IsA<pxr::UsdSkelSkeleton>() || !prim.HasAPI<pxr::UsdSkelBindingAPI>()) {
+    if (prim.IsA<pxr::UsdSkelSkeleton>()) {
+      if (prim.HasAPI<pxr::UsdSkelBindingAPI>()) {
+        bound_skeletons.append(prim);
+      }
+      continue;
+    }
+
+    if (!prim.HasAPI<pxr::UsdSkelBindingAPI>()) {
       continue;
     }
 
@@ -121,6 +133,34 @@ void create_skel_roots(pxr::UsdStageRefPtr stage, const USDExportParams &params)
                   __func__,
                   prim.GetPath().GetAsString().c_str(),
                   skel.GetPath().GetAsString().c_str());
+    }
+  }
+
+  /* -=S=-: an armature exported without a skinned mesh (or with its meshes left out) is a
+   * Skeleton with the binding API for its animation source, and nothing above made a SkelRoot
+   * for it. The UsdSkel schema requires the binding API to be applied only at or below a
+   * SkelRoot (Pixar's usdchecker: SkelBindingApiValidator), so its nearest Xform ancestor, the
+   * armature object's own transform, becomes one. */
+  for (const pxr::UsdPrim &skel_prim : bound_skeletons) {
+    if (pxr::UsdSkelRoot::Find(skel_prim)) {
+      continue;
+    }
+    if (pxr::UsdGeomXform xf = get_xform_ancestor(skel_prim, skel_prim)) {
+      CLOG_DEBUG(&LOG,
+                 "Converting Xform prim %s to a SkelRoot for skeleton %s",
+                 xf.GetPath().GetAsString().c_str(),
+                 skel_prim.GetPath().GetAsString().c_str());
+      pxr::UsdSkelRoot::Define(stage, xf.GetPath());
+      converted_to_usdskel = true;
+    }
+    else {
+      BKE_reportf(reports,
+                  RPT_WARNING,
+                  "%s: Couldn't find an Xform ancestor of skeleton %s to convert to a USD "
+                  "SkelRoot. This can be addressed by setting a root primitive in the export "
+                  "options",
+                  __func__,
+                  skel_prim.GetPath().GetAsString().c_str());
     }
   }
 

@@ -1,0 +1,89 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (SH_NODE_TEX_ENVIRONMENT)",
+  "sections": [
+    {
+      "id": "ShaderNodeTexEnvironment_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "image",
+          "text": "-",
+          "new": "image.new"
+        },
+        {
+          "prop": "interpolation",
+          "text": "-"
+        },
+        {
+          "prop": "projection",
+          "text": "-"
+        },
+        {
+          "prop": "image.source",
+          "text": "-",
+          "when": "image"
+        },
+        {
+          "prop": "image_user.frame_duration",
+          "when": "image and image.source in {'SEQUENCE', 'MOVIE'}"
+        },
+        {
+          "prop": "image_user.frame_start",
+          "when": "image and image.source in {'SEQUENCE', 'MOVIE'}"
+        },
+        {
+          "prop": "image_user.frame_offset",
+          "when": "image and image.source in {'SEQUENCE', 'MOVIE'}"
+        },
+        {
+          "prop": "image_user.use_cyclic",
+          "when": "image and image.source in {'SEQUENCE', 'MOVIE'}"
+        },
+        {
+          "prop": "image_user.use_auto_refresh",
+          "when": "image and image.source in {'SEQUENCE', 'MOVIE'}"
+        },
+        {
+          "prop": "image.colorspace_settings.name",
+          "text": "Color Space",
+          "when": "image",
+          "enabled": "not image.is_dirty"
+        },
+        {
+          "prop": "image.alpha_mode",
+          "text": "Alpha",
+          "when": "image and image.source != 'GENERATED'",
+          "active": "not image.colorspace_settings.is_data"
+        }
+      ]
+    },
+    {
+      "id": "ShaderNodeTexEnvironment_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "image",
+          "text": "-",
+          "new": "image.new"
+        },
+        {
+          "prop": "interpolation",
+          "text": "Interpolation"
+        },
+        {
+          "prop": "projection",
+          "text": "Projection"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "image settings row (redesign is adding it)",
+    "'Frame: N' label for image sequences (computed from the scene frame)"
+  ]
+}

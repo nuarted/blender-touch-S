@@ -1,0 +1,35 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (TEX_NODE_IMAGE)",
+  "sections": [
+    {
+      "id": "TextureNodeImage_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "image",
+          "text": "-",
+          "new": "image.new"
+        }
+      ]
+    },
+    {
+      "id": "TextureNodeImage_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "image",
+          "text": "-",
+          "new": "image.new"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "image settings row (redesign is adding it)"
+  ]
+}

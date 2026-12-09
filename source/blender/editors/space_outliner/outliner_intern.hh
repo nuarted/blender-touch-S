@@ -19,6 +19,11 @@
 /* Needed for `tree_element_cast()`. */
 #include "tree/tree_element.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "DNA_windowmanager_enums.h" /* wmOperatorStatus, for SHARiT's declaration below. */
+#  include "UI_interface_types.hh"     /* ui::Block, for SHARiT's declaration below. */
+#endif
+
 namespace blender {
 
 /* internal exports only */
@@ -533,6 +538,14 @@ void OUTLINER_OT_orphans_manage(wmOperatorType *ot);
 bool outliner_shows_mode_column(const SpaceOutliner &space_outliner);
 bool outliner_has_element_warnings(const SpaceOutliner &space_outliner);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT: the right click's menu for an element (Blender's own dispatch), for the native Outliner's hold. */
+wmOperatorStatus outliner_operation_menu_for_element(bContext *C,
+                                                     ARegion *region,
+                                                     SpaceOutliner *space_outliner,
+                                                     TreeElement *te);
+#endif
+
 /* `outliner_tools.cc` */
 
 void merged_element_search_menu_invoke(bContext *C,
@@ -660,6 +673,15 @@ bool outliner_tree_traverse(const SpaceOutliner *space_outliner,
                             TreeTraversalFunc func,
                             void *customdata);
 float outliner_right_columns_width(const SpaceOutliner *space_outliner);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT: Blender's own column buttons (restriction, users, mode) built into `block`, for the
+ * native Outliner (outliner_draw.cc). */
+void outliner_columns_build(const bContext *C,
+                            ui::Block *block,
+                            ARegion *region,
+                            SpaceOutliner *space_outliner);
+#endif
 /**
  * Find first tree element in tree with matching tree-store flag.
  */

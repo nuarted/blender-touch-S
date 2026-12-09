@@ -38,6 +38,9 @@
 
 #include "ED_asset_shelf.hh"
 #include "ED_image.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_image.hh"
+#endif
 #include "ED_mask.hh"
 #include "ED_node.hh"
 #include "ED_paint.hh"
@@ -791,6 +794,14 @@ static void image_main_region_draw(const bContext *C, ARegion *region)
 
   /* we set view2d from own zoom and offset each time */
   image_main_region_set_view2d(sima, region);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the native Image Editor for Touch (style 1; `editors/sharit/sharit_image_editor.mm`)
+   * draws the region itself when it covers it; otherwise Blender draws as always. */
+  if (ed::sharit::image_editor_region_draw(C, region)) {
+    return;
+  }
+#endif
 
   /* check for mask (delay draw) */
   if (!ED_space_image_show_uvedit(sima, obedit) && sima->mode == SI_MODE_MASK) {

@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_attribute_domain_size.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeAttributeDomainSize_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "component",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

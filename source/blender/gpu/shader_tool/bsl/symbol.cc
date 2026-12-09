@@ -219,6 +219,9 @@ struct SymbolParser : NodeErrorHandler {
         case ResourceType::FRONT_FACING:
           var->identifier = "gl_FrontFacing";
           break;
+        case ResourceType::PRIMITIVE_ID:
+          var->identifier = "gl_PrimitiveID";
+          break;
         case ResourceType::INSTANCE_ID:
           var->identifier = "gl_InstanceID";
           break;

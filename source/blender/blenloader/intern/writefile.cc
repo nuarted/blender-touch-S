@@ -2018,7 +2018,17 @@ static bool BLO_write_file_impl(Main *mainvar,
   write_file_main_validate_pre(*mainvar, *params, reports);
 
   /* Open temporary file, so we preserve the original in case we crash. */
-  SNPRINTF(tempname, "%s@", filepath);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- hook: a file lent on its own is written in the app's temporary folder first. */
+  const bool lent_file = blo_lent_file_save_is(filepath);
+  if (lent_file) {
+    blo_lent_file_temp_path(filepath, tempname, sizeof(tempname));
+  }
+  else
+#endif
+  {
+    SNPRINTF(tempname, "%s@", filepath);
+  }
 
   if (ww.open(tempname) == false) {
     BKE_reportf(
@@ -2147,6 +2157,19 @@ static bool BLO_write_file_impl(Main *mainvar,
 
   /* File save to temporary file was successful, now do reverse file history
    * (move `.blend1` -> `.blend2`, `.blend` -> `.blend1` .. etc). */
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- hook: no `.blend1` can be made beside a file lent on its own; the save goes on. */
+  if (use_save_versions && lent_file) {
+    if (U.versions > 0) {
+      BKE_reportf(reports,
+                  RPT_WARNING,
+                  "No backup (.blend1) of %s: only the file itself is open to -=S=-, not its "
+                  "folder",
+                  BLI_path_basename(filepath));
+    }
+  }
+  else
+#endif
   if (use_save_versions) {
     if (!do_history(filepath, reports)) {
       BKE_report(reports, RPT_ERROR, "Version backup failed (file saved with @)");
@@ -2154,6 +2177,15 @@ static bool BLO_write_file_impl(Main *mainvar,
     }
   }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- hook: a file lent on its own is replaced in place, coordinated. */
+  if (lent_file) {
+    if (!blo_lent_file_put_in_place(tempname, filepath, reports)) {
+      return false;
+    }
+  }
+  else
+#endif
   if (BLI_rename_overwrite(tempname, filepath) != 0) {
     BKE_report(reports, RPT_ERROR, "Cannot change old file (file saved with @)");
     return false;

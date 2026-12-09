@@ -1063,6 +1063,10 @@ void MEM_guarded_freeN(void *vmemh, const DestructorType destructor_type)
     return;
   }
 
+  if (void (*hook)(const void *) = MEM_free_watch_hook) {
+    hook(vmemh);
+  }
+
   if (sizeof(intptr_t) == 8) {
     if (intptr_t(memh) & 0x7) {
       MemorY_ErroR("free", "attempt to free illegal pointer");

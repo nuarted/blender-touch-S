@@ -1,0 +1,19 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_object_info.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeObjectInfo_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "transform_space",
+          "expand": true,
+          "when": "id_data.type == 'GEOMETRY'"
+        }
+      ]
+    }
+  ]
+}

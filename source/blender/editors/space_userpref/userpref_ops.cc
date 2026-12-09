@@ -53,6 +53,10 @@
 
 #include "userpref_intern.hh"
 
+#ifdef WITH_SHARIT_APPLE_PAY
+#  include "ED_sharit_apple_pay.hh" /* SHARiT */
+#endif
+
 namespace blender {
 
 /* -------------------------------------------------------------------- */
@@ -1293,6 +1297,11 @@ void ED_operatortypes_userpref()
   WM_operatortype_append(PREFERENCES_OT_clear_filter);
 
   ED_dropbox_drop_extension();
+
+#ifdef WITH_SHARIT_APPLE_PAY
+  /* SHARiT: Preferences > Donate's Apple Pay sheet (`sharit_apple_pay.mm`). */
+  ed::sharit::apple_pay::operatortypes();
+#endif
 }
 
 }  // namespace blender

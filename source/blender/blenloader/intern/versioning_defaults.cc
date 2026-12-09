@@ -52,6 +52,7 @@
 #include "BKE_idprop.hh"
 #include "BKE_layer.hh"
 #include "BKE_lib_id.hh"
+#include "BKE_lib_remap.hh"
 #include "BKE_main.hh"
 #include "BKE_main_namemap.hh"
 #include "BKE_material.hh"
@@ -929,6 +930,31 @@ void BLO_update_defaults_startup_blend(Main *bmain, const char *app_template)
       scene.grease_pencil_settings.motion_blur_steps = 8;
     }
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* iPad: the General startup scene is only the cube, ready to sculpt (no Light or Camera). */
+  if (app_template == nullptr) {
+    BKE_main_id_tag_all(bmain, ID_TAG_DOIT, false);
+    bool any = false;
+    for (Object &ob : bmain->objects) {
+      if (ELEM(ob.type, OB_LAMP, OB_CAMERA)) {
+        ob.id.tag |= ID_TAG_DOIT;
+        if (ob.data) {
+          static_cast<ID *>(ob.data)->tag |= ID_TAG_DOIT;
+        }
+        any = true;
+      }
+    }
+    if (any) {
+      /* This runs on the file's own Main before it becomes the global one, so the editors'
+       * remap callback (which only walks the current window manager) never sees these screens:
+       * the UI pointers must be cleared here. Otherwise every 3D View keeps a dangling
+       * `View3D.camera`, and keeping this UI when opening a file with `load_ui=False` crashes in
+       * `setup_app_data` while remapping it. */
+      BKE_id_multi_tagged_delete(bmain, {.extra_remapping_flags = ID_REMAP_FORCE_UI_POINTERS});
+    }
+  }
+#endif
 }
 
 }  // namespace blender

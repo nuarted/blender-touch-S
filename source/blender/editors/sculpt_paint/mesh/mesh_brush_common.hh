@@ -205,6 +205,92 @@ void calc_factors_common_mesh_indexed(const Depsgraph &depsgraph,
                                       const bke::pbvh::MeshNode &node,
                                       MutableSpan<float> factors,
                                       MutableSpan<float> distances);
+/**
+ * Multires, tile-restricted brush work: the node's vertices a dab can reach, as node vertex indices
+ * (grid number in the node times the grid area, plus the offset in the grid) in node order. They
+ * are the vertices of the node's 8x8 tiles whose bounds meet the brush sphere; a vertex in the
+ * sphere is always in one. False when the node can't be restricted (another falloff shape, front
+ * faces only, auto-masking, no tile bounds): then the brush works on the whole node as before.
+ */
+bool sparse_grid_verts(const SculptSession &ss,
+                       const Brush &brush,
+                       const bke::pbvh::GridsNode &node,
+                       Vector<int> &r_node_verts);
+/** As #sparse_grid_verts for a sphere, against given tile bounds (#GridsNode::tile_bounds_ layout). */
+void sparse_grid_verts_in_sphere(const SubdivCCG &subdiv_ccg,
+                                 const bke::pbvh::GridsNode &node,
+                                 Span<Bounds<float3>> tile_bounds,
+                                 const float3 &center,
+                                 float radius,
+                                 Vector<int> &r_node_verts);
+/**
+ * As #sparse_grid_verts for brushes that measure in their own space (a "local" matrix from world
+ * space, like Clay Strips and Plane): a vertex outside the local box [local_min, local_max] gets
+ * nothing. The tiles meeting the box's bounding sphere are taken. False when the node can't be
+ * restricted (front faces only, auto-masking, no tile bounds).
+ */
+bool sparse_grid_verts_in_local_box(const SculptSession &ss,
+                                    const Brush &brush,
+                                    const bke::pbvh::GridsNode &node,
+                                    const float4x4 &world_to_local,
+                                    const float3 &local_min,
+                                    const float3 &local_max,
+                                    Vector<int> &r_node_verts);
+/**
+ * As #sparse_grid_verts for brushes that measure against the stroke's original positions (in node
+ * order, from #orig_position_data_get_grids): the tiles are those of the original positions.
+ */
+/**
+ * The bounds of a multires node's tiles (#bke::pbvh::GRID_TILE) at its original positions (in node
+ * order), cached for the stroke.
+ */
+/**
+ * At a node's undo push (before it moves in the stroke): its kept tile bounds become its original
+ * tile bounds for #orig_tile_bounds_get, when they are complete and current.
+ */
+void orig_tile_bounds_seed(const CCGKey &key, const bke::pbvh::GridsNode &node);
+Span<Bounds<float3>> orig_tile_bounds_get(const CCGKey &key,
+                                          const bke::pbvh::GridsNode &node,
+                                          Span<float3> orig_positions);
+
+bool sparse_grid_verts_orig(const SculptSession &ss,
+                            const Brush &brush,
+                            const bke::pbvh::GridsNode &node,
+                            Span<float3> orig_positions,
+                            Vector<int> &r_node_verts);
+/** #fill_factor_from_hide_and_mask for #sparse_grid_verts. */
+void fill_factor_from_hide_and_mask_sparse(const SubdivCCG &subdiv_ccg,
+                                           Span<int> grids,
+                                           Span<int> node_verts,
+                                           MutableSpan<float> r_factors);
+/** #gather_grids_positions / #gather_grids_normals for #sparse_grid_verts. */
+MutableSpan<float3> gather_grids_positions_sparse(const SubdivCCG &subdiv_ccg,
+                                                  Span<int> grids,
+                                                  Span<int> node_verts,
+                                                  Vector<float3> &r_positions);
+void gather_grids_normals_sparse(const SubdivCCG &subdiv_ccg,
+                                 Span<int> grids,
+                                 Span<int> node_verts,
+                                 MutableSpan<float3> r_normals);
+/** #calc_factors_common_grids for #sparse_grid_verts (no front faces or auto-masking). */
+void calc_factors_common_grids_sparse(const Brush &brush,
+                                      const Object &object,
+                                      Span<float3> positions,
+                                      Span<int> grids,
+                                      Span<int> node_verts,
+                                      Vector<float> &r_factors,
+                                      Vector<float> &r_distances);
+/** #apply_translations for #sparse_grid_verts, recording the moved tiles. */
+void apply_translations_sparse(Span<float3> translations,
+                               Span<int> grids,
+                               Span<int> node_verts,
+                               SubdivCCG &subdiv_ccg);
+/** Development self-check: the whole node's translations against the sparse ones, logged. */
+void verify_sparse_translations(const char *brush_name,
+                                Span<float3> dense_translations,
+                                Span<int> node_verts,
+                                Span<float3> sparse_translations);
+
 void calc_factors_common_grids(const Depsgraph &depsgraph,
                                const Brush &brush,
                                const Object &object,

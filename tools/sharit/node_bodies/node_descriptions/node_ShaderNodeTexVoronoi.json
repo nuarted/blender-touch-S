@@ -1,0 +1,31 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_tex_voronoi.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeTexVoronoi_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "voronoi_dimensions",
+          "text": "-"
+        },
+        {
+          "prop": "feature",
+          "text": "-"
+        },
+        {
+          "prop": "distance",
+          "text": "-",
+          "when": "feature not in {'DISTANCE_TO_EDGE', 'N_SPHERE_RADIUS'} and voronoi_dimensions != '1D'"
+        },
+        {
+          "prop": "normalize",
+          "when": "feature != 'N_SPHERE_RADIUS'"
+        }
+      ]
+    }
+  ]
+}

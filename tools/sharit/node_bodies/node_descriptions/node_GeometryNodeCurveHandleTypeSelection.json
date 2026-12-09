@@ -1,0 +1,22 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_curve_handle_type_selection.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeCurveHandleTypeSelection_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "mode",
+          "expand": true
+        },
+        {
+          "prop": "handle_type",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

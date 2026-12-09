@@ -755,6 +755,14 @@ enum eWM_EventFlag {
    * even when the threshold has not been met.
    */
   WM_EVENT_FORCE_DRAG_THRESHOLD = (1 << 3),
+  /**
+   * Mouse-move on trackpad/touch screen where two fingers triggered the event.
+   */
+  WM_EVENT_MULTITOUCH_TWO_FINGERS = (1 << 3),
+  /**
+   * Mouse-move on trackpad/touch screen where three fingers triggered the event.
+   */
+  WM_EVENT_MULTITOUCH_THREE_FINGERS = (1 << 4),
 };
 ENUM_OPERATORS(eWM_EventFlag);
 
@@ -770,6 +778,24 @@ struct wmTabletData {
   float2 tilt;
   /** Interpret mouse motion as absolute as typical for tablets. */
   char is_motion_absolute;
+  /** iOS: #GHOST_TIOSTouchFlags of the event (finger, drag, held, hover); 0 elsewhere. */
+  uchar ios_touch;
+};
+
+/** #wmTabletData.ios_touch bits (the same values as GHOST's #GHOST_TIOSTouchFlags). */
+enum {
+  /** A finger (or a trackpad click, which iOS delivers as a touch). */
+  WM_IOS_TOUCH_FINGER = (1 << 0),
+  /** The press of a finger drag, sent where the finger touched down. */
+  WM_IOS_TOUCH_DRAG = (1 << 1),
+  /** The finger was held still before it moved ("touch and hold, then drag"). */
+  WM_IOS_TOUCH_HELD = (1 << 2),
+  /** A hovering pointer (Apple Pencil hover, trackpad or mouse). */
+  WM_IOS_TOUCH_HOVER = (1 << 3),
+  /** A finger just touched down here (the cursor moved to it before any click). */
+  WM_IOS_TOUCH_CONTACT = (1 << 4),
+  /** A finger drag that started mostly up or down (else mostly sideways). */
+  WM_IOS_TOUCH_VERTICAL = (1 << 5),
 };
 
 /**

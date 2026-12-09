@@ -13,6 +13,7 @@
 
 #include "CLG_log.h"
 
+#include "BLI_time.hh"
 #include "BLI_listbase.hh"
 #include "BLI_string.hh"
 #include "BLI_sys_types.hh"
@@ -430,6 +431,13 @@ void BKE_undosys_stack_limit_steps_and_memory(UndoStack *ustack, int steps, size
   if ((steps == -1) && (memory_limit == 0)) {
     return;
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (ustack->sharit_limits_held_until != 0.0 &&
+      BLI_time_now_seconds() < ustack->sharit_limits_held_until)
+  {
+    return;
+  }
+#endif
 
   CLOG_DEBUG(&LOG, "Limit steps=%d, memory_limit=%zu", steps, memory_limit);
   UndoStep *us;

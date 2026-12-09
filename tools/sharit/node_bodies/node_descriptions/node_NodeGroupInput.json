@@ -1,0 +1,16 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/intern/node_common.cc (node_tree_interface_draw)",
+  "sections": [
+    {
+      "id": "NodeGroupInput_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": []
+    }
+  ],
+  "unresolved": [
+    "the node tree's interface (Blender's template_tree_interface: the tree of sockets and panels with add, remove and the active item's settings): the Group tab's tree view, which needs the redesign's SKTreeView"
+  ]
+}

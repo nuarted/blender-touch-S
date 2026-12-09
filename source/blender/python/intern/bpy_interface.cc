@@ -39,6 +39,7 @@
 #include "bpy_capi_utils.hh"
 #include "bpy_intern_string.hh"
 #include "bpy_path.hh"
+#include "bpy_sharit_frame.hh"
 #include "bpy_props.hh"
 #include "bpy_rna.hh"
 
@@ -57,6 +58,10 @@
 
 #ifdef WITH_CYCLES
 #  include "CCL_api.h"
+#endif
+
+#if defined(WITH_USD) && defined(WITH_APPLE_CROSSPLATFORM)
+#  include "usd.hh"
 #endif
 
 #include "BPY_extern.hh"
@@ -328,6 +333,9 @@ static _inittab bpy_internal_modules[] = {
     {"mathutils.kdtree", PyInit_mathutils_kdtree},
 #endif
     {"_bpy_path", BPyInit__bpy_path},
+#ifdef WITH_APPLE_CROSSPLATFORM
+    {"_sharit_frame", BPyInit__sharit_frame},
+#endif
     {"blf", BPyInit_blf},
     {"bl_math", BPyInit_bl_math},
     {"imbuf", BPyInit_imbuf},
@@ -371,6 +379,58 @@ static void pystatus_exit_on_error(const PyStatus &status)
     /* This calls `exit`. */
     Py_ExitStatusException(status);
   }
+}
+#endif
+
+#if defined(WITH_APPLE_CROSSPLATFORM) && !defined(WITH_PYTHON_MODULE)
+/**
+ * -=S=- (usd, 12-08): Python extension modules packaged as frameworks import.
+ *
+ * The App Store refuses loose libraries, so the TestFlight packaging moves every Python
+ * extension module into `Frameworks/<module>.framework` and leaves a `.fwork` file where the
+ * `.so` was (PEP 730). CPython 3.13 imports those with `AppleFrameworkLoader`, but registers it
+ * only when `sys.platform` is "ios" (`importlib._bootstrap_external._get_supported_file_loaders`).
+ * Our Python reports "darwin", which scripts and add-ons rely on, so nothing found a `.fwork`
+ * and every compiled module failed to import (numpy, pxr, OpenImageIO, OpenEXR, opentimelineio).
+ *
+ * This adds the loader for the `.fwork` suffixes, first, as CPython does on iOS, and rebuilds the
+ * path hook with it, before Blender imports anything of its own. A folder without `.fwork` files
+ * imports as before (the bench and development builds keep plain `.so` files).
+ *
+ * It also accepts the macOS suffix `.cpython-3XY-darwin.so` (and its `.fwork`): OpenImageIO's and
+ * OpenTimelineIO's iOS builds name their modules so, but our Python's own suffix is
+ * `.cpython-3XY-arm64-iphoneos.so`, so neither imported on any build.
+ */
+static void bpy_python_apple_framework_loader_register()
+{
+  const char *code =
+      "import sys, _imp\n"
+      "from importlib import _bootstrap_external as _be\n"
+      "from importlib.machinery import FileFinder\n"
+      "_get = _be._get_supported_file_loaders\n"
+      "if not any(_l is _be.AppleFrameworkLoader for _l, _s in _get()):\n"
+      "    _so = _imp.extension_suffixes()\n"
+      "    _darwin = '.cpython-%d%d-darwin.so' % sys.version_info[:2]\n"
+      "    _so = _so[:1] + [_darwin] + _so[1:] if _darwin not in _so else _so\n"
+      "    _fwork = (_be.AppleFrameworkLoader, [_s.replace('.so', '.fwork') for _s in _so])\n"
+      "    _ext = (_be.ExtensionFileLoader, _so)\n"
+      "    def _get_supported_file_loaders(_get=_get, _fwork=_fwork, _ext=_ext):\n"
+      "        return [_fwork, _ext] + [_x for _x in _get() if _x[0] is not _be.ExtensionFileLoader]\n"
+      "    _be._get_supported_file_loaders = _get_supported_file_loaders\n"
+      "    _hook = FileFinder.path_hook(*_get_supported_file_loaders())\n"
+      "    sys.path_hooks[:] = [\n"
+      "        _hook if getattr(_h, '__qualname__', '').startswith('FileFinder.path_hook') else _h\n"
+      "        for _h in sys.path_hooks]\n"
+      "    sys.path_importer_cache.clear()\n";
+  PyObject *globals = PyDict_New();
+  PyDict_SetItemString(globals, "__builtins__", PyEval_GetBuiltins());
+  PyObject *result = PyRun_String(code, Py_file_input, globals, globals);
+  if (result == nullptr) {
+    fputs("-=S=-: could not register Python's framework module loader\n", stderr);
+    PyErr_Print();
+  }
+  Py_XDECREF(result);
+  Py_DECREF(globals);
 }
 #endif
 
@@ -607,6 +667,15 @@ void BPY_python_start(bContext *C, int argc, const char **argv)
       PySys_SetObject("executable", Py_None);
     }
   }
+
+#  ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (usd): before anything imports a compiled module. */
+  bpy_python_apple_framework_loader_register();
+#    ifdef WITH_USD
+  /* -=S=- (usd): before a script or Blender itself uses USD; see `usd_plugins.cc`. */
+  blender::io::usd::USD_ensure_plugins_registered();
+#    endif
+#  endif
 
 #  ifdef WITH_FLUID
   /* Required to prevent assertion error, see:

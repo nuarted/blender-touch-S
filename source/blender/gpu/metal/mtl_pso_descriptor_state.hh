@@ -198,6 +198,9 @@ struct MTLRenderPipelineStateDescriptor {
   /* Point size required by point primitives. */
   float point_size = 0.0f;
 
+  /** SHARiT (`GPU_sharit_msaa.hh`): samples of the attachments; only hashed above 1. */
+  uint8_t sharit_sample_count = 1;
+
   /* Specialization constants map. */
   SpecializationStateDescriptor specialization_state;
 
@@ -224,7 +227,7 @@ struct MTLRenderPipelineStateDescriptor {
         (src_rgb_blend_factor != other.src_rgb_blend_factor) ||
         (color_attachment_mask != other.color_attachment_mask) ||
         (vertex_descriptor.prim_topology_class != other.vertex_descriptor.prim_topology_class) ||
-        (point_size != other.point_size))
+        (point_size != other.point_size) || (sharit_sample_count != other.sharit_sample_count))
     {
       return false;
     }
@@ -282,6 +285,11 @@ struct MTLRenderPipelineStateDescriptor {
 
     /* Specialization constants. We can treat the raw bytes as uint. */
     hash ^= specialization_state.hash();
+
+    /* SHARiT: multisampled attachments only (single-sampled hashes are unchanged). */
+    if (sharit_sample_count > 1) {
+      hash ^= uint64_t(sharit_sample_count) << 59;
+    }
 
     return hash;
   }

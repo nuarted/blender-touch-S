@@ -1,0 +1,33 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_bsdf_principled.cc (two layout items of the declaration, in its Subsurface and Specular panels)",
+  "sections": [
+    {
+      "id": "ShaderNodeBsdfPrincipled_layout_0",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "subsurface_method",
+          "text": "-"
+        }
+      ]
+    },
+    {
+      "id": "ShaderNodeBsdfPrincipled_layout_1",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "distribution",
+          "text": "-"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "Subsurface Method is greyed while the Subsurface Radius input is inactive (a socket's state, not a property)"
+  ]
+}

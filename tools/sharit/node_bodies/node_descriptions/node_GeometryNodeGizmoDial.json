@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_gizmo_dial.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeGizmoDial_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "color_id",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

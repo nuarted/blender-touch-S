@@ -1,0 +1,39 @@
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "NODE_PT_geometry_node_tool_mode",
+      "title": "Modes",
+      "closed": false,
+      "hide_header": true,
+      "data": "node_tree",
+      "rows": [
+        {
+          "prop": "is_mode_object",
+          "text": "Object Mode",
+          "icon": "OBJECT_DATAMODE",
+          "active": "is_tool"
+        },
+        {
+          "prop": "is_mode_edit",
+          "text": "Edit Mode",
+          "icon": "EDITMODE_HLT",
+          "active": "is_tool"
+        },
+        {
+          "prop": "is_mode_sculpt",
+          "text": "Sculpt Mode",
+          "icon": "SCULPTMODE_HLT",
+          "active": "is_tool"
+        },
+        {
+          "prop": "is_mode_paint",
+          "text": "Draw Mode",
+          "icon": "GREASEPENCIL",
+          "active": "is_tool",
+          "when": "is_type_grease_pencil"
+        }
+      ]
+    }
+  ]
+}

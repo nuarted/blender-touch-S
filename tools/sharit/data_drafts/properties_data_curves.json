@@ -1,0 +1,57 @@
+{
+  "root": "object",
+  "needs": "object.data",
+  "sections": [
+    {
+      "id": "DATA_PT_context_curves",
+      "hide_header": true,
+      "when": "object.type == 'CURVES' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"id_picker": "data", "text": "-"}
+      ]
+    },
+    {
+      "id": "DATA_PT_CURVES_attributes",
+      "title": "Attributes",
+      "data": "object.data",
+      "when": "object.type == 'CURVES' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"list": "attributes", "text": "Attributes", "active": "attributes.active_index", "rows": 3, "detail": ["domain", "data_type"], "item_when": "not is_internal", "add": "geometry.attribute_add", "remove": "geometry.attribute_remove", "menu": "CURVES_MT_attribute_context_menu"}
+      ]
+    },
+    {
+      "id": "DATA_PT_curves_surface",
+      "title": "Surface",
+      "data": "object.data",
+      "when": "object.type == 'CURVES' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "surface"},
+        {"prop": "surface_uv_map", "text": "UV Map", "icon": "GROUP_UVS", "search": "surface.data.uv_layers", "when": "surface"},
+        {"prop": "surface_uv_map", "text": "UV Map", "when": "not surface", "active": "surface"}
+      ]
+    },
+    {
+      "id": "DATA_PT_curves_animation",
+      "title": "Animation",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'CURVES' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "animation_data.action", "when": "animation_data"},
+        {"prop": "animation_data.action_slot", "text": "Slot", "when": "animation_data and animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "not animation_data"}
+      ]
+    },
+    {
+      "id": "DATA_PT_custom_props_curves",
+      "title": "Custom Properties",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'CURVES' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"operator": "wm.properties_add", "text": "New", "icon": "ADD", "props": {"data_path": "object.data"}},
+        {"auto": "custom"}
+      ]
+    }
+  ]
+}

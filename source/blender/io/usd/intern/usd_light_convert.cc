@@ -27,6 +27,10 @@
 #include "BKE_node_legacy_types.hh"
 #include "BKE_node_runtime.hh"
 #include "BKE_node_tree_update.hh"
+#include "BKE_world.h"
+
+#include "DEG_depsgraph.hh"
+#include "DEG_depsgraph_build.hh"
 
 #include "BLI_fileops.hh"
 #include "BLI_math_vector_c.hh"
@@ -229,8 +233,17 @@ void dome_light_to_world_material(const USDImportParams &params,
                                   const pxr::UsdPrim &prim,
                                   const pxr::UsdTimeCode time)
 {
-  if (!(scene && scene->world && prim)) {
+  if (!(scene && prim)) {
     return;
+  }
+
+  /* -=S=-: a scene with no world (removed, or from a file saved without one) gets a new one,
+   * as Blender's New World does, instead of the dome light being dropped without a word. */
+  if (!scene->world) {
+    /* The new ID's one user is the scene's pointer to it. */
+    scene->world = BKE_world_add(bmain, "World");
+    DEG_id_tag_update(&scene->id, ID_RECALC_SYNC_TO_EVAL);
+    DEG_relations_tag_update(bmain);
   }
 
   bNodeTree *ntree = scene->world->nodetree;

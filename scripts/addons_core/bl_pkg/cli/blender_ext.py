@@ -18,6 +18,7 @@ import re
 import shutil
 import signal  # Override `Ctrl-C`.
 import sys
+import threading  # -=S=-: `_MSG_FN_IN_PROCESS`.
 import tomllib
 import urllib.error  # For `URLError`.
 import urllib.parse  # For `urljoin`.
@@ -255,6 +256,10 @@ class MessageLogger:
 
 
 def force_exit_ok_enable() -> None:
+    # -=S=-: in-process (see `_MSG_FN_IN_PROCESS`) this would silence unraisable errors for the
+    # whole app, for good; it only matters when the process exits, so it does nothing there.
+    if getattr(_MSG_FN_IN_PROCESS, "msg_fn", None) is not None:
+        return
     # pylint: disable-next=global-statement
     global FORCE_EXIT_OK
     FORCE_EXIT_OK = True
@@ -2268,7 +2273,23 @@ platform_system_replace_for_wheels = {
 }
 
 
+# -=S=-: the platform of the iPad app (on the iPad and on a Mac alike). Python there reports
+# `darwin` and the device's model (`iPad17,3`), which would read as a macOS platform; but macOS
+# builds don't load there (a `.so` from a wheel fails library validation), so the app is a
+# platform of its own: extensions that list their platforms install only if they list this one,
+# pure ones (no `platforms`) and pure-Python wheels (`py3-none-any`) install as everywhere.
+SHARIT_PLATFORM = "ios-arm64"
+
+
+def _sharit_app() -> bool:
+    # The app's own built-in module (as `bl_extension_utils._commands_in_process`).
+    import importlib.util
+    return importlib.util.find_spec("_sharit_frame") is not None
+
+
 def platform_from_this_system() -> str:
+    if _sharit_app():
+        return SHARIT_PLATFORM
     import platform
     system = platform.system().lower()
     machine = platform.machine().lower()
@@ -5908,7 +5929,17 @@ def msg_print_json_0(ty: str, data: PrimTypeOrSeq) -> bool:
     return REQUEST_EXIT
 
 
+# -=S=-: iOS has no subprocesses, so there this tool runs inside the app, on a thread of its own
+# per command (`bl_extension_utils.command_output_from_json_0`). Its messages then go to that
+# thread's message function instead of the standard output (which is the app's).
+_MSG_FN_IN_PROCESS = threading.local()
+
+
 def msglog_from_args(args: argparse.Namespace) -> MessageLogger:
+    # -=S=-: running in-process (see `_MSG_FN_IN_PROCESS`).
+    if (msg_fn_in_process := getattr(_MSG_FN_IN_PROCESS, "msg_fn", None)) is not None:
+        return MessageLogger(msg_fn_in_process)
+
     # Will be None when running form Blender.
     output_type = getattr(args, "output_type", 'TEXT')
 

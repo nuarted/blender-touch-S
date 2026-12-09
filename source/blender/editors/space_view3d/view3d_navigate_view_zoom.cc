@@ -551,8 +551,47 @@ static wmOperatorStatus viewzoom_invoke_impl(bContext *C,
   return OPERATOR_RUNNING_MODAL;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * Touch navigation: a pinch zooms by exactly the fingers' spread ratio, round the view's
+ * centre. GHOST sends a pinch as `400 * ln(new spread / old spread)` (consecutive events add
+ * up, which multiplies their ratios); a #MOUSEZOOM event's delta is its negation.
+ */
+wmOperatorStatus view3d_touch_zoom(bContext *C, const wmEvent *event)
+{
+  ARegion *region = CTX_wm_region(C);
+  RegionView3D *rv3d = CTX_wm_region_view3d(C);
+  View3D *v3d = CTX_wm_view3d(C);
+  if (region == nullptr || rv3d == nullptr || v3d == nullptr) {
+    return OPERATOR_CANCELLED;
+  }
+
+  const float log_spread = -float(event->xy[0] - event->prev_xy[0]) / 400.0f;
+  if (log_spread == 0.0f) {
+    return OPERATOR_FINISHED;
+  }
+
+  if (rv3d->persp == RV3D_CAMOB) {
+    rv3d->persp = RV3D_PERSP;
+  }
+
+  /* Fingers spreading bring the view closer: distance times old spread over new spread. */
+  rv3d->dist *= expf(-log_spread);
+  const blender::Bounds<float> dist_range = ED_view3d_dist_soft_range_get(v3d, false);
+  CLAMP(rv3d->dist, dist_range.min, dist_range.max);
+
+  ED_region_tag_redraw(region);
+  return OPERATOR_FINISHED;
+}
+#endif
+
 static wmOperatorStatus viewzoom_invoke(bContext *C, wmOperator *op, const wmEvent *event)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (event->type == MOUSEZOOM) {
+    return view3d_touch_zoom(C, event);
+  }
+#endif
   /* Near duplicate logic in #viewdolly_invoke(), changes here may apply there too. */
   return view3d_navigate_invoke_impl(C, op, event, &ViewOpsType_zoom);
 }

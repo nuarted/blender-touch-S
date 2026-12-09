@@ -9,6 +9,9 @@
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include <map>
+#endif
 #include <cstring>
 #include <list>
 #include <optional>
@@ -58,6 +61,13 @@
 
 #ifdef WITH_INPUT_IME
 #  include "WM_types.hh"
+#endif
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "BIF_glutil.hh"
+#  include "BKE_screen.hh"
+#  include "ED_sharit_mark.hh"
+#  include "WM_api.hh"
 #endif
 
 namespace blender::ui {
@@ -143,6 +153,8 @@ struct WidgetStateInfo {
   bool has_hold_action : 1;
   /** The button is in text input mode. */
   bool is_text_input : 1;
+  /** The button is in a menu (not a popover): iOS shows checkmarks there, not switches. */
+  bool in_popup : 1;
 };
 
 static const WidgetStateInfo STATE_INFO_NULL = {0};
@@ -1338,6 +1350,70 @@ static int but_draw_menu_icon(const Button *but)
 
 /* icons have been standardized... and this call draws in untransformed coordinates */
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * Classic on iOS: whether the hover look shows. A finger can't hover, so a control lights up
+ * only while the finger presses it; after the finger lifts the cursor stays over the control,
+ * but it no longer looks hovered.
+ */
+static bool ios_hover_shown()
+{
+  if (!WM_ios_touch_ux() || !WM_ios_touch_last_is_finger()) {
+    return true;
+  }
+  return WM_ios_touch_finger_down();
+}
+
+/** SHARiT's app menu in Classic's top bar: the orange S (`TOPBAR_MT_blender`). */
+static bool ios_is_app_menu_button(const Button *but)
+{
+  if (!WM_ios_touch_ux() || !ELEM(but->type, ButtonType::Pulldown, ButtonType::Menu) ||
+      !but->str.empty())
+  {
+    return false;
+  }
+  const MenuType *mt = button_menutype_get(but);
+  return mt && STREQ(mt->idname, "TOPBAR_MT_blender");
+}
+
+/** An icon-only button without a background (header tools, toggles drawn as icons). */
+static bool ios_is_bare_icon_button(const Button *but)
+{
+  return but->emboss == EmbossType::None && but->icon != ICON_NONE && but->str.empty() &&
+         !ELEM(but->type, ButtonType::Label, ButtonType::Num, ButtonType::NumSlider);
+}
+
+/** The iPadOS pointer "lift": a hovering pointer enlarges a bare icon button's icon. */
+static bool ios_icon_lift(const Button *but)
+{
+  return WM_ios_touch_ux() && WM_ios_touch_last_is_hover() && (but->flag & UI_HOVER) &&
+         ios_is_bare_icon_button(but);
+}
+
+/**
+ * Behind a bare icon button under a hovering pointer or a pressing finger: a soft rounded
+ * plate, iPadOS's highlight, so the touch target is visible.
+ */
+static void ios_draw_icon_plate(const Button *but, const rcti *rect)
+{
+  if (!WM_ios_touch_ux() || !(but->flag & UI_HOVER) || !ios_is_bare_icon_button(but) ||
+      !ios_hover_shown())
+  {
+    return;
+  }
+  const bool pressing = WM_ios_touch_last_is_finger();
+  rctf r;
+  BLI_rctf_rcti_copy(&r, rect);
+  const float size = std::min(BLI_rctf_size_x(&r), BLI_rctf_size_y(&r));
+  BLI_rctf_pad(&r, -0.04f * size, -0.04f * size);
+  const float col[4] = {1.0f, 1.0f, 1.0f, pressing ? 0.20f : 0.12f};
+  GPU_blend(GPU_BLEND_ALPHA);
+  draw_roundbox_corner_set(CNR_ALL);
+  draw_roundbox_4fv(&r, true, 0.3f * std::min(BLI_rctf_size_x(&r), BLI_rctf_size_y(&r)), col);
+  GPU_blend(GPU_BLEND_NONE);
+}
+#endif
+
 static void widget_draw_icon(
     const Button *but, BIFIconID icon, float alpha, const rcti *rect, const uchar mono_color[4])
 {
@@ -1357,8 +1433,57 @@ static void widget_draw_icon(
   if (icon == ICON_BLANK1 && (but->flag & BUT_ICON_SUBMENU) == 0) {
     return;
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Menus show a toggle the iOS way: a checkmark when on, nothing when off. */
+  if (ELEM(icon, ICON_CHECKBOX_HLT, ICON_CHECKBOX_DEHLT) && but->block &&
+      but->block->theme_style == BLOCK_THEME_STYLE_POPUP && (but->block->flag & BLOCK_POPOVER) == 0)
+  {
+    if (icon == ICON_CHECKBOX_DEHLT) {
+      return;
+    }
+    icon = ICON_CHECKMARK;
+  }
+#endif
 
-  const float aspect = (1.0f / but->icon_scale) * but->block->aspect * UI_INV_SCALE_FAC;
+  float aspect = (1.0f / but->icon_scale) * but->block->aspect * UI_INV_SCALE_FAC;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (ios_is_app_menu_button(but)) {
+    /* SHARiT's app menu: the orange S, drawn from vectors at the size it is shown (so it stays
+     * sharp), straight on the top bar's black: no plate around it. */
+    static Vector<uint8_t> mark;
+    static int mark_size = 0;
+    const int size = int(0.86f * float(BLI_rcti_size_y(rect)));
+    if (size > 0) {
+      if (size != mark_size) {
+        mark.resize(int64_t(size) * size * 4);
+        ed::sharit::app_mark_render(size, mark.data());
+        mark_size = size;
+      }
+      const bool pressed = (but->flag & UI_SELECT) && ios_hover_shown();
+      const float a = alpha * (pressed ? 0.7f : 1.0f);
+      const float col[4] = {a, a, a, a}; /* Premultiplied. */
+      const float x = float(rect->xmin + (BLI_rcti_size_x(rect) - size) / 2);
+      const float y = float(rect->ymin + (BLI_rcti_size_y(rect) - size) / 2);
+      GPU_blend(GPU_BLEND_ALPHA_PREMULT);
+      PixelBitmapDrawer drawer(GPU_SHADER_3D_IMAGE_COLOR);
+      drawer.draw(x,
+                  y,
+                  size,
+                  size,
+                  gpu::TextureFormat::UNORM_8_8_8_8,
+                  false,
+                  mark.data(),
+                  1.0f,
+                  1.0f,
+                  col);
+      GPU_blend(GPU_BLEND_ALPHA);
+    }
+    return;
+  }
+  else if (ios_icon_lift(but)) {
+    aspect /= 1.15f;
+  }
+#endif
   const float height = ICON_DEFAULT_HEIGHT / aspect;
   bool force_outline = false;
 
@@ -2895,6 +3020,26 @@ static void widget_draw_text(const uiFontStyle *fstyle,
   }
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT safety net (crash 2026-11-19 12:45): a multi-line label whose text was never wrapped
+ * (its block drawn before its layout pass) is drawn as one line instead of crashing. Each time
+ * is logged (`ui net:` in lifecycle.log), and SHARiT's checks fail on it: the net never hides
+ * the bug. */
+static bool multiline_label_wrapped_or_logged(const Button *but)
+{
+  if (static_cast<const ButtonLabel *>(but)->wrap_cache != nullptr) {
+    return true;
+  }
+  char line[320];
+  SNPRINTF(line,
+           "ui net: multi-line label drawn unwrapped (block \"%s\", label \"%s\")",
+           but->block ? but->block->name.c_str() : "?",
+           but->str.c_str());
+  WM_ios_lifecycle_log(line);
+  return false;
+}
+#endif
+
 static void widget_draw_multiline_text(const uiFontStyle *fstyle,
                                        const uiWidgetColors *wcol,
                                        Button *but,
@@ -3241,7 +3386,12 @@ static void widget_draw_text_icon(const uiFontStyle *fstyle,
   if (ELEM(but->text_direction, TextDirection::Down, TextDirection::Up)) {
     widget_draw_vertical_text(fstyle, wcol, but, rect);
   }
-  else if (button_label_is_multiline(but)) {
+  else if (button_label_is_multiline(but)
+#ifdef WITH_APPLE_CROSSPLATFORM
+           && multiline_label_wrapped_or_logged(but)
+#endif
+  )
+  {
     widget_draw_multiline_text(fstyle, wcol, but, rect);
   }
   else if (button_label_is_markdown(but)) {
@@ -3382,7 +3532,12 @@ static void widget_state(WidgetType *wt, const WidgetStateInfo *state, EmbossTyp
      * as buttons can be created and updated without respect to mouse
      * position and so can draw without UI_HOVER set.  See D6503. */
     if (state->but_flag & UI_HOVER) {
-      widget_active_color(&wt->wcol);
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (ios_hover_shown())
+#endif
+      {
+        widget_active_color(&wt->wcol);
+      }
     }
   }
 
@@ -3571,8 +3726,13 @@ static void widget_state_menu_item(WidgetType *wt,
                                    EmbossType /*emboss*/)
 {
   wt->wcol = *(wt->wcol_theme);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  const int hover_flag = ios_hover_shown() ? UI_HOVER : 0;
+#else
+  const int hover_flag = UI_HOVER;
+#endif
 
-  if ((state->but_flag & BUT_DISABLED) && (state->but_flag & UI_HOVER)) {
+  if ((state->but_flag & BUT_DISABLED) && (state->but_flag & hover_flag)) {
     /* Hovering over disabled item. */
     wt->wcol.text[3] = 128;
     color_blend_v3_v3(wt->wcol.inner, wt->wcol.text, 0.5f);
@@ -3584,7 +3744,7 @@ static void widget_state_menu_item(WidgetType *wt,
   }
   else if (state->but_flag & BUT_INACTIVE) {
     /* Inactive. */
-    if (state->but_flag & UI_HOVER) {
+    if (state->but_flag & hover_flag) {
       color_blend_v3_v3(wt->wcol.inner, wt->wcol.text, 0.2f);
       copy_v3_v3_uchar(wt->wcol.text, wt->wcol.text_sel);
       wt->wcol.inner[3] = 255;
@@ -3603,7 +3763,7 @@ static void widget_state_menu_item(WidgetType *wt,
     copy_v4_v4_uchar(wt->wcol.outline, wt->wcol.outline_sel);
     copy_v4_v4_uchar(wt->wcol.text, wt->wcol.text_sel);
   }
-  else if (state->but_flag & UI_HOVER) {
+  else if (state->but_flag & hover_flag) {
     /* Regular hover. */
     color_blend_v3_v3(wt->wcol.inner, wt->wcol.text, 0.2f);
     color_blend_v3_v3(wt->wcol.outline, wt->wcol.outline_sel, 0.5f);
@@ -4954,6 +5114,9 @@ static void widget_icon_has_anim(Button *but,
                                  int roundboxalign,
                                  const float zoom)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  ios_draw_icon_plate(but, rect);
+#endif
   if (state->but_flag &
           (BUT_ANIMATED | BUT_ANIMATED_KEY | BUT_DRIVEN | BUT_OVERRIDDEN | BUT_REDALERT) &&
       but->emboss != EmbossType::None)
@@ -5179,12 +5342,169 @@ static void widget_preview_tile(Button *but,
                               !(but->drawflag & BUT_NO_PREVIEW_PADDING));
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: a check box drawn the iOS way. A switch (UISwitch: a capsule track, systemFill when
+ * off and the theme's selected color when on, with a white thumb), or in a menu a plain
+ * checkmark when on, as UIMenu does. The text rectangle is set as #widget_optionbut does.
+ */
+static void ios_option_draw(uiWidgetColors *wcol, rcti *rect, const WidgetStateInfo *state)
+{
+  const bool text_before_widget = (state->but_drawflag & BUT_TEXT_RIGHT);
+  const bool on = (state->but_flag & UI_SELECT) != 0;
+  const bool mixed = (state->but_drawflag & BUT_INDETERMINATE) != 0;
+  const int h = BLI_rcti_size_y(rect);
+  const int delta = (h - 2 * U.pixelsize) / 6;
+  const float offset = delta * 0.9f;
+
+  if (state->in_popup) {
+    rcti mark = *rect;
+    if (text_before_widget) {
+      mark.xmin = mark.xmax - h;
+    }
+    else {
+      mark.xmax = mark.xmin + h;
+    }
+    BLI_rcti_resize(&mark, BLI_rcti_size_x(&mark) - delta * 2, BLI_rcti_size_y(&mark) - delta * 2);
+    BLI_rcti_translate(&mark, text_before_widget ? delta : -delta, 0);
+    if (on || mixed) {
+      WidgetBase wtb;
+      widget_init(&wtb);
+      round_box_edges(&wtb, CNR_ALL, &mark, 0.0f);
+      if (mixed) {
+        shape_preset_trias_from_rect_dash(&wtb.tria1, &mark);
+      }
+      else {
+        shape_preset_trias_from_rect_checkmark(&wtb.tria1, &mark);
+      }
+      uiWidgetColors colors = *wcol;
+      colors.inner[3] = 0;
+      colors.outline[3] = 0;
+      copy_v4_v4_uchar(colors.item, wcol->text);
+      widgetbase_draw(&wtb, &colors);
+    }
+    if (text_before_widget) {
+      rect->xmax = mark.xmin - offset;
+    }
+    else {
+      rect->xmin = mark.xmax + offset;
+    }
+    return;
+  }
+
+  /* No room for a switch (a panel header's check box): a round check, as iOS lists select. */
+  if (BLI_rcti_size_x(rect) < h * 3 / 2) {
+    const float d = float(h) * 0.68f;
+    rctf circle;
+    circle.ymin = rect->ymin + (float(h) - d) * 0.5f;
+    circle.ymax = circle.ymin + d;
+    circle.xmin = text_before_widget ? rect->xmax - delta - d : rect->xmin + delta;
+    circle.xmax = circle.xmin + d;
+    rcti circle_i;
+    BLI_rcti_rctf_copy_round(&circle_i, &circle);
+    uiWidgetColors colors = *wcol;
+    WidgetBase wtb;
+    widget_init(&wtb);
+    round_box_edges(&wtb, CNR_ALL, &circle_i, d * 0.5f);
+    if (on || mixed) {
+      copy_v4_v4_uchar(colors.inner, wcol->inner_sel);
+      colors.outline[3] = 0;
+      rcti mark = circle_i;
+      BLI_rcti_resize(&mark, int(d * 0.62f), int(d * 0.62f));
+      if (mixed) {
+        shape_preset_trias_from_rect_dash(&wtb.tria1, &mark);
+      }
+      else {
+        shape_preset_trias_from_rect_checkmark(&wtb.tria1, &mark);
+      }
+      const uchar white[4] = {255, 255, 255, 255};
+      copy_v4_v4_uchar(colors.item, white);
+    }
+    else {
+      colors.inner[3] = 0;
+      const uchar ring[4] = {255, 255, 255, 110};
+      copy_v4_v4_uchar(colors.outline, ring);
+    }
+    widgetbase_draw(&wtb, &colors);
+    if (text_before_widget) {
+      rect->xmax = int(circle.xmin - offset);
+    }
+    else {
+      rect->xmin = int(circle.xmax + offset);
+    }
+    return;
+  }
+
+  /* UISwitch proportions: a 51 x 31 track with a 27 thumb. */
+  const float track_h = float(h) * 0.72f;
+  const float track_w = std::min(track_h * (51.0f / 31.0f), float(BLI_rcti_size_x(rect)));
+  const float pad = float(delta);
+  rctf track;
+  track.ymin = rect->ymin + (float(h) - track_h) * 0.5f;
+  track.ymax = track.ymin + track_h;
+  if (text_before_widget) {
+    track.xmax = rect->xmax - pad;
+    track.xmin = track.xmax - track_w;
+  }
+  else {
+    track.xmin = rect->xmin + pad;
+    track.xmax = track.xmin + track_w;
+  }
+  rcti track_i;
+  BLI_rcti_rctf_copy_round(&track_i, &track);
+
+  uiWidgetColors colors = *wcol;
+  colors.outline[3] = 0;
+  if (mixed) {
+    color_blend_v4_v4v4(colors.inner, wcol->inner, wcol->inner_sel, 0.5f);
+  }
+  else if (on) {
+    copy_v4_v4_uchar(colors.inner, wcol->inner_sel);
+  }
+  WidgetBase wtb;
+  widget_init(&wtb);
+  round_box_edges(&wtb, CNR_ALL, &track_i, track_h * 0.5f);
+  widgetbase_draw(&wtb, &colors);
+
+  /* The thumb, with the soft shadow UIKit gives it. */
+  const float inset = track_h * (2.0f / 31.0f);
+  const float d = track_h - 2.0f * inset;
+  float x = on ? track.xmax - inset - d : track.xmin + inset;
+  if (mixed) {
+    x = (track.xmin + track.xmax - d) * 0.5f;
+  }
+  rctf thumb = {x, x + d, track.ymin + inset, track.ymin + inset + d};
+  GPU_blend(GPU_BLEND_ALPHA);
+  draw_dropshadow(&thumb, d * 0.5f, d * 0.22f, 1.0f, 0.30f);
+  GPU_blend(GPU_BLEND_NONE);
+  rcti thumb_i;
+  BLI_rcti_rctf_copy_round(&thumb_i, &thumb);
+  uiWidgetColors thumb_colors = colors;
+  const uchar white[4] = {255, 255, 255, 255};
+  copy_v4_v4_uchar(thumb_colors.inner, white);
+  widget_init(&wtb);
+  round_box_edges(&wtb, CNR_ALL, &thumb_i, d * 0.5f);
+  widgetbase_draw(&wtb, &thumb_colors);
+
+  if (text_before_widget) {
+    rect->xmax = int(track.xmin - offset);
+  }
+  else {
+    rect->xmin = int(track.xmax + offset);
+  }
+}
+#endif
+
 static void widget_optionbut(uiWidgetColors *wcol,
                              rcti *rect,
                              const WidgetStateInfo *state,
                              int /*roundboxalign*/,
                              const float /*zoom*/)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  ios_option_draw(wcol, rect, state);
+  return;
+#endif
   /* For a right aligned layout (signified by #BUT_TEXT_RIGHT), draw the text on the left of the
    * checkbox. */
   const bool text_before_widget = (state->but_drawflag & BUT_TEXT_RIGHT);
@@ -5482,6 +5802,95 @@ static void widget_draw_extra_mask(const bContext *C, Button *but, WidgetType *w
   widgetbase_draw(&wtb, &wt->wcol);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * Native iOS interface: Blender's own widgets (Preferences, file browser, popups) in the
+ * interface's colors, dark grey and orange. Read here instead of being written into the theme, so
+ * Classic shows the theme unchanged.
+ */
+static const uiWidgetColors *ios_native_widget_colors(const bTheme *btheme,
+                                                      const uiWidgetColors *colors)
+{
+  if (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH && colors != nullptr) {
+    /* Touch (hand test 11-22 issue 10B, "no sharp corners"): Blender's own widgets and popups
+     * with the rounder corners of iPadOS's controls (concentric inside SHARiT's 14 pt cards):
+     * fields and buttons 0.4 of a widget unit, number fields and sliders capsules, menus and
+     * popovers 13 pt. The theme's colours as they are, the theme itself unchanged (Desktop
+     * keeps its roundness). */
+    const ThemeUI &tui = btheme->tui;
+    float roundness = 0.4f;
+    if (colors == &tui.wcol_menu_back || colors == &tui.wcol_pie_menu) {
+      roundness = 0.65f;
+    }
+    else if (colors == &tui.wcol_num || colors == &tui.wcol_numslider) {
+      roundness = 0.5f;
+    }
+    if (colors->roundness >= roundness) {
+      return colors;
+    }
+    static std::map<const uiWidgetColors *, uiWidgetColors> touch;
+    uiWidgetColors &c = touch[colors];
+    c = *colors;
+    c.roundness = roundness;
+    return &c;
+  }
+  if (U.interface_style.style != USER_INTERFACE_STYLE_NATIVE_IOS) {
+    return colors;
+  }
+  const uchar orange[4] = {247, 160, 30, 255};
+  const uchar button[4] = {48, 48, 48, 255};
+  const uchar field[4] = {28, 28, 28, 255};
+  const uchar field_outline[4] = {89, 89, 89, 255};
+  auto rgb = [](uchar dst[4], const uchar src[4]) {
+    /* The color, keeping the theme's alpha. */
+    dst[0] = src[0];
+    dst[1] = src[1];
+    dst[2] = src[2];
+  };
+  const ThemeUI &tui = btheme->tui;
+  static uiWidgetColors regular, tool, numslider, num, radio, toggle, option;
+  if (colors == &tui.wcol_regular || colors == &tui.wcol_tool) {
+    uiWidgetColors &c = (colors == &tui.wcol_regular) ? regular : tool;
+    c = *colors;
+    rgb(c.inner, button);
+    rgb(c.outline, button);
+    rgb(c.text, orange);
+    rgb(c.inner_sel, orange);
+    rgb(c.text_sel, field);
+    c.roundness = 0.35f;
+    return &c;
+  }
+  if (colors == &tui.wcol_numslider) {
+    numslider = *colors;
+    rgb(numslider.inner, field);
+    rgb(numslider.item, orange);
+    numslider.roundness = 0.5f;
+    return &numslider;
+  }
+  if (colors == &tui.wcol_num) {
+    num = *colors;
+    rgb(num.inner, field);
+    rgb(num.outline, field_outline);
+    num.roundness = 0.35f;
+    return &num;
+  }
+  if (colors == &tui.wcol_radio) {
+    radio = *colors;
+    rgb(radio.inner, button);
+    rgb(radio.inner_sel, orange);
+    rgb(radio.text_sel, field);
+    return &radio;
+  }
+  if (colors == &tui.wcol_toggle || colors == &tui.wcol_option) {
+    uiWidgetColors &c = (colors == &tui.wcol_toggle) ? toggle : option;
+    c = *colors;
+    rgb(c.inner_sel, orange);
+    return &c;
+  }
+  return colors;
+}
+#endif
+
 static WidgetType *widget_type(WidgetStyle type)
 {
   const bTheme *btheme = theme::theme_get();
@@ -5669,6 +6078,10 @@ static WidgetType *widget_type(WidgetStyle type)
       wt.state = widget_state_pie_menu_item;
       break;
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  wt.wcol_theme = ios_native_widget_colors(btheme, wt.wcol_theme);
+#endif
 
   return &wt;
 }
@@ -6081,6 +6494,8 @@ void draw_button(const bContext *C, ARegion *region, uiStyle *style, Button *but
   if (but->hold_func) {
     state.has_hold_action = true;
   }
+  state.in_popup = but->block && but->block->theme_style == BLOCK_THEME_STYLE_POPUP &&
+                   (but->block->flag & BLOCK_POPOVER) == 0;
 
   bool use_alpha_blend = false;
   if (but->emboss != EmbossType::Pulldown) {

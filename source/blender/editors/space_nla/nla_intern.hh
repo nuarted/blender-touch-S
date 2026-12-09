@@ -170,4 +170,15 @@ bool nlaedit_is_tweakmode_on(bAnimContext *ac);
 void nla_operatortypes();
 void nla_keymap(wmKeyConfig *keyconf);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: the main region's drawing as Blender draws it, into the target bound by the caller (the
+ * native canvas, `editors/sharit/sharit_action_editor.mm`), without the time scrub (interface).
+ */
+void nla_main_region_draw_sharit(const bContext *C, ARegion *region);
+/** SHARiT: the track list's View2D height, by Blender's own code in #nla_track_region_draw (the
+ * native list draws the rows). */
+void nla_track_region_height_sharit(const bContext *C, ARegion *region);
+#endif
+
 }  // namespace blender

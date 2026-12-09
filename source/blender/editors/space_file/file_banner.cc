@@ -30,7 +30,15 @@ void file_banners_update(const SpaceFile &sfile)
   const bool any_visible = file_banners_any_visible(sfile);
 
   if (sfile.runtime->banners_state.any_visible != any_visible) {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT: not made yet on an Asset Browser's first draw (ED_fileselect_init_layout runs after
+     * this in file_main_region_draw); a layout made next is computed fresh anyway. */
+    if (sfile.layout) {
+      sfile.layout->dirty = true;
+    }
+#else
     sfile.layout->dirty = true;
+#endif
     sfile.runtime->banners_state.any_visible = any_visible;
   }
 }

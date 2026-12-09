@@ -31,6 +31,7 @@ struct IDProperty;
 struct Main;
 struct MenuType;
 struct Scene;
+struct ScrEdge;
 struct SpaceLink;
 struct WorkSpace;
 struct WorkSpaceInstanceHook;
@@ -431,6 +432,26 @@ bool ED_area_region_edge_at_xy(ScrArea *area, const int xy[2]);
  * so the widget strips that sit against a border keep every press aimed at them.
  */
 bool ED_screen_edge_snap_for_touch(wmWindow *win, int xy[2]);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * Classic on iOS: the editor edge a finger drag starting at (x, y) moves: the nearest edge two
+ * editors share within 22 pt (half of Apple's 44 pt touch target), whatever is under the finger.
+ * Null when there is none (or edges are locked).
+ */
+ScrEdge *ED_screen_ios_finger_edge(const wmWindow *win, const bScreen *screen, int x, int y);
+/** As #ED_screen_ios_finger_edge, preferring an edge the drag moves: \a drag_axis 1 for a
+ * vertical drag (a horizontal edge), 2 for a sideways drag (a vertical edge), 0 for either. */
+ScrEdge *ED_screen_ios_finger_edge_ex(
+    const wmWindow *win, const bScreen *screen, int x, int y, int drag_axis);
+/** Classic on iOS: the editor a finger is moving to dock elsewhere (drawn lifted), or null. */
+const ScrArea *ED_screen_ios_moving_area();
+/** Classic on iOS: the top bar's height over a normal header's. */
+#  define ED_IOS_TOPBAR_SCALE 1.4f
+/** Classic on iOS: an editor edge's glass bar is animating, so the window must draw again. */
+bool ED_screen_ios_edges_animating();
+/** Classic on iOS: draw the window again so the edges' glass bars follow the pointer. */
+void ED_screen_ios_edges_request_redraw();
+#endif
 
 /**
  * Make this screen usable.

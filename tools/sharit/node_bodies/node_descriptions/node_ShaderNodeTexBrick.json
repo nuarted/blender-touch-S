@@ -1,0 +1,30 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_tex_brick.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeTexBrick_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "offset",
+          "text": "Offset"
+        },
+        {
+          "prop": "offset_frequency",
+          "text": "Frequency"
+        },
+        {
+          "prop": "squash",
+          "text": "Squash"
+        },
+        {
+          "prop": "squash_frequency",
+          "text": "Frequency"
+        }
+      ]
+    }
+  ]
+}

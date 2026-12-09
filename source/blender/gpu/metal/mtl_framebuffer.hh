@@ -122,6 +122,11 @@ class MTLFrameBuffer : public FrameBuffer {
    */
   MTLFrameBuffer(MTLContext *ctx, const char *name);
 
+  /** SHARiT (`GPU_sharit_msaa.hh`): resolve targets per color slot, then depth; set once any
+   * was set, so frame-buffers that never resolve skip the resolve code. */
+  MTLTexture *sharit_msaa_resolve[GPU_FB_MAX_COLOR_ATTACHMENT + 1] = {};
+  bool sharit_msaa_any = false;
+
   ~MTLFrameBuffer() override;
 
   void bind(bool enabled_srgb) override;

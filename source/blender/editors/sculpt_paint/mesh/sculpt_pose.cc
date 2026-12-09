@@ -38,6 +38,16 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "BLI_string.hh"
+#  include "BLI_time.hh"
+
+#  include "sculpt_gpu.hh"
+#  include "sculpt_gpu_mesh.hh"
+
+#include "BLI_sharit_dev_switch.hh"
+#endif
+
 #include <cmath>
 
 namespace blender::ed::sculpt_paint::pose {
@@ -2120,6 +2130,49 @@ static void align_pivot_local_space(float r_mat[4][4],
   ortho_basis_v3v3_v3(r_mat[0], r_mat[1], r_mat[2]);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT (dense, `sculpt_verify_`): the dab the GPU just made, made again by the CPU from the
+ * positions before it and compared; the CPU's result is kept. Logs a line. */
+static void pose_gpu_verify_mesh(const Depsgraph &depsgraph,
+                                 const Sculpt &sd,
+                                 const Brush &brush,
+                                 Object &ob,
+                                 const IndexMask &node_mask,
+                                 const Span<float3> positions_before)
+{
+  Mesh &mesh = *id_cast<Mesh *>(ob.data);
+  const Array<float3> gpu_positions = mesh.vert_positions();
+  mesh.vert_positions_for_write().copy_from(positions_before);
+  bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(ob);
+  const MeshAttributeData attribute_data(mesh);
+  MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
+  const PositionDeformData position_data(depsgraph, ob);
+  node_mask.foreach_index(
+      [&](const int i) {
+        calc_mesh(depsgraph, sd, brush, attribute_data, nodes[i], ob, position_data);
+        bke::pbvh::update_node_bounds_mesh(position_data.eval, nodes[i]);
+      },
+      exec_mode::grain_size(1));
+  const Span<float3> cpu_positions = mesh.vert_positions();
+  int64_t differ = 0;
+  float max_diff = 0.0f;
+  for (const int64_t v : gpu_positions.index_range()) {
+    if (gpu_positions[v] != cpu_positions[v]) {
+      differ++;
+      max_diff = std::max(max_diff,
+                          math::reduce_max(math::abs(gpu_positions[v] - cpu_positions[v])));
+    }
+  }
+  char line[160];
+  SNPRINTF(line,
+           "pose gpu vs cpu (mesh): %lld of %lld vertices differ, max %.3g",
+           (long long)differ,
+           (long long)gpu_positions.size(),
+           double(max_diff));
+  bke::pbvh::sculpt_debug_log(line);
+}
+#endif
+
 void do_pose_brush(const Depsgraph &depsgraph,
                    const Sculpt &sd,
                    Object &ob,
@@ -2131,11 +2184,29 @@ void do_pose_brush(const Depsgraph &depsgraph,
   const Brush &brush = *BKE_paint_brush_for_read(&sd.paint);
   const ePaintSymmetryFlags symm = mesh_symmetry_xyz_get(ob);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (development, `pose_stage_log_`): the dab's stages in ms, a line a dab in
+   * sculpt_verify.log: the stroke's set-up (first dab), the matrices, the vertex loop and its path. */
+  const bool stage_log = SHARIT_DEV_SWITCH("pose_stage_log_");
+  double stage_t = stage_log ? BLI_time_now_seconds() : 0.0;
+  double stage_ms[3] = {};
+  const auto stage = [&](const int i) {
+    if (stage_log) {
+      const double now = BLI_time_now_seconds();
+      stage_ms[i] = (now - stage_t) * 1e3;
+      stage_t = now;
+    }
+  };
+  const char *stage_path = "cpu";
+#endif
   if (!ss.cache->pose_ik_chain) {
     if (!pose_brush_init(depsgraph, ob, ss, brush)) {
       return;
     }
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  stage(0);
+#endif
 
   /* The pose brush applies all enabled symmetry axis in a single iteration, so the rest can be
    * ignored. */
@@ -2212,9 +2283,31 @@ void do_pose_brush(const Depsgraph &depsgraph,
     }
   }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  stage(1);
+#endif
   threading::EnumerableThreadSpecific<BrushLocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (dense): on the GPU when it can take the dab; with `sculpt_verify_` on, checked
+       * against the CPU loop below within the dab, as the Grids case does. */
+      {
+        const bool verify = bke::pbvh::sculpt_debug_verify();
+        Array<float3> positions_before;
+        if (verify) {
+          positions_before = id_cast<Mesh *>(ob.data)->vert_positions();
+        }
+        if (gpu_sculpt::mesh_pose_brush(depsgraph, sd, ob, brush, ik_chain, node_mask)) {
+          stage_path = "gpu";
+          if (!verify) {
+            break;
+          }
+          pose_gpu_verify_mesh(depsgraph, sd, brush, ob, node_mask, positions_before);
+          break;
+        }
+      }
+#endif
       Mesh &mesh = *id_cast<Mesh *>(ob.data);
       const MeshAttributeData attribute_data(mesh);
       MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
@@ -2228,6 +2321,54 @@ void do_pose_brush(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. With `sculpt_verify_` on, the same dab is
+       * also made by the CPU loop below from the same positions and compared (the CPU's result is
+       * kept): two CPU runs of a Pose stroke differ (its set-up), so only within a dab can the GPU
+       * be checked against the CPU. */
+      {
+        const bool verify = bke::pbvh::sculpt_debug_verify();
+        Array<float3> positions_before;
+        if (verify) {
+          positions_before = ob.runtime->sculpt_session->subdiv_ccg->positions;
+        }
+        if (gpu_sculpt::grids_pose_brush(sd, ob, brush, ik_chain, node_mask)) {
+          stage_path = "gpu";
+          if (!verify) {
+            break;
+          }
+          SubdivCCG &subdiv_ccg = *ob.runtime->sculpt_session->subdiv_ccg;
+          const Array<float3> gpu_positions = subdiv_ccg.positions;
+          subdiv_ccg.positions.as_mutable_span().copy_from(positions_before);
+          MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+          node_mask.foreach_index(
+              [&](const int i) {
+                BrushLocalData &tls = all_tls.local();
+                calc_grids(depsgraph, sd, brush, nodes[i], ob, tls);
+                bke::pbvh::update_node_bounds_grids(
+                    subdiv_ccg.grid_area, subdiv_ccg.positions, nodes[i]);
+              },
+              exec_mode::grain_size(1));
+          int64_t differ = 0;
+          float max_diff = 0.0f;
+          for (const int64_t v : gpu_positions.index_range()) {
+            const float d = math::reduce_max(math::abs(gpu_positions[v] - subdiv_ccg.positions[v]));
+            if (d != 0.0f || gpu_positions[v] != subdiv_ccg.positions[v]) {
+              differ++;
+              max_diff = std::max(max_diff, d);
+            }
+          }
+          char line[160];
+          SNPRINTF(line,
+                   "pose gpu vs cpu: %lld of %lld vertices differ, max %.3g",
+                   (long long)differ,
+                   (long long)gpu_positions.size(),
+                   double(max_diff));
+          bke::pbvh::sculpt_debug_log(line);
+          break;
+        }
+      }
+#endif
       SubdivCCG &subdiv_ccg = *ob.runtime->sculpt_session->subdiv_ccg;
       MutableSpan<float3> positions = subdiv_ccg.positions;
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
@@ -2254,6 +2395,25 @@ void do_pose_brush(const Depsgraph &depsgraph,
   }
   pbvh.tag_positions_changed(node_mask);
   pbvh.flush_bounds_to_parents();
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (stage_log) {
+    stage(2);
+    char line[200];
+    SNPRINTF(line,
+             "pose stages ms: %s set-up %.3f, matrices %.3f, vertices %.3f (%s, %lld nodes, %d "
+             "segments)",
+             pbvh.type() == bke::pbvh::Type::Grids ? "grids" :
+             pbvh.type() == bke::pbvh::Type::Mesh  ? "mesh" :
+                                                     "bmesh",
+             stage_ms[0],
+             stage_ms[1],
+             stage_ms[2],
+             stage_path,
+             (long long)node_mask.size(),
+             int(ik_chain.segments.size()));
+    bke::pbvh::sculpt_debug_log(line);
+  }
+#endif
 }
 
 }  // namespace blender::ed::sculpt_paint::pose

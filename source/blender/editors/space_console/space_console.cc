@@ -35,6 +35,9 @@
 
 #include "BLO_read_write.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_console.hh"
+#endif
 #include "console_intern.hh" /* own include */
 
 namespace blender {
@@ -263,6 +266,13 @@ static std::optional<ARegionIMECursorState> console_main_region_cursor_ime(
 
 static void console_main_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's native console, when on: the shared canvas host owns the region (a native scrollback and
+   * input line over Blender's console); if it refuses the region, Blender draws it as usual. */
+  if (ed::sharit::console_region_native(C, region) && ed::sharit::console_region_draw(C, region)) {
+    return;
+  }
+#endif
   /* draw entirely, view changes should be handled here */
   SpaceConsole *sc = CTX_wm_space_console(C);
   View2D *v2d = &region->v2d;

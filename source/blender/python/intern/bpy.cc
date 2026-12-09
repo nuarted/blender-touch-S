@@ -677,7 +677,167 @@ static PyObject *bpy_wm_capabilities(PyObject *self)
 #  endif
 #endif
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+PyDoc_STRVAR(
+    /* Wrap. */
+    bpy_gamepad_state_doc,
+    ".. function:: _gamepad_state()\n"
+    "\n"
+    "   Read the first connected game controller (iOS gamepad navigation).\n"
+    "\n"
+    "   :return: ``{\"connected\": False}`` or the stick, trigger and button state.\n"
+    "   :rtype: dict\n");
+static PyObject *bpy_gamepad_state(PyObject * /*self*/)
+{
+  wmGamepadState state;
+  PyObject *ret = PyDict_New();
+  if (!WM_gamepad_state_get(&state)) {
+    PyDict_SetItemString(ret, "connected", Py_False);
+    return ret;
+  }
+  auto set_float = [ret](const char *key, const float value) {
+    PyObject *item = PyFloat_FromDouble(double(value));
+    PyDict_SetItemString(ret, key, item);
+    Py_DECREF(item);
+  };
+  auto set_button = [ret, &state](const char *key, const uint32_t flag) {
+    PyDict_SetItemString(ret, key, (state.buttons & flag) ? Py_True : Py_False);
+  };
+  PyDict_SetItemString(ret, "connected", Py_True);
+  PyObject *name = PyUnicode_FromString(state.name);
+  PyDict_SetItemString(ret, "name", name);
+  Py_DECREF(name);
+  set_float("lx", state.left_x);
+  set_float("ly", state.left_y);
+  set_float("rx", state.right_x);
+  set_float("ry", state.right_y);
+  set_float("lt", state.left_trigger);
+  set_float("rt", state.right_trigger);
+  /* Bits match #GHOST_TGamepadButton. */
+  set_button("up", 1u << 0);
+  set_button("down", 1u << 1);
+  set_button("left", 1u << 2);
+  set_button("right", 1u << 3);
+  set_button("a", 1u << 4);
+  set_button("b", 1u << 5);
+  set_button("x", 1u << 6);
+  set_button("y", 1u << 7);
+  set_button("lb", 1u << 8);
+  set_button("rb", 1u << 9);
+  set_button("l3", 1u << 10);
+  set_button("r3", 1u << 11);
+  set_button("select", 1u << 12);
+  set_button("start", 1u << 13);
+  set_button("home", 1u << 14);
+  /* SHARiT: the battery (a Switch 2 Joy-Con's, sampled while the Gamepad panel shows): the
+   * "Power Info" byte (-1 while not read) and whether input did not come back after a sample. */
+  PyObject *power = PyLong_FromLong(long(state.power_info));
+  PyDict_SetItemString(ret, "power_info", power);
+  Py_DECREF(power);
+  PyDict_SetItemString(ret, "battery_lost", state.battery_lost ? Py_True : Py_False);
+  return ret;
+}
+
+PyDoc_STRVAR(
+    /* Wrap. */
+    bpy_gamepad_battery_wanted_doc,
+    ".. function:: _gamepad_battery_wanted(on)\n"
+    "\n"
+    "   SHARiT: the Gamepad preferences are on screen (renew about each second while they "
+    "are): the controller's battery level is sampled meanwhile.\n");
+static PyObject *bpy_gamepad_battery_wanted(PyObject * /*self*/, PyObject *value)
+{
+  const int on = PyObject_IsTrue(value);
+  if (on == -1) {
+    return nullptr;
+  }
+  WM_gamepad_battery_wanted(on != 0);
+  Py_RETURN_NONE;
+}
+#endif
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* Native iOS interface (`bl_operators/ios_native_ui.py`). */
+static PyObject *bpy_native_ui_set_enabled(PyObject * /*self*/, PyObject *value)
+{
+  const int enabled = PyObject_IsTrue(value);
+  if (enabled == -1) {
+    return nullptr;
+  }
+  WM_ios_native_ui_set_enabled(enabled != 0);
+  Py_RETURN_NONE;
+}
+
+static PyObject *bpy_native_ui_set_state(PyObject * /*self*/, PyObject *value)
+{
+  const char *json = PyUnicode_AsUTF8(value);
+  if (json == nullptr) {
+    return nullptr;
+  }
+  WM_ios_native_ui_set_state(json);
+  Py_RETURN_NONE;
+}
+
+static PyObject *bpy_gamepad_set_modifiers(PyObject * /*self*/, PyObject *args)
+{
+  int shift = 0, ctrl = 0, alt = 0;
+  if (!PyArg_ParseTuple(args, "ppp:_gamepad_set_modifiers", &shift, &ctrl, &alt)) {
+    return nullptr;
+  }
+  WM_gamepad_set_modifier_keys(shift != 0, ctrl != 0, alt != 0);
+  Py_RETURN_NONE;
+}
+
+static PyObject *bpy_native_ui_is_modal(PyObject * /*self*/)
+{
+  return PyBool_FromLong(WM_ios_native_ui_is_modal());
+}
+
+static PyObject *bpy_native_ui_pop_commands(PyObject * /*self*/)
+{
+  PyObject *list = PyList_New(0);
+  char buf[4096];
+  /* A bounded number per call, so a stuck control can never stall Blender. */
+  for (int i = 0; i < 64 && WM_ios_native_ui_pop_command(buf, sizeof(buf)); i++) {
+    PyObject *item = PyUnicode_FromString(buf);
+    PyList_Append(list, item);
+    Py_DECREF(item);
+  }
+  return list;
+}
+#endif
+
 static PyMethodDef bpy_methods[] = {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    {"_native_ui_set_enabled",
+     reinterpret_cast<PyCFunction>(bpy_native_ui_set_enabled),
+     METH_O,
+     nullptr},
+    {"_native_ui_set_state",
+     reinterpret_cast<PyCFunction>(bpy_native_ui_set_state),
+     METH_O,
+     nullptr},
+    {"_native_ui_pop_commands",
+     reinterpret_cast<PyCFunction>(bpy_native_ui_pop_commands),
+     METH_NOARGS,
+     nullptr},
+    {"_gamepad_set_modifiers",
+     reinterpret_cast<PyCFunction>(bpy_gamepad_set_modifiers),
+     METH_VARARGS,
+     nullptr},
+    {"_native_ui_is_modal",
+     reinterpret_cast<PyCFunction>(bpy_native_ui_is_modal),
+     METH_NOARGS,
+     nullptr},
+    {"_gamepad_state",
+     reinterpret_cast<PyCFunction>(bpy_gamepad_state),
+     METH_NOARGS,
+     bpy_gamepad_state_doc},
+    {"_gamepad_battery_wanted",
+     reinterpret_cast<PyCFunction>(bpy_gamepad_battery_wanted),
+     METH_O,
+     bpy_gamepad_battery_wanted_doc},
+#endif
     {"script_paths",
      reinterpret_cast<PyCFunction>(bpy_script_paths),
      METH_NOARGS,

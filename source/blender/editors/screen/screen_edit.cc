@@ -54,6 +54,9 @@
 
 #include "DEG_depsgraph_query.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_frame.hh"
+#endif
 #include "screen_intern.hh" /* own module include */
 
 namespace blender {
@@ -1045,6 +1048,16 @@ static void screen_cursor_set(wmWindow *win, const int xy[2])
   }
   else {
     ScrEdge *actedge = screen_geom_find_active_scredge(win, screen, xy[0], xy[1]);
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* Classic: a hovering pointer reaching or leaving an edge grows or shrinks its glass bar. */
+    {
+      static const ScrEdge *hovered = nullptr;
+      if (WM_ios_touch_ux() && actedge != hovered) {
+        hovered = actedge;
+        ED_screen_ios_edges_request_redraw();
+      }
+    }
+#endif
 
     if (actedge) {
       if (screen_geom_edge_is_horizontal(actedge)) {
@@ -1079,6 +1092,11 @@ void ED_screen_set_active_region(bContext *C, wmWindow *win, const int xy[2])
   ARegion *region_prev = screen->active_region;
 
   ED_screen_areas_iter (win, screen, area_iter) {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    if (ed::sharit::frame_area_covered(area_iter, xy)) {
+      continue; /* SHARiT Classic Touch: under the floating dock. */
+    }
+#endif
     if (xy[0] > (area_iter->totrct.xmin + BORDERPADDING) &&
         xy[0] < (area_iter->totrct.xmax - BORDERPADDING))
     {
@@ -1092,6 +1110,20 @@ void ED_screen_set_active_region(bContext *C, wmWindow *win, const int xy[2])
       }
     }
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Within the wide touch band of an editor edge: the edge takes the touch, not the editor
+   * (#screen_geom_find_active_scredge). */
+  if (area && screen_geom_find_active_scredge(win, screen, xy[0], xy[1])) {
+    area = nullptr;
+  }
+  /* Classic, a finger: the whole 22 pt touch zone of an edge, over buttons too (a finger drag
+   * there moves the edge; a tap still reaches the button under it, see #area_move_init). */
+  if (area && WM_ios_touch_ux() && WM_ios_touch_last_is_finger() &&
+      ED_screen_ios_finger_edge(win, screen, xy[0], xy[1]))
+  {
+    area = nullptr;
+  }
+#endif
   if (area) {
     /* Make overlap active when mouse over. */
     for (ARegion &region : area->regionbase) {
@@ -1281,7 +1313,13 @@ static int screen_global_header_size()
 
 static void screen_global_topbar_area_refresh(wmWindow *win, bScreen *screen)
 {
-  const short size = screen_global_header_size();
+  short size = screen_global_header_size();
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Classic on iOS: taller, room for SHARiT's app menu button (see #region_rect_recursive). */
+  if (WM_ios_touch_ux()) {
+    size = short(ceilf(ED_area_headersize() * ED_IOS_TOPBAR_SCALE / UI_SCALE_FAC));
+  }
+#endif
   rcti rect;
 
   /* Use content rect to account for CSD, converted to inclusive bounds for area geometry. */

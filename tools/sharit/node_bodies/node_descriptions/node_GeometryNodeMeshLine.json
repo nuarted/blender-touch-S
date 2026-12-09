@@ -1,0 +1,23 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_line.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeMeshLine_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "mode",
+          "text": "-"
+        },
+        {
+          "prop": "count_mode",
+          "text": "-",
+          "when": "mode == 'END_POINTS'"
+        }
+      ]
+    }
+  ]
+}

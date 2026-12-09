@@ -37,6 +37,10 @@ bool BLI_timer_unregister(uintptr_t uuid);
 /** Execute all registered functions that are due. */
 void BLI_timer_execute();
 
+/** SHARiT: when the next registered function is due (`BLI_time_now_seconds`'s clock); `DBL_MAX`
+ * with none. For a main loop that stops while idle (iOS). */
+double BLI_timer_next_due();
+
 void BLI_timer_free();
 
 /* This function is to be called next to BKE_CB_EVT_LOAD_PRE, to make sure the module

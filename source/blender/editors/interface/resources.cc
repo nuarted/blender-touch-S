@@ -21,6 +21,7 @@
 #include "BLI_string_utf8.hh"
 #include "BLI_utildefines.hh"
 
+#include "BKE_blendfile.hh"
 #include "BKE_addon.h"
 #include "BKE_appdir.hh"
 
@@ -33,6 +34,11 @@
 #include "UI_interface_icons.hh"
 
 #include "GPU_framebuffer.hh"
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "WM_api.hh"
+#endif
+
 #include "interface_intern.hh"
 
 namespace blender::ui {
@@ -216,15 +222,53 @@ const uchar *get_color_ptr(const bTheme *btheme, int spacetype, int colorid)
           if (!ED_region_is_overlap(spacetype, g_theme_state.regionid)) {
             back[3] = 255;
           }
+#ifdef WITH_APPLE_CROSSPLATFORM
+          /* Native iOS interface: SBrush's dark grey Properties and Outliner. */
+          if (ELEM(spacetype, SPACE_PROPERTIES, SPACE_OUTLINER) &&
+              U.interface_style.style == USER_INTERFACE_STYLE_NATIVE_IOS &&
+              ELEM(g_theme_state.regionid, RGN_TYPE_WINDOW, RGN_TYPE_PREVIEW))
+          {
+            back[0] = back[1] = back[2] = 33;
+          }
+          /* Native iOS interface: the 3D Viewport background from its settings sheet. */
+          if (spacetype == SPACE_VIEW3D &&
+              ELEM(g_theme_state.regionid, RGN_TYPE_WINDOW, RGN_TYPE_PREVIEW))
+          {
+            int type;
+            uchar secondary[3];
+            if (WM_ios_viewport_background(&type, back, secondary)) {
+              back[3] = 255;
+            }
+          }
+#endif
           cp = back;
           break;
         case TH_BACK_GRAD:
           cp = ts->back_grad;
+#ifdef WITH_APPLE_CROSSPLATFORM
+          if (spacetype == SPACE_VIEW3D) {
+            static uchar ios_grad[4] = {0, 0, 0, 255};
+            int type;
+            uchar primary[3];
+            if (WM_ios_viewport_background(&type, primary, ios_grad)) {
+              cp = ios_grad;
+            }
+          }
+#endif
           break;
 
         case TH_BACKGROUND_TYPE:
           cp = &setting;
           setting = ts->background_type;
+#ifdef WITH_APPLE_CROSSPLATFORM
+          if (spacetype == SPACE_VIEW3D) {
+            int type;
+            uchar primary[3], secondary[3];
+            if (WM_ios_viewport_background(&type, primary, secondary)) {
+              setting = uchar(type);
+            }
+          }
+#endif
           break;
         case TH_TEXT:
           if (ELEM(g_theme_state.regionid, RGN_TYPE_UI, RGN_TYPE_TOOLS) ||
@@ -257,6 +301,15 @@ const uchar *get_color_ptr(const bTheme *btheme, int spacetype, int colorid)
           break;
         case TH_PANEL_BACK:
           cp = btheme->tui.panel_back;
+#ifdef WITH_APPLE_CROSSPLATFORM
+          /* Native iOS interface: SBrush's dark grey panels. */
+          if (U.interface_style.style == USER_INTERFACE_STYLE_NATIVE_IOS) {
+            static uchar ios_panel_back[4];
+            ios_panel_back[0] = ios_panel_back[1] = ios_panel_back[2] = 33;
+            ios_panel_back[3] = btheme->tui.panel_back[3];
+            cp = ios_panel_back;
+          }
+#endif
           break;
         case TH_PANEL_SUB_BACK:
           cp = btheme->tui.panel_sub_back;
@@ -1116,6 +1169,9 @@ void init_default()
   const int active_theme_area = btheme->active_theme_area;
   MEMCPY_STRUCT_AFTER(btheme, &U_theme_default, name);
   btheme->active_theme_area = active_theme_area;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  BKE_theme_ios_liquid_glass(btheme);
+#endif
 }
 
 void theme_set(int spacetype, int regionid)

@@ -53,6 +53,42 @@ void eval_init_displacement(Subdiv *subdiv);
 /* Evaluate point at a limit surface, with optional derivatives and normal. */
 
 float3 eval_limit_point(Subdiv *subdiv, int ptex_face_index, float u, float v);
+
+/** A point on the limit surface: a ptex face and a location in it (as #OpenSubdiv_PatchCoord). */
+struct PatchPoint {
+  int ptex_face;
+  float u, v;
+};
+
+/**
+ * #eval_limit_point_and_derivatives for many points at once: on the GPU for large batches where
+ * possible (iOS: OpenSubdiv's Metal evaluator), otherwise on the CPU in parallel. With
+ * `nudge_degenerate`, points whose derivatives are degenerate are evaluated again slightly inside
+ * the face, as #eval_limit_point_and_derivatives does (#eval_limit_point doesn't).
+ */
+void eval_limit_points_and_derivatives(Subdiv *subdiv,
+                                       Span<PatchPoint> points,
+                                       bool nudge_degenerate,
+                                       MutableSpan<float3> r_P,
+                                       MutableSpan<float3> r_dPdu,
+                                       MutableSpan<float3> r_dPdv);
+/**
+ * The limit positions of `points`, each exactly the value #eval_limit_points_and_derivatives gives
+ * it in a batch of `batch_points` points (each point is evaluated on its own: the batch's size
+ * only picks the GPU or the CPU), without derivatives where that gives the same positions (the
+ * CPU). No nudging of degenerate points.
+ */
+void eval_limit_points_as_batch(Subdiv *subdiv,
+                                Span<PatchPoint> points,
+                                int64_t batch_points,
+                                MutableSpan<float3> r_P);
+/**
+ * A number that changes whenever the subdivision's limit surface may change (its evaluator's
+ * control points are set or refined), unique across evaluators; 0 without an evaluator.
+ */
+uint64_t eval_data_generation(const Subdiv *subdiv);
+/** Points a batch for #eval_limit_points_and_derivatives should hold (memory vs. GPU calls). */
+constexpr int64_t EVAL_BATCH_POINTS = 1 << 18;
 void eval_limit_point_and_derivatives(Subdiv *subdiv,
                                       int ptex_face_index,
                                       float u,

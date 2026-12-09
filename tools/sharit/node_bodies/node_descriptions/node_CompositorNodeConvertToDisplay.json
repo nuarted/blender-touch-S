@@ -1,0 +1,24 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_convert_to_display.cc",
+  "sections": [
+    {
+      "id": "CompositorNodeConvertToDisplay_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "display_settings.display_device"
+        },
+        {
+          "prop": "view_settings.view_transform"
+        },
+        {
+          "prop": "view_settings.look",
+          "text": "Look"
+        }
+      ]
+    }
+  ]
+}

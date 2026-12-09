@@ -138,6 +138,16 @@ UserDef *BKE_blendfile_userdef_read_from_memory(const void *file_buf,
                                                 ReportList *reports);
 UserDef *BKE_blendfile_userdef_from_defaults();
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+struct bTheme;
+/**
+ * SHARiT: Apple's dark-mode colors and Liquid Glass shapes for Blender's own interface (Classic).
+ * The factory theme on iOS; applied once to existing preferences too. Leaves the 3D Viewport,
+ * animation and node colors as Blender's.
+ */
+void BKE_theme_ios_liquid_glass(bTheme *btheme);
+#endif
+
 /**
  * Only write the #UserDef in a `.blend`.
  * \return success.

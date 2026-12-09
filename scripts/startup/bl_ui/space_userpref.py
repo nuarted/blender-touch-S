@@ -141,7 +141,7 @@ class USERPREF_MT_save_load(Menu):
         app_template = prefs.app_template
         if app_template:
             display_name = bpy.path.display_name(iface_(app_template))
-            layout.operator("wm.read_factory_userpref", text="Load Factory Blender Preferences")
+            layout.operator("wm.read_factory_userpref", text="Load Factory -=S=- Preferences")
             props = layout.operator(
                 "wm.read_factory_userpref",
                 text=iface_("Load Factory {:s} Preferences").format(display_name),
@@ -218,6 +218,24 @@ class InterfacePanel:
     bl_space_type = 'PREFERENCES'
     bl_region_type = 'WINDOW'
     bl_context = "interface"
+
+
+class USERPREF_PT_interface_style(InterfacePanel, CenterAlignMixIn, Panel):
+    bl_label = "Interface Style"
+
+    @classmethod
+    def poll(cls, _context):
+        # Only builds with the native iOS interface (written in C++, see `wm_ios_native_ui.cc`).
+        import _bpy
+        return hasattr(_bpy, "_gamepad_state")
+
+    def draw_centered(self, context, layout):
+        view = context.preferences.view
+        layout.row().prop(view, "interface_style", expand=True)
+        if view.interface_style == 'NATIVE_IOS':
+            col = layout.column(align=True)
+            col.label(text="Native iPadOS controls are shown over the 3D Viewport.", icon='INFO')
+            col.label(text="Switch back from the gear menu in the native top bar.")
 
 
 class USERPREF_PT_interface_display(InterfacePanel, CenterAlignMixIn, Panel):
@@ -927,7 +945,9 @@ class USERPREF_PT_system_display_graphics(SystemPanel, CenterAlignMixIn, Panel):
     @classmethod
     def poll(cls, _context):
         import platform
-        return platform.system() != "Darwin"
+        # is_apple_device = (platform.system() == 'Darwin') or (platform.system() == 'iOS') or (platform.system() == 'iPadOS')
+        # return !is_apple_device
+        return platform.system() != 'Darwin'
 
     def draw_centered(self, context, layout):
         prefs = context.preferences
@@ -943,7 +963,7 @@ class USERPREF_PT_system_display_graphics(SystemPanel, CenterAlignMixIn, Panel):
             col.prop(system, "gpu_preferred_device")
 
         if system.gpu_backend != gpu.platform.backend_type_get():
-            layout.label(text="A restart of Blender is required", icon='STATUS_INFO')
+            layout.label(text="A restart is required", icon='STATUS_INFO')
 
         if system.gpu_backend == 'VULKAN':
             if sys.platform == "win32" and gpu.platform.device_type_get() == 'QUALCOMM':
@@ -1067,7 +1087,7 @@ class USERPREF_PT_system_memory(SystemPanel, CenterAlignMixIn, Panel):
         col.prop(system, "vbo_time_out", text="VBO Time Out")
         col.prop(system, "vbo_collection_rate", text="Garbage Collection Rate")
 
-        if sys.platform != "darwin":
+        if sys.platform != "darwin" and sys.platform != "ios":
             layout.separator()
             col = layout.column(align=True)
             col.active = system.gpu_backend != 'VULKAN'
@@ -2355,6 +2375,140 @@ class USERPREF_PT_navigation_fly_walk_gravity(NavigationPanel, CenterAlignMixIn,
         col.prop(walk, "jump_height")
 
 
+# SHARiT: the Joy-Con's battery level is read only while the Gamepad panel shows, since reading
+# it pauses the controller's input for a moment (`GHOST_Switch2ControllerIOS.mm`).
+_gamepad_battery = {"on": False, "seen": None}
+
+
+def _gamepad_battery_timer():
+    """While the Gamepad panel shows, each second: the driver told the battery is wanted (a lease
+    it keeps 3 s), and the panel drawn again when the reading changed. When it no longer shows
+    (another section, Preferences closed, the style switched): told so at once, and the timer
+    ends."""
+    import bpy
+    import _bpy
+    context = bpy.context
+    if not USERPREF_PT_navigation_gamepad.shown(context):
+        _bpy._gamepad_battery_wanted(False)
+        _gamepad_battery["on"] = False
+        _gamepad_battery["seen"] = None
+        return None
+    _bpy._gamepad_battery_wanted(True)
+    pad = _bpy._gamepad_state()
+    seen = (pad.get("connected"), pad.get("power_info", -1), pad.get("battery_lost", False))
+    if seen != _gamepad_battery["seen"]:
+        _gamepad_battery["seen"] = seen
+        for window in context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == 'PREFERENCES':
+                    area.tag_redraw()
+    return 1.0
+
+
+def _gamepad_battery_timer_ensure():
+    import bpy
+    import _bpy
+    if not hasattr(_bpy, "_gamepad_battery_wanted"):
+        return
+    if _gamepad_battery["on"] and bpy.app.timers.is_registered(_gamepad_battery_timer):
+        return
+    _gamepad_battery["on"] = True
+    _bpy._gamepad_battery_wanted(True)
+    bpy.app.timers.register(_gamepad_battery_timer, first_interval=0.5)
+
+
+class USERPREF_PT_navigation_gamepad(NavigationPanel, CenterAlignMixIn, Panel):
+    bl_label = "Gamepad"
+
+    @classmethod
+    def poll(cls, _context):
+        # Only builds that can read a game controller (iOS).
+        import _bpy
+        return hasattr(_bpy, "_gamepad_state")
+
+    def draw_header(self, context):
+        gamepad = context.preferences.inputs.gamepad_navigation
+        self.layout.prop(gamepad, "use_gamepad", text="")
+
+    @staticmethod
+    def battery_text(pad):
+        """SHARiT: the battery line, from ``_bpy._gamepad_state()``, or None while no level was
+        read. The Joy-Con's own level (0-9, its "Power Info" byte, bits 2-5) as a percent
+        rounded to 10 and said with "About"; bit 1 charging, bit 0 on external power. Read only
+        while this panel shows (reading it pauses the controller's input for a moment:
+        `GHOST_Switch2ControllerIOS.mm`)."""
+        if pad.get("battery_lost"):
+            # Its input did not come back after a reading: never a silent dead controller.
+            return "Battery: Reconnect the controller"
+        power = pad.get("power_info", -1)
+        if power < 0:
+            return None
+        level = (power >> 2) & 0x0F
+        if level > 9:
+            return None
+        percent = int(round(level * 10.0 / 9.0)) * 10
+        text = "About {:d}%".format(percent)
+        if power & 0x02:
+            text += " \u00b7 Charging"
+        elif power & 0x01:
+            text += " \u00b7 Charged" if level == 9 else " \u00b7 Plugged In, Not Charging"
+        elif percent <= 20:
+            text += " \u00b7 Low"
+        return "Battery: " + text
+
+    @staticmethod
+    def shown(context):
+        """Whether a Preferences editor shows the Navigation section now (this panel)."""
+        if context.preferences.active_section != 'NAVIGATION':
+            return False
+        return any(area.type == 'PREFERENCES'
+                   for window in context.window_manager.windows
+                   for area in window.screen.areas)
+
+    def draw_centered(self, context, layout):
+        import _bpy
+        gamepad = context.preferences.inputs.gamepad_navigation
+
+        # Gamepad navigation runs natively (`wm_ios_native_ui.cc`): only the connection is shown.
+        pad = _bpy._gamepad_state()
+        _gamepad_battery_timer_ensure()
+        if pad.get("connected"):
+            col = layout.column(align=True)
+            col.label(text="Connected: {:s}".format(pad.get("name", "Controller")), icon='CHECKMARK')
+            # SHARiT: the battery of the Joy-Con SHARiT is connected to, read while this panel
+            # shows (`_gamepad_battery_timer`). Words, never only an icon or colour.
+            battery = self.battery_text(pad)
+            if battery:
+                col.label(text=battery, icon='BLANK1')
+        else:
+            layout.label(text="No controller connected", icon='INFO')
+
+        layout.active = gamepad.use_gamepad
+
+        col = layout.column(align=True)
+        col.prop(gamepad, "orbit_speed")
+        col.prop(gamepad, "deadzone")
+
+        col = layout.column(heading="Orbit")
+        col.prop(gamepad, "use_orbit_selection", text="Around Selection")
+        col.prop(gamepad, "invert_x")
+        col.prop(gamepad, "invert_y")
+
+        col = layout.column(align=True)
+        col.label(text="Left Stick: Orbit")
+        col.label(text="Select (-): Frame Selected")
+        col.label(text="D-Pad Up: Shift (Smooth)")
+        col.label(text="D-Pad Right: Ctrl (Invert)")
+        col.label(text="D-Pad Down: Alt")
+        if context.preferences.view.interface_style == 'NATIVE_IOS':
+            col.label(text="D-Pad Left: Quick Menu (hold: the mode's pie)")
+        if context.preferences.view.interface_style == 'NATIVE_IOS':
+            col.label(text="Hold L1 / L2 / both + left stick: Size / Falloff / Strength")
+            col.label(text="Stick Click: open the Sculpt Pie, then pick")
+            col.label(text="Sculpt Pie: Left Stick points, Bottom Button picks, Right Button back")
+            col.label(text="Sculpt Pie: L1 / L2 next / previous palette")
+
+
 # Special case, this is only exposed as a popover.
 class USERPREF_PT_ndof_settings(Panel):
     bl_label = "3D Mouse Settings"
@@ -3286,6 +3440,49 @@ class USERPREF_PT_experimental_tweaks(ExperimentalPanel, Panel):
 """
 
 # -----------------------------------------------------------------------------
+# Donate Panel (SHARiT)
+
+def _sharit_support_label():
+    """What supporting -=S=- is called ("Buy Me Coffee"): the Preferences section's own name
+    (`rna_userdef.cc`, from `BLI_sharit_support.hh`)."""
+    items = bpy.types.Preferences.bl_rna.properties["active_section"].enum_items
+    return items["DONATE"].name if "DONATE" in items else "Buy Me Coffee"
+
+
+class USERPREF_PT_donate(CenterAlignMixIn, Panel):
+    bl_space_type = 'PREFERENCES'
+    bl_region_type = 'WINDOW'
+    bl_context = "donate"
+    bl_label = "Support -=S=-"
+
+    def draw_centered(self, _context, layout):
+        # The link lives in one place (`bl_operators.wm`), read at each draw.
+        from bl_operators.wm import SHARIT_DONATE_URL
+
+        layout.label(text="-=S=- is free and open source. If it helps your work, you can support its development.")
+        row = layout.row()
+        # A page in Safari (wm.url_open); greyed out while there is no link yet.
+        row.enabled = bool(SHARIT_DONATE_URL)
+        # -=S=- (the user, 12-07): "Buy Me Coffee", not "Donate"; the words live in one place
+        # (`BLI_sharit_support.hh`), read here from the section's own name.
+        label = _sharit_support_label()
+        row.operator("wm.url_open", text=label, icon='FUND').url = SHARIT_DONATE_URL
+        # Apple Pay, a second way: only in a build with it (WITH_SHARIT_APPLE_PAY), its merchant ID
+        # and server set, on a device that can pay (the operator's poll). It opens SHARiT's sheet,
+        # where Apple's own Tip button is; this row names it in words only.
+        if self._apple_pay_ready():
+            layout.operator("sharit.donate_apple_pay", text=label + " with Apple Pay\u2026")
+
+    @staticmethod
+    def _apple_pay_ready():
+        try:
+            return bpy.ops.sharit.donate_apple_pay.poll()
+        except (AttributeError, KeyError, RuntimeError):
+            # (A build without Apple Pay has no such operator.)
+            return False
+
+
+# -----------------------------------------------------------------------------
 # Class Registration
 
 # Order of registration defines order in UI,
@@ -3300,6 +3497,7 @@ classes = (
     USERPREF_MT_view,
     USERPREF_MT_save_load,
 
+    USERPREF_PT_interface_style,
     USERPREF_PT_interface_display,
     USERPREF_PT_interface_editors,
     USERPREF_PT_interface_temporary_windows,
@@ -3380,6 +3578,7 @@ classes = (
     USERPREF_PT_navigation_fly_walk,
     USERPREF_PT_navigation_fly_walk_navigation,
     USERPREF_PT_navigation_fly_walk_gravity,
+    USERPREF_PT_navigation_gamepad,
 
     USERPREF_PT_keymap,
 
@@ -3406,6 +3605,8 @@ classes = (
     # USERPREF_PT_experimental_tweaks,
 
     USERPREF_PT_developer_tools,
+
+    USERPREF_PT_donate,
 
     # UI lists
     USERPREF_UL_extension_repos,

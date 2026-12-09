@@ -51,9 +51,29 @@ int BLF_set_default()
   return global_font_default;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+static BLFDrawDefaultCapture blf_draw_default_capture = nullptr;
+
+void BLF_draw_default_capture_set(BLFDrawDefaultCapture fn)
+{
+  /* (Set only while none is: a capture left set would swallow every later default draw.) */
+  BLI_assert(fn == nullptr || blf_draw_default_capture == nullptr);
+  blf_draw_default_capture = fn;
+}
+#endif
+
 void BLF_draw_default(
     const float x, const float y, const float z, const char *str, const size_t str_len)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (Touch): the text read for a native readout, not drawn. */
+  if (blf_draw_default_capture) {
+    unsigned char rgba[4];
+    BLF_color_get(global_font_default, rgba);
+    blf_draw_default_capture(x, y, str, str_len, rgba);
+    return;
+  }
+#endif
   ASSERT_DEFAULT_SET;
   BLF_size(global_font_default, global_font_size * UI_SCALE_FAC);
   BLF_position(global_font_default, x, y, z);

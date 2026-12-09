@@ -19,11 +19,16 @@
 #include "DNA_screen_types.h"
 #include "DNA_windowmanager_types.h"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_frame.hh"
+#endif
 #include "ED_screen.hh"
 
 #include "MEM_guardedalloc.h"
 
 #include "WM_api.hh"
+
+#include "UI_interface_c.hh"
 
 #include "screen_intern.hh"
 
@@ -174,6 +179,104 @@ bool ED_screen_edge_snap_for_touch(wmWindow *win, int xy[2])
   }
   return true;
 }
+#ifdef WITH_APPLE_CROSSPLATFORM
+bool screen_geom_ios_point_on_button(const wmWindow *win,
+                                     const bScreen *screen,
+                                     const int mx,
+                                     const int my)
+{
+  const int xy[2] = {mx, my};
+  rcti point;
+  BLI_rcti_init(&point, mx, mx, my, my);
+  ED_screen_areas_iter (win, screen, area) {
+    for (ARegion &region : area->regionbase) {
+      if (!region.runtime->visible || !ED_region_contains_xy(&region, xy)) {
+        continue;
+      }
+      if (ui::region_but_find_rect_over(&region, &point) != nullptr) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+#endif
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+ScrEdge *ED_screen_ios_finger_edge(const wmWindow *win,
+                                   const bScreen *screen,
+                                   const int x,
+                                   const int y)
+{
+  return ED_screen_ios_finger_edge_ex(win, screen, x, y, 0);
+}
+
+ScrEdge *ED_screen_ios_finger_edge_ex(const wmWindow *win,
+                                      const bScreen *screen,
+                                      const int x,
+                                      const int y,
+                                      const int drag_axis)
+{
+  if ((U.app_flag & USER_APP_LOCK_EDGE_RESIZE) || win == nullptr || screen == nullptr) {
+    return nullptr;
+  }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT Classic Touch: the frame shows no editor edges (the saved layout's edges are hidden
+   * under the full-window 3D view), so no finger edge zone either: hand test 3, a one-finger
+   * orbit over a hidden edge became a tool drag. */
+  if (ed::sharit::frame_active()) {
+    return nullptr;
+  }
+#endif
+  rcti bounds;
+  WM_window_screen_rect_calc(win, &bounds);
+  const float pad = 0.5f * WM_ios_touch_target_px();
+  ScrEdge *best = nullptr;
+  float best_dist = pad + 1.0f;
+  /* The nearest edge the drag can move (a vertical drag moves a horizontal edge). */
+  ScrEdge *best_axis = nullptr;
+  float best_axis_dist = pad + 1.0f;
+  for (ScrEdge &se : const_cast<bScreen *>(screen)->edgebase) {
+    const bool horizontal = screen_geom_edge_is_horizontal(&se);
+    float dist;
+    if (horizontal) {
+      /* Edges on the window's border can't be moved. */
+      if (se.v1->vec.y <= bounds.ymin || se.v1->vec.y >= bounds.ymax - 1) {
+        continue;
+      }
+      const int lo = std::min(se.v1->vec.x, se.v2->vec.x);
+      const int hi = std::max(se.v1->vec.x, se.v2->vec.x);
+      if (x < lo || x > hi) {
+        continue;
+      }
+      dist = fabsf(float(y - se.v1->vec.y));
+    }
+    else {
+      if (se.v1->vec.x <= bounds.xmin || se.v1->vec.x >= bounds.xmax - 1) {
+        continue;
+      }
+      const int lo = std::min(se.v1->vec.y, se.v2->vec.y);
+      const int hi = std::max(se.v1->vec.y, se.v2->vec.y);
+      if (y < lo || y > hi) {
+        continue;
+      }
+      dist = fabsf(float(x - se.v1->vec.x));
+    }
+    /* The nearest edge wins (where three editors meet, the one the finger is closest to). */
+    if (dist <= pad && dist < best_dist) {
+      best_dist = dist;
+      best = &se;
+    }
+    if (dist <= pad && dist < best_axis_dist && drag_axis != 0 &&
+        horizontal == (drag_axis == 1))
+    {
+      best_axis_dist = dist;
+      best_axis = &se;
+    }
+  }
+  return best_axis ? best_axis : best;
+}
+#endif
 
 ScrEdge *screen_geom_find_active_scredge(const wmWindow *win,
                                          const bScreen *screen,
@@ -183,6 +286,11 @@ ScrEdge *screen_geom_find_active_scredge(const wmWindow *win,
   if (U.app_flag & USER_APP_LOCK_EDGE_RESIZE) {
     return nullptr;
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (ed::sharit::frame_active()) {
+    return nullptr; /* SHARiT Classic Touch: edges of hidden editors are not grabbed. */
+  }
+#endif
 
   /* Use layout size (screen excluding global areas) for screen-layout area edges */
   rcti screen_rect;
@@ -197,6 +305,15 @@ ScrEdge *screen_geom_find_active_scredge(const wmWindow *win,
     se = screen_geom_area_map_find_active_scredge(
         &win->global_areas, &win_rect, mx, my, int(BORDERPADDING_GLOBAL));
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Touch and Apple Pencil: the edge between editors is a few points wide, far below the 44 pt
+   * Apple asks of touch targets. Take a much wider band around it, unless a button is under the
+   * touch (a Properties tab or tool next to the edge still gets its tap). */
+  if (!se && !screen_geom_ios_point_on_button(win, screen, mx, my)) {
+    se = screen_geom_area_map_find_active_scredge(
+        AREAMAP_FROM_SCREEN(screen), &screen_rect, mx, my, BORDERPADDING_TOUCH);
+  }
+#endif
   return se;
 }
 

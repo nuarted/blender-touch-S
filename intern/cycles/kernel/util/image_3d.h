@@ -125,7 +125,7 @@ ccl_device OutT kernel_image_interp_tricubic_nanovdb(ccl_private Acc &acc, const
 
   const float3 floor_P = floor(P);
   const float3 t = P - floor_P;
-  const int3 index = make_int3(floor_P);
+  const int3 index = make_int3(floor_P) - make_int3(1);
 
   const int xc[4] = {index.x - 1, index.x, index.x + 1, index.x + 2};
   const int yc[4] = {index.y - 1, index.y, index.y + 1, index.y + 2};

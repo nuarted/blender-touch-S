@@ -849,6 +849,10 @@ if(WITH_BLENDER)
       shading_texture
       shading_wire
       shapekey_data
+      # -=S=-: the S mark in its own orange (DEF_ICON_COLOR).
+      sharit_mark
+      # -=S=- (editors, 12-06): Touch's Tools button, the user's toolbox (a template, tinted).
+      sharit_toolbox
       sharpcurve
       shortdisplay
       small_caps

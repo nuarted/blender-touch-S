@@ -90,11 +90,12 @@ bool use_level_offset(uint grid_flag)
   return !flag_test(grid_flag, GRID_SIMA | GRID_ALIGNED);
 }
 
-void main()
+/* One end of a line (`main` below: a line vertex; SHARiT's smooth variant: both ends of a quad). */
+void grid_line_vertex(uint vertex_id)
 {
   gl_Position = float4(NAN_FLT); /* Discard by default. */
-  LineData line = flag_test(grid_flag, SHOW_GRID) ? decode_grid_data(gl_VertexID) :
-                                                    decode_axis_data(gl_VertexID);
+  LineData line = flag_test(grid_flag, SHOW_GRID) ? decode_grid_data(vertex_id) :
+                                                    decode_axis_data(vertex_id);
 
   /* Compute the actual level of a line, offset by -1 to force a sub-level in the 3D viewport. */
   int level = int(grid_buf.level) + int(line.level) - (use_level_offset(grid_flag) ? 1 : 0);
@@ -230,3 +231,67 @@ void main()
   /* Stage output for viewport anti-aliasing/alpha dithering. */
   edge_start = edge_pos = screen_position(gl_Position);
 }
+
+#ifndef GRID_SMOOTH
+void main()
+{
+  grid_line_vertex(uint(gl_VertexID));
+}
+#else
+/* SHARiT sculpt renderer frames: six vertices per line, a quad around it wide enough for the
+ * coverage falloff of the line buffers' resolve (`overlay_antialiasing.bsl.hh`), whose distance to
+ * the line goes to the fragment stage in pixels. */
+void main()
+{
+  const uint quad = uint(gl_VertexID) / 6u;
+  const uint corner = uint(gl_VertexID) % 6u;
+  /* Corners (end, side): (0, -) (1, -) (0, +), then (0, +) (1, -) (1, +). */
+  const uint end = (corner == 1u || corner == 4u || corner == 5u) ? 1u : 0u;
+  const float side = (corner == 2u || corner == 3u || corner == 5u) ? 1.0f : -1.0f;
+
+  grid_line_vertex(quad * 2u + (1u - end));
+  float4 other = gl_Position;
+  const float3 other_pos = vertex_out.pos;
+  const float2 other_coord = vertex_out.coord;
+  grid_line_vertex(quad * 2u + end);
+  if (any(isnan(other)) || any(isnan(gl_Position))) {
+    gl_Position = float4(NAN_FLT);
+    return;
+  }
+
+  /* Clip the line to the near plane (a line primitive is clipped by the hardware). */
+  const float d_this = gl_Position.z + gl_Position.w;
+  const float d_other = other.z + other.w;
+  if (d_this < 0.0f && d_other < 0.0f) {
+    gl_Position = float4(NAN_FLT);
+    return;
+  }
+  if (d_this < 0.0f) {
+    const float t = d_this / (d_this - d_other);
+    gl_Position = mix(gl_Position, other, t);
+    vertex_out.pos = mix(vertex_out.pos, other_pos, t);
+    vertex_out.coord = mix(vertex_out.coord, other_coord, t);
+  }
+  else if (d_other < 0.0f) {
+    other = mix(other, gl_Position, d_other / (d_other - d_this));
+  }
+
+  const float2 screen_this = screen_position(gl_Position);
+  const float2 screen_other = screen_position(other);
+  /* From the line's first end to its second, the same for all six corners. */
+  float2 dir = (end == 0u) ? screen_other - screen_this : screen_this - screen_other;
+  const float len = length(dir);
+  dir = (len > 1e-6f) ? dir / len : float2(1.0f, 0.0f);
+  const float2 perp = float2(-dir.y, dir.x);
+
+  const float kernel_size = theme.sizes.pixel * 0.5f - 0.5f;
+  const float half_width = kernel_size + LINE_SMOOTH_END + 0.5f;
+  gl_Position.xy += perp * (side * half_width * 2.0f) / uniform_buf.size_viewport *
+                    gl_Position.w;
+  line_dist = side * half_width;
+
+  /* The dash pattern's distance along the line, from its first end. */
+  edge_start = (end == 0u) ? screen_this : screen_other;
+  edge_pos = screen_this;
+}
+#endif

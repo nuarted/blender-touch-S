@@ -233,6 +233,12 @@ class Empties : Overlay {
     manager.submit(ps_, view);
   }
 
+  /** Something to draw by #draw_background_images. */
+  bool has_background_images() const
+  {
+    return enabled_ && !images_back_ps_.is_empty();
+  }
+
   void draw_background_images(Framebuffer &framebuffer, Manager &manager, View &view)
   {
     if (!enabled_) {

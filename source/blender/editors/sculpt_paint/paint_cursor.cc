@@ -1018,6 +1018,20 @@ static bool paint_cursor_context_init(bContext *C,
   }
   pcontext.outline_alpha = pcontext.brush->add_col[3];
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Native iOS interface: a red brush cursor (an inverted stroke keeps the brush's own
+   * subtract color). */
+  if (sharit_cursor_look(pcontext) &&
+      !((pcontext.brush->flag & BRUSH_DIR_IN) &&
+        bke::brush::supports_secondary_cursor_color(*pcontext.brush)))
+  {
+    WMIOSSculptLook look;
+    WM_ios_sculpt_look(&look);
+    pcontext.outline_col = float3(look.ring_color);
+    pcontext.outline_alpha = look.ring_opacity;
+  }
+#endif
+
   Object *active_object = pcontext.vc.obact;
   pcontext.ss = active_object ? active_object->runtime->sculpt_session : nullptr;
 
@@ -1307,5 +1321,34 @@ void ED_paint_cursor_start(Paint *paint, bool (*poll)(bContext *C))
     bke::paint::invalidate_overlay_all(*paint);
   }
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+bool ED_paint_draw_alpha_overlay_region(bContext *C, const float region_px[2])
+{
+  /* SHARiT's native Image Editor canvas (Touch): the brush's texture, mask-texture and stencil
+   * overlays and the cursor overlay, exactly as #paint_draw_cursor draws them, for a pointer at
+   * \a region_px, with the GPU matrix in region pixels (the paint cursor itself is drawn by the
+   * window manager under the canvas, so it isn't seen there). Draws nothing else. */
+  using namespace ed::sculpt_paint;
+  ARegion *region = CTX_wm_region(C);
+  if (region == nullptr) {
+    return false;
+  }
+  const int2 xy = {int(region_px[0]) + region->winrct.xmin,
+                   int(region_px[1]) + region->winrct.ymin};
+  PaintCursorContext pcontext;
+  if (!paint_cursor_context_init(C, xy, float2(0.0f), pcontext) ||
+      !paint_cursor_is_brush_cursor_enabled(pcontext))
+  {
+    return false;
+  }
+  /* #paint_draw_alpha_overlay works in window pixels and translates to the region itself. */
+  GPU_matrix_push();
+  GPU_matrix_translate_2f(-float(region->winrct.xmin), -float(region->winrct.ymin));
+  paint_cursor_check_and_draw_alpha_overlays(pcontext);
+  GPU_matrix_pop();
+  return pcontext.alpha_overlay_drawn;
+}
+#endif
 
 }  // namespace blender

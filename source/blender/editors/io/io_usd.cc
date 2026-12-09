@@ -77,6 +77,23 @@ const EnumPropertyItem rna_enum_usd_mtl_name_collision_mode_items[] = {
     {0, nullptr, 0, nullptr, nullptr},
 };
 
+const EnumPropertyItem rna_enum_usd_instances_mode_items[] = {
+    {int(InstancesMode::Automatic),
+     "AUTOMATIC",
+     0,
+     "Automatic",
+     "Many instances of one prototype (at least 1,000 under one parent, none animated or "
+     "changed) as point-instanced geometry, the rest as objects"},
+    {int(InstancesMode::Objects), "OBJECTS", 0, "Objects", "Each instance as its own object"},
+    {int(InstancesMode::Points),
+     "POINTS",
+     0,
+     "Points",
+     "Instances of one prototype under one parent as point-instanced geometry (one object), "
+     "unless animated or changed; Make USD Instances Real brings them back as objects"},
+    {0, nullptr, 0, nullptr, nullptr},
+};
+
 const EnumPropertyItem rna_enum_usd_property_import_mode_items[] = {
     {int(PropertyImportMode::None), "NONE", 0, "None", "Do not import USD custom attributes"},
     {int(PropertyImportMode::User),
@@ -947,6 +964,7 @@ static wmOperatorStatus wm_usd_import_exec(bContext *C, wmOperator *op)
 
   params.create_collection = RNA_boolean_get(op->ptr, "create_collection");
   params.support_scene_instancing = RNA_boolean_get(op->ptr, "support_scene_instancing");
+  params.instances_mode = InstancesMode(RNA_enum_get(op->ptr, "instances_mode"));
 
   params.import_shapes = RNA_boolean_get(op->ptr, "import_shapes");
   params.import_skeletons = RNA_boolean_get(op->ptr, "import_skeletons");
@@ -1096,6 +1114,9 @@ static void wm_usd_import_draw(bContext *C, wmOperator *op)
   {
     ui::Layout &col = panel->column(false);
     col.prop(ptr, "support_scene_instancing", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    ui::Layout &sub = col.row(false);
+    sub.active_set(RNA_boolean_get(ptr, "support_scene_instancing"));
+    sub.prop(ptr, "instances_mode", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   }
 }
 
@@ -1164,6 +1185,15 @@ void WM_OT_usd_import(wmOperatorType *ot)
                   true,
                   "Scene Instancing",
                   "Import USD scene graph instances as collection instances");
+
+  /* -=S=- (U6): the default is one constant, #USD_INSTANCES_DEFAULT. */
+  RNA_def_enum(ot->srna,
+               "instances_mode",
+               rna_enum_usd_instances_mode_items,
+               int(USD_INSTANCES_DEFAULT),
+               "Instances",
+               "How scene graph instances come in: as objects, or many of one prototype as "
+               "point-instanced geometry (far less memory)");
 
   RNA_def_boolean(ot->srna,
                   "import_visible_only",

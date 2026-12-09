@@ -17,6 +17,7 @@
 #include "GPU_debug.hh"
 #include "GPU_matrix.hh"
 #include "GPU_platform.hh"
+#include "GPU_sharit_free_check.hh"
 
 #include "shader_tool/processor.hh"
 
@@ -184,6 +185,7 @@ static void standard_defines(Vector<StringRefNull> &sources)
 
 void GPU_shader_free(gpu::Shader *shader)
 {
+  GPU_sharit_free_check_freed(shader, "shader");
   delete shader;
 }
 

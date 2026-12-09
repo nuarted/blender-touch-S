@@ -205,11 +205,24 @@ GHOST_TSuccess GHOST_System::removeEventConsumer(GHOST_IEventConsumer *consumer)
   return success;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT (iOS): an event pushed asks for the main loop's next turn (`GHOST_SystemIOS.mm`). */
+extern "C" void GHOST_iosLoopWakeEvent(int type);
+#endif
+
 GHOST_TSuccess GHOST_System::pushEvent(std::unique_ptr<const GHOST_IEvent> event)
 {
   GHOST_TSuccess success;
   if (event_manager_) {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    const GHOST_TEventType type = event->getType();
+#endif
     success = event_manager_->pushEvent(std::move(event));
+#ifdef WITH_APPLE_CROSSPLATFORM
+    if (success == GHOST_kSuccess) {
+      GHOST_iosLoopWakeEvent(int(type));
+    }
+#endif
   }
   else {
     success = GHOST_kFailure;

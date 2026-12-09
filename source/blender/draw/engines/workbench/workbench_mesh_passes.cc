@@ -34,6 +34,12 @@ void MeshPass::init_pass(SceneResources &resources, DRWState state, int clip_pla
   bind_texture(WB_TILE_ARRAY_SLOT, resources.dummy_tile_array_tx);
   bind_texture(WB_TILE_DATA_SLOT, resources.dummy_tile_data_tx);
   bind_ssbo(WB_MATERIAL_SLOT, &resources.material_buf);
+  bind_ssbo(WB_FACE_COLOR_SLOT, &resources.dummy_face_color_buf);
+  bind_ssbo(WB_FACE_NORMAL_SLOT, &resources.dummy_face_normal_buf);
+  /* Not read without `WB_PULL_FLAG`. */
+  bind_ssbo(WB_PULL_CORNER_VERT_SLOT, &resources.dummy_face_normal_buf);
+  bind_ssbo(WB_PULL_POSITION_SLOT, &resources.dummy_face_normal_buf);
+  bind_ssbo(WB_PULL_NORMAL_SLOT, &resources.dummy_face_normal_buf);
   bind_ubo(WB_WORLD_SLOT, resources.world_buf);
   bind_ubo(DRW_CLIPPING_UBO_SLOT, resources.clip_planes_buf);
 }
@@ -41,6 +47,7 @@ void MeshPass::init_pass(SceneResources &resources, DRWState state, int clip_pla
 void MeshPass::init_subpasses(ePipelineType pipeline, eLightingType lighting, bool clip)
 {
   texture_subpass_map_.clear();
+  tri_data_subpass_map_.clear();
   pipeline_ = pipeline;
   lighting_ = lighting;
   clip_ = clip;
@@ -101,6 +108,29 @@ PassMain::Sub &MeshPass::get_subpass(eGeometryType geometry_type,
   }
 
   return get_subpass(geometry_type, eShaderType::MATERIAL);
+}
+
+PassMain::Sub &MeshPass::get_tri_data_subpass(PassMain::Sub &parent,
+                                               gpu::StorageBuf *face_colors,
+                                               gpu::VertBuf *face_normals,
+                                               const PulledVerts &pull)
+{
+  is_empty_ = false;
+  return *tri_data_subpass_map_.lookup_or_add_cb({&parent, face_colors, face_normals, pull}, [&]() {
+    PassMain::Sub *sub_pass = &parent.sub("Sculpt Triangle Data");
+    if (face_colors) {
+      sub_pass->bind_ssbo(WB_FACE_COLOR_SLOT, face_colors);
+    }
+    if (face_normals) {
+      sub_pass->bind_ssbo(WB_FACE_NORMAL_SLOT, face_normals);
+    }
+    if (pull.corner_verts) {
+      sub_pass->bind_ssbo(WB_PULL_CORNER_VERT_SLOT, pull.corner_verts);
+      sub_pass->bind_ssbo(WB_PULL_POSITION_SLOT, pull.positions);
+      sub_pass->bind_ssbo(WB_PULL_NORMAL_SLOT, pull.normals);
+    }
+    return sub_pass;
+  });
 }
 
 /** \} */

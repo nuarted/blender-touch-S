@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/function/nodes/node_fn_rotate_rotation.cc",
+  "sections": [
+    {
+      "id": "FunctionNodeRotateRotation_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "rotation_space",
+          "expand": true
+        }
+      ]
+    }
+  ]
+}

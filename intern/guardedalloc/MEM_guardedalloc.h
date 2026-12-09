@@ -213,6 +213,14 @@ extern void (*MEM_printmemlist_stats)();
 extern void (*MEM_set_error_callback)(void (*func)(const char *));
 
 /**
+ * When set, called with every block about to be freed (also by a re-allocation), before it is
+ * freed, from any thread. iPad: the GPU module sets it while it reads host memory in place
+ * (`GPU_vertbuf_wrap_host_memory`), to wait for GPU work still reading a block being freed.
+ * Null otherwise (no cost).
+ */
+extern void (*MEM_free_watch_hook)(const void *vmemh);
+
+/**
  * Are the start/end block markers still correct ?
  *
  * \retval true for correct memory, false for corrupted memory.

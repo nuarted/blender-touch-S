@@ -53,6 +53,10 @@
 #include "buttons/interface_textbox.hh"
 #include "interface_intern.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_panels.hh"
+#endif
+
 namespace blender::ui {
 
 struct ButtonItem;
@@ -1337,6 +1341,25 @@ void context_active_but_prop_get_filebrowser(const bContext *C,
   *r_prop = nullptr;
   *r_is_undo = false;
   *r_is_userdef = false;
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's own panels (decision 15): a native row has no button here. While SHARiT runs the
+   * operator for a path row's Browse button, that row's property is the one to browse for. */
+  {
+    PointerRNA row_ptr;
+    PropertyRNA *row_prop = nullptr;
+    int row_index = -1, row_state = 0;
+    if (ed::sharit::active_property_override(&row_ptr, &row_prop, &row_index, &row_state) &&
+        row_prop && RNA_property_type(row_prop) == PROP_STRING)
+    {
+      *r_ptr = row_ptr;
+      *r_prop = row_prop;
+      *r_is_undo = true;
+      *r_is_userdef = (row_ptr.data == &U);
+      return;
+    }
+  }
+#endif
 
   if (!region) {
     return;

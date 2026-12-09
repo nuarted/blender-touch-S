@@ -26,10 +26,20 @@
  * The CoreAudioDevice class.
  */
 
+#include <atomic>
 #include <memory>
 
+#include <TargetConditionals.h>
+
 #include <AudioToolbox/AudioToolbox.h>
+#if TARGET_OS_IPHONE
+/* -=S=-: iPadOS has no CoreAudioClock.h; the synchronizer counts the output unit's samples. */
+#define AUD_COREAUDIO_IOS 1
+/* Seconds the audio session stays active after the sound stopped. */
+#define AUD_COREAUDIO_IOS_SESSION_GRACE 3.0
+#else
 #include <AudioToolbox/CoreAudioClock.h>
+#endif
 #include <AudioUnit/AudioUnit.h>
 
 #include "devices/MixingThreadDevice.h"
@@ -55,10 +65,42 @@ private:
 	AudioUnit m_audio_unit;
 	bool m_active{false};
 
+#ifdef AUD_COREAUDIO_IOS
+	/*
+	 * The synchronizer's clock on iPadOS (CoreAudioClock.h does not exist there): the samples the
+	 * output unit has played since the synchronizer started, counted in the render callback and
+	 * carried on by the host clock between callbacks (or while the unit is stopped).
+	 *
+	 * The render callback is the only writer of the m_cb_* values, behind the sequence counter
+	 * m_cb_seq (odd while writing). The main thread starts a new run of the clock by setting
+	 * m_clock_start_host and then raising m_clock_gen; the callback starts counting afresh when
+	 * it sees a generation it has not counted for yet.
+	 */
+	std::atomic<uint32_t> m_cb_seq{0};
+	std::atomic<uint64_t> m_cb_gen{0};
+	std::atomic<uint64_t> m_cb_samples{0};
+	std::atomic<uint64_t> m_cb_host{0};
+	std::atomic<uint32_t> m_cb_frames{0};
+
+	std::atomic<uint64_t> m_clock_gen{0};
+	std::atomic<uint64_t> m_clock_start_host{0};
+	std::atomic<bool> m_clock_running{false};
+
+	/// Whether the audio session was acquired for the running output unit.
+	bool m_session_active{false};
+	double m_synchronizerStartTime{0};
+
+	AUD_LOCAL double clockElapsed() const;
+	AUD_LOCAL void clockCount(const AudioTimeStamp* time_stamp, UInt32 number_frames);
+	AUD_LOCAL void clockRestart();
+	/// Activates the audio session if needed and starts the output unit.
+	AUD_LOCAL void startOutput();
+#else
 	/// The CoreAudio clock referene.
 	CAClockRef m_clock_ref;
 	bool m_audio_clock_ready{false};
 	double m_synchronizerStartTime{0};
+#endif
 
 	/**
 	 * Mixes the next bytes into the buffer.

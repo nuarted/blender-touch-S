@@ -209,6 +209,9 @@ static void VIEW3D_OT_pastebuffer(wmOperatorType *ot)
 
 void view3d_operatortypes()
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  WM_operatortype_append(VIEW3D_OT_sharit_depth_check); /* SHARiT: development. */
+#endif
   WM_operatortype_append(VIEW3D_OT_rotate);
   WM_operatortype_append(VIEW3D_OT_move);
   WM_operatortype_append(VIEW3D_OT_zoom);

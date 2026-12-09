@@ -1,0 +1,197 @@
+{
+ "root": "space",
+ "needs": "",
+ "sections": [
+  {
+   "id": "IMAGE_PT_image_properties",
+   "title": "Image",
+   "data": "space",
+   "when": "image",
+   "rows": [
+    {
+     "id_picker": "image",
+     "text": "-",
+     "new": "image.new"
+    },
+    {
+     "operator": "image.save",
+     "text": "Save",
+     "op_context": "edit_image=image",
+     "when": "image and image.is_dirty"
+    },
+    {
+     "operator": "image.reload",
+     "text": "Discard",
+     "op_context": "edit_image=image",
+     "when": "image and image.is_dirty"
+    },
+    {
+     "prop": "image.source",
+     "when": "image",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "operator": "image.unpack",
+     "text": "Unpack",
+     "icon": "PACKAGE",
+     "op_context": "edit_image=image",
+     "when": "image and not image.source == 'GENERATED' and not (image.packed_file and not image.filepath) and image.packed_file",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "operator": "image.pack",
+     "text": "Pack",
+     "icon": "UGLYPACKAGE",
+     "op_context": "edit_image=image",
+     "when": "image and not image.source == 'GENERATED' and not (image.packed_file and not image.filepath) and not image.packed_file",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image.filepath",
+     "text": "-",
+     "when": "image and not image.source == 'GENERATED' and not (image.packed_file and not image.filepath)",
+     "enabled": "not image.is_dirty and not image.packed_file"
+    },
+    {
+     "operator": "image.reload",
+     "text": "Reload",
+     "icon": "FILE_REFRESH",
+     "op_context": "edit_image=image",
+     "when": "image and not image.source == 'GENERATED' and not (image.packed_file and not image.filepath)",
+     "enabled": "not image.is_dirty and not image.packed_file"
+    },
+    {
+     "prop": "image.generated_width",
+     "text": "X",
+     "when": "image and image.source == 'GENERATED'",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image.generated_height",
+     "text": "Y",
+     "when": "image and image.source == 'GENERATED'",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image.use_generated_float",
+     "when": "image and image.source == 'GENERATED'",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image.generated_type",
+     "text": "Type",
+     "expand": true,
+     "when": "image and image.source == 'GENERATED'",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image.generated_color",
+     "when": "image and image.source == 'GENERATED' and image.generated_type == 'BLANK'",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image_user.frame_duration",
+     "text": "Frames",
+     "when": "image and image.source in {'MOVIE', 'SEQUENCE'}",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image_user.frame_start",
+     "text": "Start",
+     "when": "image and image.source in {'MOVIE', 'SEQUENCE'}",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image_user.frame_offset",
+     "when": "image and image.source in {'MOVIE', 'SEQUENCE'}",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image_user.use_cyclic",
+     "when": "image and image.source in {'MOVIE', 'SEQUENCE'}",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image_user.use_auto_refresh",
+     "when": "image and image.source in {'MOVIE', 'SEQUENCE'}",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image.use_deinterlace",
+     "text": "Deinterlace",
+     "when": "image and image.source == 'MOVIE'",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image.colorspace_settings.name",
+     "text": "Color Space",
+     "when": "image",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image.alpha_mode",
+     "text": "Alpha",
+     "when": "image and not image.source == 'GENERATED'",
+     "enabled": "not image.is_dirty",
+     "active": "not image.colorspace_settings.is_data"
+    },
+    {
+     "prop": "image.use_half_precision",
+     "when": "image and not image.source == 'GENERATED' and image.is_float",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image.use_view_as_render",
+     "when": "image",
+     "enabled": "not image.is_dirty"
+    },
+    {
+     "prop": "image.seam_margin",
+     "when": "image",
+     "enabled": "not image.is_dirty"
+    }
+   ]
+  },
+  {
+   "id": "IMAGE_PT_render_slots",
+   "title": "Render Slots",
+   "data": "space.image",
+   "when": "space.image and space.show_render",
+   "rows": [
+    {
+     "list": "render_slots",
+     "text": "Render Slots",
+     "active": "render_slots.active_index",
+     "rows": 3,
+     "add": "image.add_render_slot",
+     "remove": "image.remove_render_slot"
+    },
+    {
+     "operator": "image.clear_render_slot",
+     "text": "Clear Render Slot",
+     "icon": "X"
+    }
+   ]
+  },
+  {
+   "id": "IMAGE_PT_udim_tiles",
+   "title": "UDIM Tiles",
+   "data": "space.image",
+   "when": "space.image and space.image.source == 'TILED'",
+   "rows": [
+    {
+     "list": "tiles",
+     "text": "UDIM Tiles",
+     "active": "tiles.active_index",
+     "rows": 4,
+     "add": "image.tile_add",
+     "remove": "image.tile_remove"
+    },
+    {
+     "operator": "image.tile_fill",
+     "when": "tiles.active"
+    }
+   ]
+  }
+ ]
+}

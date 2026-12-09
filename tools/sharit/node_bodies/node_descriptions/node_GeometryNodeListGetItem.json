@@ -1,0 +1,34 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_list_get_item.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeListGetItem_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "socket_type",
+          "text": "-"
+        }
+      ]
+    },
+    {
+      "id": "GeometryNodeListGetItem_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "socket_type",
+          "text": "-"
+        },
+        {
+          "prop": "structure_type",
+          "text": "Shape"
+        }
+      ]
+    }
+  ]
+}

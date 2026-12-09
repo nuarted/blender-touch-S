@@ -24,6 +24,10 @@
 
 #include "overlay_base.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "../sharit_sculpt/sharit_sculpt_engine.h"
+#endif
+
 namespace blender::draw::overlay {
 
 /**
@@ -36,6 +40,7 @@ class Sculpts : Overlay {
  private:
   PassSimple sculpt_mask_ = {"SculptMaskAndFaceSet"};
   PassSimple::Sub *mesh_ps_ = nullptr;
+  PassSimple::Sub *mesh_tris_ps_ = nullptr;
   PassSimple::Sub *curves_ps_ = nullptr;
 
   PassSimple sculpt_curve_cage_ = {"SculptCage"};
@@ -79,6 +84,16 @@ class Sculpts : Overlay {
         sub.push_constant("mask_opacity", mask_opacity);
         sub.push_constant("face_sets_opacity", face_set_opacity);
         mesh_ps_ = &sub;
+      }
+      {
+        /* iPad, dense meshes: face set colors per triangle (`SculptBatch::face_set_tri_colors`). */
+        auto &sub = sculpt_mask_.sub("MeshTris");
+        sub.state_set(DRW_STATE_WRITE_COLOR | DRW_STATE_DEPTH_LESS_EQUAL | DRW_STATE_BLEND_MUL,
+                      state.clipping_plane_count);
+        sub.shader_set(res.shaders->sculpt_mesh_tris.get());
+        sub.push_constant("mask_opacity", mask_opacity);
+        sub.push_constant("face_sets_opacity", face_set_opacity);
+        mesh_tris_ps_ = &sub;
       }
       {
         auto &sub = sculpt_mask_.sub("Curves");
@@ -216,6 +231,12 @@ class Sculpts : Overlay {
     }
 
     const bool use_pbvh = BKE_sculptsession_use_pbvh_draw(ob_ref.object, state.rv3d);
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT's sculpt renderer draws these tints in its own pass (plan phase S2). */
+    if (use_pbvh && sharit_sculpt::tints_in_engine(*DRW_context_get(), pbvh->type())) {
+      return;
+    }
+#endif
     if (use_pbvh) {
       ResourceHandleRange handle = manager.unique_handle_for_sculpt(ob_ref);
 
@@ -225,6 +246,12 @@ class Sculpts : Overlay {
                                                                 SCULPT_BATCH_DEFAULT);
 
       for (SculptBatch &batch : sculpt_batches_get(ob_ref.object, sculpt_batch_features_)) {
+        if (batch.face_set_tri_colors) {
+          mesh_tris_ps_->bind_ssbo("fset_tri_colors", batch.face_set_tri_colors);
+          mesh_tris_ps_->push_constant("fset_tri_offset", batch.first_tri);
+          mesh_tris_ps_->draw(batch.batch, handle);
+          continue;
+        }
         mesh_ps_->draw(batch.batch, handle);
       }
     }

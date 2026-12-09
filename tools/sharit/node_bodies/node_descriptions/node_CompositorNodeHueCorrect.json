@@ -1,0 +1,17 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (CMP_NODE_HUECORRECT)",
+  "sections": [
+    {
+      "id": "CompositorNodeHueCorrect_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "curve": "mapping"
+        }
+      ]
+    }
+  ]
+}

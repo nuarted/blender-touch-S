@@ -13,6 +13,7 @@
 #include "DNA_camera_types.h"
 #include "DNA_screen_types.h"
 #include "DNA_space_types.h"
+#include "DNA_userdef_types.h"
 
 #include "BLI_math_color_c.hh"
 #include "BLI_math_vector.hh"
@@ -42,6 +43,24 @@ class Grid : Overlay {
   uint num_iters_ = 0;
 
  public:
+  /**
+   * SHARiT's own frame (F2, `sharit_sculpt/sharit_frame_grid.cc`): this grid's data and flags for
+   * \a state, as #begin_sync computes them, without a pass. False: no grid or axis to draw.
+   */
+  bool sharit_frame_setup(const State &state,
+                          OVERLAY_GridData &r_data,
+                          int &r_grid_flag,
+                          int &r_axis_flag)
+  {
+    if (!init(state)) {
+      return false;
+    }
+    r_data = grid_ubo_;
+    r_grid_flag = grid_flag_;
+    r_axis_flag = axis_flag_;
+    return true;
+  }
+
   void begin_sync(Resources &res, const State &state) final
   {
     enabled_ = init(state);
@@ -77,16 +96,31 @@ class Grid : Overlay {
       const uint grid_vertex_count = 4 * OVERLAY_GRID_STEPS_DRAW * grid_ubo_.num_lines;
       const auto grid_draw_state = ps_draw_state | DRW_STATE_DEPTH_LESS_EQUAL |
                                    DRW_STATE_BLEND_ADD;
+      /* SHARiT sculpt renderer frames (`sharit_grid_direct`): straight into the output,
+       * alpha-blended as the line buffers' resolve composites them, in one iteration whose
+       * shader combines the others' alpha (`GRID_SMOOTH`). It writes depth as iteration 0 does. */
+      const auto direct_draw_state = DRW_STATE_WRITE_COLOR | DRW_STATE_BLEND_ALPHA |
+                                     DRW_STATE_DEPTH_LESS_EQUAL | DRW_STATE_WRITE_DEPTH;
 
       auto &sub = grid_ps_.sub("grid");
-      sub.shader_set(res.shaders->grid.get());
+      /* SHARiT sculpt renderer frames: lines as quads with their own soft edges. */
+      const bool smooth_quads = state.sharit_grid_direct;
+      sub.shader_set(smooth_quads ? res.shaders->grid_smooth.get() : res.shaders->grid.get());
+      if (smooth_quads) {
+        sub.push_constant("do_smooth_lines",
+                          (U.gpu_flag & USER_GPU_FLAG_OVERLAY_SMOOTH_WIRE) != 0);
+      }
       sub.state_set(grid_draw_state);
       sub.bind_ubo("grid_buf", &grid_ubo_);
 
-      for (int grid_iter = 0; grid_iter < num_iters_; grid_iter++) {
+      const int iter_count = smooth_quads ? 1 : int(num_iters_);
+      for (int grid_iter = 0; grid_iter < iter_count; grid_iter++) {
         /* NOTE(not_mark): Only the first iteration draws to depth as a workaround for
          * clipping with the mesh edit overlay while it's drawn after (See #154540). */
-        if (grid_iter == 0) {
+        if (smooth_quads) {
+          sub.state_set(direct_draw_state);
+        }
+        else if (grid_iter == 0) {
           sub.state_set(grid_draw_state | DRW_STATE_WRITE_DEPTH);
         }
         else {
@@ -94,13 +128,17 @@ class Grid : Overlay {
         }
 
         sub.push_constant("grid_iter", grid_iter);
+        /* Smooth quads: six vertices per line instead of two. */
+        const GPUPrimType prim = smooth_quads ? GPUPrimType::GPU_PRIM_TRIS :
+                                                GPUPrimType::GPU_PRIM_LINES;
+        const uint vertex_factor = smooth_quads ? 3 : 1;
         if (axis_flag_) {
           sub.push_constant("grid_flag", &axis_flag_);
-          sub.draw_procedural(GPUPrimType::GPU_PRIM_LINES, -1, axis_vertex_count, 0);
+          sub.draw_procedural(prim, -1, axis_vertex_count * vertex_factor, 0);
         }
         if (grid_flag_) {
           sub.push_constant("grid_flag", &grid_flag_);
-          sub.draw_procedural(GPUPrimType::GPU_PRIM_LINES, -1, grid_vertex_count, 0);
+          sub.draw_procedural(prim, -1, grid_vertex_count * vertex_factor, 0);
         }
       }
     }

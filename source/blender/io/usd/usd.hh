@@ -48,6 +48,23 @@ enum class PropertyImportMode {
 };
 
 /**
+ * -=S=- (U6): how USD scene-graph instances come in (with Scene Instancing on).
+ * Objects: one object per instance (Blender's behavior). Points: a group of instances of one
+ * prototype under one parent becomes one point cloud instancing the prototype's collection
+ * (Geometry Nodes), as a PointInstancer does. Automatic: points only for a group of at least
+ * #USD_INSTANCES_POINTS_MIN where nothing but "being separate objects" is lost.
+ */
+enum class InstancesMode {
+  Automatic = 0,
+  Objects = 1,
+  Points = 2,
+};
+/** The importer's default (the user's choice, decision 39; Blender's own behavior until then). */
+constexpr InstancesMode USD_INSTANCES_DEFAULT = InstancesMode::Objects;
+/** Automatic: the fewest instances of one prototype under one parent that become points. */
+constexpr int USD_INSTANCES_POINTS_MIN = 1000;
+
+/**
  *  Behavior when importing textures from a package
  * (e.g., USDZ archive) or from a URI path.
  */
@@ -216,6 +233,7 @@ struct USDImportParams {
   bool create_collection;
   bool create_world_material;
   bool support_scene_instancing;
+  InstancesMode instances_mode;
 
   bool import_guide;
   bool import_proxy;
@@ -272,6 +290,14 @@ int USD_get_version();
 void USD_path_abs(char *path, const char *basepath, bool for_import);
 
 double get_meters_per_unit(const USDExportParams &params);
+
+/**
+ * -=S=- (iPad): registers USD's own plug-ins (`Assets/lib/usd`) with USD, which does not find
+ * them by itself once the App Store packaging has moved its library into `Frameworks`. Called
+ * when Python starts, before any USD use from C++ or from a script; runs once; does nothing
+ * on other platforms.
+ */
+void USD_ensure_plugins_registered();
 
 };  // namespace io::usd
 

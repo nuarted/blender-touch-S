@@ -118,6 +118,11 @@ Vector<Strip *> sequencer_visible_strips_get(const Scene *scene, const View2D *v
   return strips;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT: the overlay target of #draw_timeline_seq_sharit while it draws; null otherwise. */
+static gpu::FrameBuffer *g_sharit_overlay_fb = nullptr;
+#endif
+
 static TimelineDrawContext timeline_draw_context_get(const bContext *C, SeqQuadsBatch *quads_batch)
 {
   TimelineDrawContext ctx;
@@ -132,7 +137,18 @@ static TimelineDrawContext timeline_draw_context_get(const bContext *C, SeqQuads
   ctx.channels = ctx.ed ? seq::channels_displayed_get(ctx.ed) : nullptr;
 
   ctx.viewport = WM_draw_region_get_viewport(ctx.region);
-  ctx.framebuffer_overlay = GPU_viewport_framebuffer_overlay_get(ctx.viewport);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's variant draws into the canvas host's overlay target: the region's own viewport is
+   * not asked for its target then (a region the host draws may have none), and `ctx.viewport` is
+   * not used past this point. */
+  if (g_sharit_overlay_fb != nullptr) {
+    ctx.framebuffer_overlay = g_sharit_overlay_fb;
+  }
+  else
+#endif
+  {
+    ctx.framebuffer_overlay = GPU_viewport_framebuffer_overlay_get(ctx.viewport);
+  }
 
   ctx.pixelx = ui::view2d_pixel_size_get_x(ctx.v2d);
   ctx.pixely = ui::view2d_pixel_size_get_y(ctx.v2d);
@@ -1731,7 +1747,12 @@ static void draw_seq_strips(const TimelineDrawContext &ctx,
   draw_strips_foreground(ctx, strips_batch, strips);
 
   /* Draw icons. */
-  draw_strip_icons(ctx, strips);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (g_sharit_overlay_fb == nullptr)
+#endif
+  {
+    draw_strip_icons(ctx, strips);
+  }
 
   /* Draw text labels. */
   ui::view2d_text_cache_draw(ctx.region);
@@ -2048,17 +2069,28 @@ void draw_timeline_seq(const bContext *C, const ARegion *region)
   draw_timeline_grid(ctx);
   draw_timeline_sfra_efra(ctx);
   draw_seq_strips(ctx, strips_batch);
-  draw_timeline_markers(ctx);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  const bool sharit = g_sharit_overlay_fb != nullptr;
+#else
+  const bool sharit = false;
+#endif
+  if (!sharit) {
+    draw_timeline_markers(ctx);
+  }
   if (ctx.scene) {
     ANIM_draw_previewrange(ctx.scene, ctx.v2d, 1);
   }
   draw_timeline_post_view_callbacks(ctx);
   ui::view2d_view_restore(C);
 
-  draw_timeline_gizmos(ctx);
+  if (!sharit) {
+    draw_timeline_gizmos(ctx);
+  }
 
   ui::view2d_view_ortho(ctx.v2d);
-  if (ctx.scene) {
+  /* (The scrub area is interface: SHARiT's variant draws its own; the prefetch's redraws below
+   * run on both paths.) */
+  if (ctx.scene && !sharit) {
     const int fps = round_db_to_int(ctx.scene->frames_per_second());
     ED_time_scrub_draw(region, ctx.scene, !(ctx.sseq->flag & SEQ_DRAWFRAMES), true, fps);
   }
@@ -2067,6 +2099,15 @@ void draw_timeline_seq(const bContext *C, const ARegion *region)
     seq_prefetch_wm_notify(C, ctx.scene);
   }
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+void draw_timeline_seq_sharit(const bContext *C, const ARegion *region, gpu::FrameBuffer *overlay_fb)
+{
+  g_sharit_overlay_fb = overlay_fb;
+  draw_timeline_seq(C, region);
+  g_sharit_overlay_fb = nullptr;
+}
+#endif
 
 void draw_timeline_seq_display(const bContext *C, ARegion *region)
 {

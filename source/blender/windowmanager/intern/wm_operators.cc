@@ -114,7 +114,12 @@
 #include "wm_event_types.hh"
 #include "wm_files.hh"
 #include "wm_modifier_wheel.hh"
+#include "wm_sharit_frame.hh"
 #include "wm_window.hh"
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_dialogs.hh" /* SHARiT (Touch): confirmations as system alerts. */
+#endif
 
 #ifdef WITH_XR_OPENXR
 #  include "wm_xr.hh"
@@ -1788,6 +1793,23 @@ wmOperatorStatus WM_operator_confirm_ex(bContext *C,
   data->mouse_move_quit = (message == nullptr) ? true : false;
   data->include_properties = false;
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (Touch): a system alert asks; its buttons come back through this popup's own
+   * callbacks, so the operator runs or is cancelled as from the popup. */
+  if (ed::sharit::operator_confirm_native(
+          C,
+          data->title.c_str(),
+          data->message.c_str(),
+          data->confirm_text.c_str(),
+          ELEM(icon, ui::AlertIcon::Warning, ui::AlertIcon::Error),
+          cancel_default,
+          [data](bContext *C, const bool ok) {
+            ok ? wm_operator_ui_popup_ok(C, data, 1) : wm_operator_ui_popup_cancel(C, data);
+          }))
+  {
+    return OPERATOR_RUNNING_MODAL;
+  }
+#endif
   popup_block_ex(
       C, wm_block_dialog_create, wm_operator_ui_popup_ok, wm_operator_ui_popup_cancel, data, op);
 
@@ -2616,9 +2638,9 @@ static wmOperatorStatus wm_exit_blender_invoke(bContext *C,
 
 static void WM_OT_quit_blender(wmOperatorType *ot)
 {
-  ot->name = "Quit Blender";
+  ot->name = "Quit -=S=-";
   ot->idname = "WM_OT_quit_blender";
-  ot->description = "Quit Blender";
+  ot->description = "Quit -=S=-";
 
   ot->invoke = wm_exit_blender_invoke;
   ot->exec = wm_exit_blender_exec;
@@ -3917,7 +3939,13 @@ static void redraw_timer_step(bContext *C,
 {
   if (type == eRTDrawRegion) {
     if (region) {
-      wm_draw_region_test(C, area, region);
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT, bench mode: the 3D Viewport's redraw is SHARiT's frame where the window's is. */
+      if (!wm_sharit_frame_bench_draw_region(C, win, region))
+#endif
+      {
+        wm_draw_region_test(C, area, region);
+      }
     }
   }
   else if (type == eRTDrawRegionSwap) {
@@ -4468,6 +4496,9 @@ void wm_operatortypes_register()
   WM_operatortype_append(WM_OT_quit_blender);
   WM_operatortype_append(WM_OT_open_mainfile);
   WM_operatortype_append(WM_OT_revert_mainfile);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  WM_operatortype_append(WM_OT_ios_switch_interface);
+#endif
   WM_operatortype_append(WM_OT_link);
   WM_operatortype_append(WM_OT_append);
   WM_operatortype_append(WM_OT_id_linked_relocate);

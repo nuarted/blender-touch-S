@@ -12,6 +12,7 @@
 
 #include "DNA_mesh_types.h"
 
+#include "BLI_array.hh"
 #include "BLI_function_ref.hh"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_matrix_c.hh"
@@ -414,6 +415,94 @@ static void foreach_toplevel_grid_coord(
       }
     }
   });
+}
+
+/**
+ * #foreach_toplevel_grid_coord with the limit surfaces there evaluated in batches of about
+ * #bke::subdiv::EVAL_BATCH_POINTS coordinates (on the GPU where possible) before the callbacks
+ * run, in parallel: the reshape subdivision's point and derivatives (with `nudge`, the second try
+ * for degenerate derivatives, as #bke::subdiv::eval_limit_point_and_derivatives does) and, with
+ * `with_base_mesh`, the base mesh limit surface (#multires_reshape_evaluate_base_mesh_limit_at_grid;
+ * otherwise `base_P` and `base_tangent_matrix` are unset). The callbacks are the same ones, with
+ * the same values, as one coordinate at a time before.
+ */
+static void foreach_toplevel_grid_coord_evaluated(
+    MultiresReshapeSmoothContext *reshape_smooth_context,
+    const bool nudge,
+    const bool with_base_mesh,
+    FunctionRef<void(const PTexCoord *ptex_coord,
+                     const GridCoord *grid_coord,
+                     const float3 &P,
+                     const float3 &dPdu,
+                     const float3 &dPdv,
+                     const float3 &base_P,
+                     const float3x3 &base_tangent_matrix)> callback)
+{
+  const MultiresReshapeContext *reshape_context = reshape_smooth_context->reshape_context;
+  const int level_difference = (reshape_context->top.level - reshape_context->reshape.level);
+
+  const int inner_grid_size = (1 << level_difference) + 1;
+  const int64_t inner_grid_area = int64_t(inner_grid_size) * inner_grid_size;
+  const float inner_grid_size_1_inv = 1.0f / float(inner_grid_size - 1);
+
+  const OffsetIndices<int> faces = reshape_smooth_context->geometry.faces();
+  const int64_t faces_per_batch = std::max<int64_t>(
+      1, bke::subdiv::EVAL_BATCH_POINTS / inner_grid_area);
+  const int64_t batch_max = std::min<int64_t>(faces.size(), faces_per_batch) * inner_grid_area;
+
+  Array<bke::subdiv::PatchPoint> points(batch_max);
+  Array<GridCoord> grid_coords(batch_max);
+  Array<float3> P(batch_max), dPdu(batch_max), dPdv(batch_max);
+  Array<float3> base_P(with_base_mesh ? batch_max : 0);
+  Array<float3x3> base_tangent_matrices(with_base_mesh ? batch_max : 0);
+  for (int64_t face_start = 0; face_start < faces.size(); face_start += faces_per_batch) {
+    const IndexRange batch_faces(face_start,
+                                 std::min<int64_t>(faces_per_batch, faces.size() - face_start));
+    const IndexRange batch(batch_faces.size() * inner_grid_area);
+    threading::parallel_for(batch_faces, 1, [&](const IndexRange range) {
+      for (const int64_t face_index : range) {
+        const std::array<std::optional<GridCoord>, 4> face_grid_coords =
+            grid_coords_from_face_verts(reshape_smooth_context, faces[face_index]);
+        const int64_t first = (face_index - face_start) * inner_grid_area;
+        for (int y = 0; y < inner_grid_size; ++y) {
+          const float ptex_v = float(y) * inner_grid_size_1_inv;
+          for (int x = 0; x < inner_grid_size; ++x) {
+            const float ptex_u = float(x) * inner_grid_size_1_inv;
+            const int64_t i = first + int64_t(y) * inner_grid_size + x;
+            points[i] = {int(face_index), ptex_u, ptex_v};
+            grid_coords[i] = interpolate_grid_coord(Span(face_grid_coords), ptex_u, ptex_v);
+          }
+        }
+      }
+    });
+    bke::subdiv::eval_limit_points_and_derivatives(reshape_smooth_context->reshape_subdiv,
+                                                   points.as_span().slice(batch),
+                                                   nudge,
+                                                   P.as_mutable_span().slice(batch),
+                                                   dPdu.as_mutable_span().slice(batch),
+                                                   dPdv.as_mutable_span().slice(batch));
+    if (with_base_mesh) {
+      multires_reshape_evaluate_base_mesh_limit_at_grids(
+          reshape_context,
+          grid_coords.as_span().slice(batch),
+          base_P.as_mutable_span().slice(batch),
+          base_tangent_matrices.as_mutable_span().slice(batch));
+    }
+    const float3 no_P(0.0f);
+    const float3x3 no_tangent_matrix = float3x3::identity();
+    threading::parallel_for(batch, 4096, [&](const IndexRange range) {
+      for (const int64_t i : range) {
+        const PTexCoord ptex_coord = {points[i].ptex_face, points[i].u, points[i].v};
+        callback(&ptex_coord,
+                 &grid_coords[i],
+                 P[i],
+                 dPdu[i],
+                 dPdv[i],
+                 with_base_mesh ? base_P[i] : no_P,
+                 with_base_mesh ? base_tangent_matrices[i] : no_tangent_matrix);
+      }
+    });
+  }
 }
 
 /** \} */
@@ -937,30 +1026,21 @@ static void reshape_subdiv_refine_final(const MultiresReshapeSmoothContext *resh
   reshape_subdiv_refine(reshape_smooth_context, reshape_subdiv_refine_final_P);
 }
 
-static void reshape_subdiv_evaluate_limit_at_grid(
+/** The tangent space of the reshape subdivision's limit surface for these derivatives. */
+static float3x3 reshape_subdiv_tangent_matrix_at_grid(
     const MultiresReshapeSmoothContext *reshape_smooth_context,
-    const PTexCoord *ptex_coord,
     const GridCoord *grid_coord,
-    float3 &limit_P,
-    float3x3 &r_tangent_matrix)
+    const float3 &dPdu,
+    const float3 &dPdv)
 {
   const MultiresReshapeContext *reshape_context = reshape_smooth_context->reshape_context;
-
-  float3 dPdu;
-  float3 dPdv;
-  bke::subdiv::eval_limit_point_and_derivatives(reshape_smooth_context->reshape_subdiv,
-                                                ptex_coord->ptex_face_index,
-                                                ptex_coord->u,
-                                                ptex_coord->v,
-                                                limit_P,
-                                                dPdu,
-                                                dPdv);
-
   const int face_index = multires_reshape_grid_to_face_index(reshape_context,
                                                              grid_coord->grid_index);
   const int corner = multires_reshape_grid_to_corner(reshape_context, grid_coord->grid_index);
+  float3x3 tangent_matrix;
   multires_reshape_tangent_matrix_for_corner(
-      reshape_context, face_index, corner, dPdu, dPdv, r_tangent_matrix);
+      reshape_context, face_index, corner, dPdu, dPdv, tangent_matrix);
+  return tangent_matrix;
 }
 
 /** \} */
@@ -1093,13 +1173,20 @@ static void propagate_linear_data_delta(MultiresReshapeSmoothContext *reshape_sm
 
 static void evaluate_base_surface_grids(MultiresReshapeSmoothContext *reshape_smooth_context)
 {
-  foreach_toplevel_grid_coord(
-      reshape_smooth_context, [&](const PTexCoord *ptex_coord, const GridCoord *grid_coord) {
-        float3 limit_P;
-        float3x3 tangent_matrix;
-        reshape_subdiv_evaluate_limit_at_grid(
-            reshape_smooth_context, ptex_coord, grid_coord, limit_P, tangent_matrix);
-
+  /* The reshape subdivision's limit point and tangent space at every coordinate, batched. */
+  foreach_toplevel_grid_coord_evaluated(
+      reshape_smooth_context,
+      true,
+      false,
+      [&](const PTexCoord * /*ptex_coord*/,
+          const GridCoord *grid_coord,
+          const float3 &limit_P,
+          const float3 &dPdu,
+          const float3 &dPdv,
+          const float3 & /*base_P*/,
+          const float3x3 & /*base_tangent_matrix*/) {
+        const float3x3 tangent_matrix = reshape_subdiv_tangent_matrix_at_grid(
+            reshape_smooth_context, grid_coord, dPdu, dPdv);
         base_surface_grids_write(reshape_smooth_context, grid_coord, limit_P, tangent_matrix);
       });
 }
@@ -1110,42 +1197,29 @@ static void evaluate_base_surface_grids(MultiresReshapeSmoothContext *reshape_sm
 /** \name Evaluation of new surface
  * \{ */
 
-/* Evaluate final position of the original (pre-sculpt-edit) point position at a given grid
- * coordinate. */
-static void evaluate_final_original_point(
-    const MultiresReshapeSmoothContext *reshape_smooth_context,
-    const GridCoord *grid_coord,
-    float3 &r_orig_final_P)
-{
-  const MultiresReshapeContext *reshape_context = reshape_smooth_context->reshape_context;
-
-  /* Element of an original MDISPS grid. */
-  const ReshapeConstGridElement orig_grid_element =
-      multires_reshape_orig_grid_element_for_grid_coord(reshape_context, grid_coord);
-
-  /* Limit surface of the base mesh. */
-  float3 base_mesh_limit_P;
-  float3x3 base_mesh_tangent_matrix;
-  multires_reshape_evaluate_base_mesh_limit_at_grid(
-      reshape_context, grid_coord, base_mesh_limit_P, base_mesh_tangent_matrix);
-
-  /* Convert original displacement from tangent space to object space. */
-  const float3 orig_displacement = math::transform_direction(base_mesh_tangent_matrix,
-                                                             orig_grid_element.displacement);
-
-  /* Final point = limit surface + displacement. */
-  r_orig_final_P = base_mesh_limit_P + orig_displacement;
-}
-
 static void evaluate_higher_grid_positions_with_details(
     MultiresReshapeSmoothContext *reshape_smooth_context)
 {
   const MultiresReshapeContext *reshape_context = reshape_smooth_context->reshape_context;
-  foreach_toplevel_grid_coord(
-      reshape_smooth_context, [&](const PTexCoord *ptex_coord, const GridCoord *grid_coord) {
-        /* Position of the original vertex at top level. */
-        float3 orig_final_P;
-        evaluate_final_original_point(reshape_smooth_context, grid_coord, orig_final_P);
+  /* Both limit surfaces (the smoothed one and the base mesh one) evaluated in batches. */
+  foreach_toplevel_grid_coord_evaluated(
+      reshape_smooth_context,
+      true,
+      true,
+      [&](const PTexCoord * /*ptex_coord*/,
+          const GridCoord *grid_coord,
+          const float3 &smooth_limit_P,
+          const float3 &smooth_dPdu,
+          const float3 &smooth_dPdv,
+          const float3 &base_mesh_limit_P,
+          const float3x3 &base_mesh_tangent_matrix) {
+        /* Position of the original (pre-sculpt-edit) vertex at top level: the base mesh limit
+         * surface plus the original displacement. */
+        const ReshapeConstGridElement orig_grid_element =
+            multires_reshape_orig_grid_element_for_grid_coord(reshape_context, grid_coord);
+        const float3 orig_displacement = math::transform_direction(
+            base_mesh_tangent_matrix, orig_grid_element.displacement);
+        const float3 orig_final_P = base_mesh_limit_P + orig_displacement;
 
         /* Original surface point on sculpt level (sculpt level before edits in sculpt mode). */
         const SurfacePoint *orig_sculpt_point = base_surface_grids_read(reshape_smooth_context,
@@ -1162,10 +1236,8 @@ static void evaluate_higher_grid_positions_with_details(
             original_sculpt_tangent_matrix_inv, original_detail_delta);
 
         /* Limit surface of smoothed (subdivided) edited sculpt level. */
-        float3 smooth_limit_P;
-        float3x3 smooth_tangent_matrix;
-        reshape_subdiv_evaluate_limit_at_grid(
-            reshape_smooth_context, ptex_coord, grid_coord, smooth_limit_P, smooth_tangent_matrix);
+        const float3x3 smooth_tangent_matrix = reshape_subdiv_tangent_matrix_at_grid(
+            reshape_smooth_context, grid_coord, smooth_dPdu, smooth_dPdv);
 
         /* Add original detail to the smoothed surface. */
         float3 smooth_delta = math::transform_direction(smooth_tangent_matrix,
@@ -1187,16 +1259,22 @@ static void evaluate_higher_grid_positions_with_details(
 static void evaluate_higher_grid_positions(MultiresReshapeSmoothContext *reshape_smooth_context)
 {
   const MultiresReshapeContext *reshape_context = reshape_smooth_context->reshape_context;
-  foreach_toplevel_grid_coord(
-      reshape_smooth_context, [&](const PTexCoord *ptex_coord, const GridCoord *grid_coord) {
-        bke::subdiv::Subdiv *reshape_subdiv = reshape_smooth_context->reshape_subdiv;
-
+  /* #bke::subdiv::eval_limit_point (no second try for degenerate derivatives), batched. */
+  foreach_toplevel_grid_coord_evaluated(
+      reshape_smooth_context,
+      false,
+      false,
+      [&](const PTexCoord * /*ptex_coord*/,
+          const GridCoord *grid_coord,
+          const float3 &P,
+          const float3 & /*dPdu*/,
+          const float3 & /*dPdv*/,
+          const float3 & /*base_P*/,
+          const float3x3 & /*base_tangent_matrix*/) {
         ReshapeGridElement grid_element = multires_reshape_grid_element_for_grid_coord(
             reshape_context, grid_coord);
 
         /* Surface. */
-        const float3 P = bke::subdiv::eval_limit_point(
-            reshape_subdiv, ptex_coord->ptex_face_index, ptex_coord->u, ptex_coord->v);
 
         *grid_element.displacement = P;
 

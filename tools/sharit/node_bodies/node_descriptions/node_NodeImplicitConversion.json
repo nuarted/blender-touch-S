@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/intern/node_common.cc (node_implicit_conversion_layout)",
+  "sections": [
+    {
+      "id": "NodeImplicitConversion_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

@@ -53,7 +53,9 @@ set(OSL_EXTRA_ARGS
   -Dpybind11_ROOT=${LIBDIR}/pybind11
   -DPython_ROOT=${LIBDIR}/python
   -DPython_EXECUTABLE=${PYTHON_BINARY}
+  -DPython3_ROOT=${LIBDIR}/python
   -DPython3_EXECUTABLE=${PYTHON_BINARY}
+  -DPython3_INCLUDE_DIR=${LIBDIR}/python/include/python${PYTHON_SHORT_VERSION}/
   -Dlibdeflate_DIR=${LIBDIR}/deflate/lib/cmake/libdeflate
 )
 
@@ -63,6 +65,39 @@ if(NOT APPLE)
     -DCUDA_TARGET_ARCH=sm_50
     -DCUDA_TOOLKIT_ROOT_DIR=${CUDAToolkit_ROOT}
   )
+endif()
+
+# IOS build has trouble locating correct builds
+if(WITH_APPLE_CROSSPLATFORM)
+
+  # Use iOS utility to set some env vars to help us build for iOS
+  include(cmake/ios_defines.cmake)
+  ios_get_dependency_env_vars(OPENIMAGEIO OPENEXR IMATH LLVM PNG PUGIXML ROBINMAP DEFLATE PYBIND11)
+
+  set(OSL_CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${IOSDEP_INCLUDES_STRING}")
+  set(OSL_CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${IOSDEP_INCLUDES_STRING}")
+  set(OSL_CMAKE_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES} ${IOSDEP_LIBDIRS_STRING} ${IOSDEP_LIBRARIES_STRING}")
+
+  # Disable bitcode for now as issues finding llvm bitcode generator
+  set(OSL_EXTRA_ARGS
+    ${OSL_EXTRA_ARGS}
+    -DCMAKE_C_FLAGS=${OSL_CMAKE_C_FLAGS}
+    -DCMAKE_CXX_FLAGS=${OSL_CMAKE_CXX_FLAGS}
+    -DCMAKE_CXX_STANDARD_LIBRARIES=${OSL_CMAKE_CXX_STANDARD_LIBRARIES}
+    -DOSL_BUILD_SHADERS=OFF
+    -DUSE_LLVM_BITCODE=OFF
+    ${IOSDEP_DEFINES}
+  )
+
+  # OSL's BSDL generates lookup tables at build time with `genluts`; the iOS build of it
+  # can't run on the host, so build a host copy (see host_genluts step below).
+  set(OSL_HOST_GENLUTS ${BUILD_DIR}/osl/host_genluts)
+  list(APPEND OSL_EXTRA_ARGS -DBSDL_GENLUTS_EXECUTABLE=${OSL_HOST_GENLUTS})
+
+  # iOS patch removes system() calls and ensures bundles can build with correct compatibility.
+  set(OSL_PATCH_FILE  ${PATCH_DIR}/osl_ios.diff)
+else()
+  set(OSL_PATCH_FILE  ${PATCH_DIR}/osl.diff)
 endif()
 
 ExternalProject_Add(external_osl
@@ -76,7 +111,7 @@ ExternalProject_Add(external_osl
   PATCH_COMMAND
     ${PATCH_CMD} -p 1 -d
       ${BUILD_DIR}/osl/src/external_osl <
-      ${PATCH_DIR}/osl.diff &&
+      ${OSL_PATCH_FILE} &&
     ${PATCH_CMD} -p 1 -d
       ${BUILD_DIR}/osl/src/external_osl <
       ${PATCH_DIR}/osl_ptx_version.diff &&
@@ -92,6 +127,19 @@ ExternalProject_Add(external_osl
 
   INSTALL_DIR ${LIBDIR}/osl
 )
+
+if(WITH_APPLE_CROSSPLATFORM)
+  ExternalProject_Add_Step(external_osl host_genluts
+    COMMAND xcrun -sdk macosx clang++ -std=c++17 -O2 -pthread
+      -I${BUILD_DIR}/osl/src/external_osl/src/libbsdl/include
+      -I${CMAKE_DEPS_CROSSCOMPILE_INSTALLDIR}/imath/include
+      -I${CMAKE_DEPS_CROSSCOMPILE_INSTALLDIR}/imath/include/Imath
+      ${BUILD_DIR}/osl/src/external_osl/src/libbsdl/src/genluts.cpp
+      -o ${OSL_HOST_GENLUTS}
+    DEPENDEES patch
+    DEPENDERS configure
+  )
+endif()
 
 add_dependencies(
   external_osl

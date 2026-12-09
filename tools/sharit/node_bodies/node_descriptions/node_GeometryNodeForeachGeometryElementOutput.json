@@ -1,0 +1,63 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_foreach_geometry_element.cc (the zone's shared node_layout_ex, on the output node itself)",
+  "sections": [
+    {
+      "id": "GeometryNodeForeachGeometryElementOutput_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [],
+      "children": [
+        {
+          "id": "main_items",
+          "title": "Main Geometry",
+          "data": "node",
+          "rows": [
+            {
+              "list": "main_items",
+              "text": "-",
+              "active": "active_main_index",
+              "add": "node.foreach_geometry_element_zone_main_item_add",
+              "remove": "node.foreach_geometry_element_zone_main_item_remove",
+              "move": "node.foreach_geometry_element_zone_main_item_move",
+              "move_prop": "direction"
+            }
+          ],
+          "closed": false
+        },
+        {
+          "id": "generation_items",
+          "title": "Generated Geometry",
+          "data": "node",
+          "rows": [
+            {
+              "list": "generation_items",
+              "text": "-",
+              "active": "active_generation_index",
+              "add": "node.foreach_geometry_element_zone_generation_item_add",
+              "remove": "node.foreach_geometry_element_zone_generation_item_remove",
+              "move": "node.foreach_geometry_element_zone_generation_item_move",
+              "move_prop": "direction"
+            }
+          ],
+          "closed": false
+        },
+        {
+          "id": "foreach_inspection",
+          "title": "",
+          "data": "node",
+          "rows": [
+            {
+              "prop": "inspection_index"
+            }
+          ],
+          "hide_header": true
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "active item settings (socket_type; domain for a generated item that isn't a geometry): the items have no active_item pointer in RNA, only an index"
+  ]
+}

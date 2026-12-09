@@ -46,6 +46,9 @@
 #include "ED_asset.hh"
 #include "ED_fileselect.hh"
 #include "ED_screen.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_frame.hh"
+#endif
 
 #include "GPU_shader_builtin.hh"
 #include "GPU_state.hh"
@@ -1417,6 +1420,12 @@ void wm_drags_draw(bContext *C, wmWindow *win)
       /* Drawing should be allowed to assume the context from handling and polling (that's why we
        * restore it above). */
       if (drag.drop_state.active_dropbox->draw_droptip) {
+#ifdef WITH_APPLE_CROSSPLATFORM
+        /* SHARiT: a native drag preview and drop tip in Touch (`sharit_drag_feedback.mm`). */
+        if (ed::sharit::drag_feedback(C, win, &drag, xy)) {
+          continue;
+        }
+#endif
         drag.drop_state.active_dropbox->draw_droptip(C, win, &drag, xy);
         continue;
       }
@@ -1426,6 +1435,11 @@ void wm_drags_draw(bContext *C, wmWindow *win)
       CTX_wm_region_set(C, region);
     }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+    if (ed::sharit::drag_feedback(C, win, &drag, xy)) {
+      continue;
+    }
+#endif
     /* Needs zero offset here or it looks blurry. #128112. */
     wmWindowViewport_ex(win, 0.0f);
     wm_drag_draw_default(C, win, &drag, xy);

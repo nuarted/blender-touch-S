@@ -54,6 +54,11 @@ class USDStageReader {
   /* Readers for point instancer prototypes. */
   ProtoReaderMap instancer_proto_readers_;
 
+  /* -=S=- (U6): scene-graph instances read as points groups (#USDInstanceGroupReader). */
+  int64_t instances_as_points_ = 0;
+  int64_t instance_groups_as_points_ = 0;
+  int64_t instances_kept_as_objects_ = 0;
+
  public:
   USDStageReader(pxr::UsdStageRefPtr stage,
                  const USDImportParams &params,
@@ -159,6 +164,16 @@ class USDStageReader {
                                  const UsdPathSet &pruned_prims,
                                  bool defined_prims_only,
                                  Vector<USDPrimReader *> &r_readers);
+
+  /**
+   * -=S=- (U6): the instance children of one prim that become points groups (by the import's
+   * Instances mode), their readers added to `r_child_readers` and `r_readers`; the paths of the
+   * instances they cover, which then get no reader of their own.
+   */
+  UsdPathSet collect_instance_groups(const pxr::UsdPrimSiblingRange &children,
+                                     const UsdPathSet &pruned_prims,
+                                     Vector<USDPrimReader *> &r_child_readers,
+                                     Vector<USDPrimReader *> &r_readers);
 
   /**
    * Returns true if the given prim should be included in the

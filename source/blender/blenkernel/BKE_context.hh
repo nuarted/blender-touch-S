@@ -191,6 +191,9 @@ std::optional<int64_t> CTX_store_int_lookup(const bContextStore *store, StringRe
 /* Set a temporary flag to indicate when writing via RNA is disallowed. */
 void CTX_rna_disallow_write_set_p(bContext *C, const bool *rna_disallow_writes);
 
+/* Set a temporary flag to indicate when writing via RNA is disallowed. */
+void CTX_rna_disallow_write_set_p(bContext *C, const bool *rna_disallow_writes);
+
 /** Needed to store if Python is initialized or not. */
 bool CTX_py_init_get(const bContext *C);
 void CTX_py_init_set(bContext *C, bool value);

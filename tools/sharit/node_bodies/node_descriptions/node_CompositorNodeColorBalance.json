@@ -1,0 +1,23 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_color_balance.cc (two layout items of the declaration, in its Input and Output panels)",
+  "sections": [
+    {
+      "id": "CompositorNodeColorBalance_layout_0",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": []
+    },
+    {
+      "id": "CompositorNodeColorBalance_layout_1",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": []
+    }
+  ],
+  "unresolved": [
+    "white point eyedroppers (template_crypto_picker on input_whitepoint and output_whitepoint, a fifth of the row wide): the picker that samples the backdrop, to be a kit control"
+  ]
+}

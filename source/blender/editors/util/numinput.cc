@@ -341,6 +341,90 @@ static bool editstr_is_simple_numinput(const char ascii)
   return false;
 }
 
+/* SHARiT: a whole text for the number input at once (Touch's number pad, while a tool runs),
+ * and the question "does the running tool take numbers". Both ride on a press of
+ * `EVT_UNKNOWNKEY`, which no key map and no tool reads but every tool hands to
+ * #handleNumInput. Typing the text key by key would evaluate (and report as an error) every
+ * unfinished part of it, and its letters would reach the tool as its own keys. */
+static struct {
+  char text[NUM_STR_REP_LEN] = "";
+  bool has_text = false;
+  /* Turns of the main loop the text has waited (#ED_numinput_sharit_turn). */
+  int text_age = 0;
+  bool probe = false;
+  bool probe_answered = false;
+  int probe_idx = 0;
+  int probe_idx_max = 0;
+  int probe_unit = 0;
+  /* The text of the value the number input is on; empty when nothing is typed for it. */
+  char probe_text[NUM_STR_REP_LEN] = "";
+} g_sharit_pending;
+
+static void sharit_probe_answer(const NumInput *n)
+{
+  if (!g_sharit_pending.probe) {
+    return;
+  }
+  g_sharit_pending.probe_answered = true;
+  g_sharit_pending.probe_idx = n->idx;
+  g_sharit_pending.probe_idx_max = n->idx_max;
+  g_sharit_pending.probe_unit = n->unit_type[n->idx];
+  if (n->val_flag[n->idx] & NUM_EDITED) {
+    STRNCPY(g_sharit_pending.probe_text, n->str);
+  }
+  else {
+    g_sharit_pending.probe_text[0] = '\0';
+  }
+}
+
+void ED_numinput_sharit_text_set(const char *text)
+{
+  BLI_strncpy(g_sharit_pending.text, text ? text : "", sizeof(g_sharit_pending.text));
+  g_sharit_pending.has_text = g_sharit_pending.text[0] != '\0';
+  g_sharit_pending.text_age = 0;
+}
+
+void ED_numinput_sharit_probe_set()
+{
+  g_sharit_pending.probe = true;
+  g_sharit_pending.probe_answered = false;
+}
+
+bool ED_numinput_sharit_probe_take(int *r_idx,
+                                   int *r_idx_max,
+                                   int *r_unit_type,
+                                   char *r_text,
+                                   const size_t text_maxncpy)
+{
+  const bool answered = g_sharit_pending.probe && g_sharit_pending.probe_answered;
+  if (answered) {
+    if (r_idx) {
+      *r_idx = g_sharit_pending.probe_idx;
+    }
+    if (r_idx_max) {
+      *r_idx_max = g_sharit_pending.probe_idx_max;
+    }
+    if (r_unit_type) {
+      *r_unit_type = g_sharit_pending.probe_unit;
+    }
+    if (r_text && text_maxncpy) {
+      BLI_strncpy(r_text, g_sharit_pending.probe_text, text_maxncpy);
+    }
+  }
+  g_sharit_pending.probe = false;
+  g_sharit_pending.probe_answered = false;
+  return answered;
+}
+
+void ED_numinput_sharit_turn()
+{
+  /* A text no tool took in the turn it was sent in never lands in a later tool. */
+  if (g_sharit_pending.has_text && ++g_sharit_pending.text_age >= 2) {
+    g_sharit_pending.has_text = false;
+    g_sharit_pending.text[0] = '\0';
+  }
+}
+
 bool handleNumInput(bContext *C, NumInput *n, const wmEvent *event)
 {
   const char *utf8_buf = nullptr;
@@ -350,6 +434,36 @@ bool handleNumInput(bContext *C, NumInput *n, const wmEvent *event)
   short idx = n->idx, idx_max = n->idx_max;
   short dir = STRCUR_DIR_NEXT, mode = STRCUR_JUMP_NONE;
   int cur;
+
+  /* SHARiT: see #g_sharit_pending. */
+  bool sharit_text = false;
+  char sharit_str_prev[NUM_STR_REP_LEN];
+  int sharit_str_cur_prev = 0;
+  float sharit_val_prev = 0.0f;
+  short sharit_val_flag_prev = 0;
+  if (event->type == EVT_UNKNOWNKEY && event->val == KM_PRESS) {
+    if (!g_sharit_pending.has_text) {
+      sharit_probe_answer(n);
+      return false;
+    }
+    /* What a refused text gives back, whole. */
+    STRNCPY(sharit_str_prev, n->str);
+    sharit_str_cur_prev = n->str_cur;
+    sharit_val_prev = n->val[idx];
+    sharit_val_flag_prev = n->val_flag[idx];
+    /* The whole text replaces what was typed for this value; the edit mode stays as it was
+     * (the text is evaluated the same in either). */
+#ifdef USE_FAKE_EDIT
+    n->val_flag[idx] &= ~(NUM_NEGATE | NUM_INVERSE);
+#endif
+    STRNCPY(n->str, g_sharit_pending.text);
+    n->str_cur = int(strlen(n->str));
+    n->val_flag[idx] |= NUM_EDITED;
+    g_sharit_pending.has_text = false;
+    g_sharit_pending.text[0] = '\0';
+    sharit_text = true;
+    updated = true;
+  }
 
 #ifdef USE_FAKE_EDIT
   if (U.flag & USER_FLAG_NUMINPUT_ADVANCED)
@@ -670,6 +784,19 @@ bool handleNumInput(bContext *C, NumInput *n, const wmEvent *event)
       n->val[idx] = val_prev;
       n->val_flag[idx] |= NUM_INVALID;
     }
+  }
+
+  /* SHARiT: a whole text that is no number leaves the value, and what was typed for it
+   * before, exactly as they were (one report says why). A question that came with the text
+   * is answered with what the text left. */
+  if (sharit_text) {
+    if (n->val_flag[idx] & NUM_INVALID) {
+      STRNCPY(n->str, sharit_str_prev);
+      n->str_cur = sharit_str_cur_prev;
+      n->val[idx] = sharit_val_prev;
+      n->val_flag[idx] = sharit_val_flag_prev;
+    }
+    sharit_probe_answer(n);
   }
 
   /* REDRAW SINCE NUMBERS HAVE CHANGED */

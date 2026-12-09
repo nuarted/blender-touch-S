@@ -19,6 +19,8 @@
 #include "BLI_math_matrix.hh"
 #include "BLI_math_matrix_c.hh"
 #include "BLI_math_vector_c.hh"
+#include "BLI_array.hh"
+#include "BLI_task.hh"
 #include "BLI_task_c.hh"
 
 #include "BKE_attribute.hh"
@@ -550,6 +552,35 @@ void multires_reshape_evaluate_base_mesh_limit_at_grid(
       reshape_context, face_index, corner, dPdu, dPdv, r_tangent_matrix);
 }
 
+void multires_reshape_evaluate_base_mesh_limit_at_grids(
+    const MultiresReshapeContext *reshape_context,
+    const Span<GridCoord> grid_coords,
+    MutableSpan<float3> r_P,
+    MutableSpan<float3x3> r_tangent_matrix)
+{
+  const IndexRange range = grid_coords.index_range();
+  Array<bke::subdiv::PatchPoint> points(range.size());
+  threading::parallel_for(range, 4096, [&](const IndexRange sub_range) {
+    for (const int64_t i : sub_range) {
+      const PTexCoord ptex = multires_reshape_grid_coord_to_ptex(reshape_context,
+                                                                 &grid_coords[i]);
+      points[i] = {ptex.ptex_face_index, ptex.u, ptex.v};
+    }
+  });
+  Array<float3> dPdu(range.size()), dPdv(range.size());
+  bke::subdiv::eval_limit_points_and_derivatives(
+      reshape_context->subdiv, points, true, r_P, dPdu, dPdv);
+  threading::parallel_for(range, 4096, [&](const IndexRange sub_range) {
+    for (const int64_t i : sub_range) {
+      const int grid_index = grid_coords[i].grid_index;
+      const int face_index = multires_reshape_grid_to_face_index(reshape_context, grid_index);
+      const int corner = multires_reshape_grid_to_corner(reshape_context, grid_index);
+      multires_reshape_tangent_matrix_for_corner(
+          reshape_context, face_index, corner, dPdu[i], dPdv[i], r_tangent_matrix[i]);
+    }
+  });
+}
+
 /** \} */
 
 /* -------------------------------------------------------------------- */
@@ -657,84 +688,65 @@ void multires_reshape_store_original_grids(MultiresReshapeContext *reshape_conte
   reshape_context->orig.grid_size = math::sqrt(mdisps->totdisp);
 }
 
+/**
+ * Called for every grid coordinate at a level, with the base mesh limit surface there (its point
+ * and tangent space, #multires_reshape_evaluate_base_mesh_limit_at_grid).
+ */
 using ForeachGridCoordinateCallback = void (*)(const MultiresReshapeContext *reshape_context,
                                                const GridCoord *grid_coord,
-                                               void *userdata_v);
+                                               const float3 &P,
+                                               const float3x3 &tangent_matrix);
 
-struct ForeachGridCoordinateTaskData {
-  const MultiresReshapeContext *reshape_context;
-
-  int grid_size;
-  float grid_size_1_inv;
-
-  ForeachGridCoordinateCallback callback;
-  void *callback_userdata_v;
-};
-
-static void foreach_grid_face_coordinate_task(void *__restrict userdata_v,
-                                              const int face_index,
-                                              const TaskParallelTLS *__restrict /*tls*/)
-{
-  ForeachGridCoordinateTaskData *data = static_cast<ForeachGridCoordinateTaskData *>(userdata_v);
-
-  const MultiresReshapeContext *reshape_context = data->reshape_context;
-
-  const OffsetIndices faces = reshape_context->base_faces;
-  const int grid_size = data->grid_size;
-  const float grid_size_1_inv = 1.0f / (float(grid_size) - 1.0f);
-
-  const int num_corners = faces[face_index].size();
-  int grid_index = faces[face_index].start();
-  for (int corner = 0; corner < num_corners; ++corner, ++grid_index) {
-    for (int y = 0; y < grid_size; ++y) {
-      const float v = float(y) * grid_size_1_inv;
-      for (int x = 0; x < grid_size; ++x) {
-        const float u = float(x) * grid_size_1_inv;
-
-        GridCoord grid_coord;
-        grid_coord.grid_index = grid_index;
-        grid_coord.u = u;
-        grid_coord.v = v;
-
-        data->callback(data->reshape_context, &grid_coord, data->callback_userdata_v);
-      }
-    }
-  }
-}
-
-/* Run given callback for every grid coordinate at a given level. */
+/**
+ * Run the callback for every grid coordinate at a given level, in batches of
+ * #bke::subdiv::EVAL_BATCH_POINTS consecutive grid elements: the limit points of a batch are
+ * evaluated together (on the GPU where possible), then the callbacks run in parallel (each works
+ * on its own element).
+ */
 static void foreach_grid_coordinate(const MultiresReshapeContext *reshape_context,
                                     const int level,
-                                    ForeachGridCoordinateCallback callback,
-                                    void *userdata_v)
+                                    ForeachGridCoordinateCallback callback)
 {
-  ForeachGridCoordinateTaskData data;
-  data.reshape_context = reshape_context;
-  data.grid_size = bke::subdiv::grid_size_from_level(level);
-  data.grid_size_1_inv = 1.0f / (float(data.grid_size) - 1.0f);
-  data.callback = callback;
-  data.callback_userdata_v = userdata_v;
+  const int grid_size = bke::subdiv::grid_size_from_level(level);
+  const int64_t grid_area = int64_t(grid_size) * grid_size;
+  const float grid_size_1_inv = 1.0f / (float(grid_size) - 1.0f);
+  const int64_t elements_num = int64_t(reshape_context->num_grids) * grid_area;
+  const int64_t batch_max = std::min<int64_t>(elements_num, bke::subdiv::EVAL_BATCH_POINTS);
 
-  TaskParallelSettings parallel_range_settings;
-  BLI_parallel_range_settings_defaults(&parallel_range_settings);
-  parallel_range_settings.min_iter_per_thread = 1;
-
-  const Mesh *base_mesh = reshape_context->base_mesh;
-  const int num_faces = base_mesh->faces_num;
-  BLI_task_parallel_range(
-      0, num_faces, &data, foreach_grid_face_coordinate_task, &parallel_range_settings);
+  Array<GridCoord> grid_coords(batch_max);
+  Array<float3> P(batch_max);
+  Array<float3x3> tangent_matrices(batch_max);
+  for (int64_t start = 0; start < elements_num; start += batch_max) {
+    const IndexRange batch = IndexRange(std::min<int64_t>(batch_max, elements_num - start));
+    threading::parallel_for(batch, 4096, [&](const IndexRange range) {
+      for (const int64_t i : range) {
+        const int64_t element = start + i;
+        const int offset = int(element % grid_area);
+        GridCoord &grid_coord = grid_coords[i];
+        grid_coord.grid_index = int(element / grid_area);
+        grid_coord.u = float(offset % grid_size) * grid_size_1_inv;
+        grid_coord.v = float(offset / grid_size) * grid_size_1_inv;
+      }
+    });
+    multires_reshape_evaluate_base_mesh_limit_at_grids(
+        reshape_context,
+        grid_coords.as_span().slice(batch),
+        P.as_mutable_span().slice(batch),
+        tangent_matrices.as_mutable_span().slice(batch));
+    threading::parallel_for(batch, 4096, [&](const IndexRange range) {
+      for (const int64_t i : range) {
+        callback(reshape_context, &grid_coords[i], P[i], tangent_matrices[i]);
+      }
+    });
+  }
 }
 
 static void object_grid_element_to_tangent_displacement(
     const MultiresReshapeContext *reshape_context,
     const GridCoord *grid_coord,
-    void * /*userdata_v*/)
+    const float3 &P,
+    const float3x3 &tangent_matrix)
 {
-  float3 P;
-  float3x3 tangent_matrix;
-  multires_reshape_evaluate_base_mesh_limit_at_grid(
-      reshape_context, grid_coord, P, tangent_matrix);
-
   const float3x3 inv_tangent_matrix = math::invert(tangent_matrix);
 
   ReshapeGridElement grid_element = multires_reshape_grid_element_for_grid_coord(reshape_context,
@@ -750,10 +762,8 @@ static void object_grid_element_to_tangent_displacement(
 void multires_reshape_object_grids_to_tangent_displacement(
     const MultiresReshapeContext *reshape_context)
 {
-  foreach_grid_coordinate(reshape_context,
-                          reshape_context->top.level,
-                          object_grid_element_to_tangent_displacement,
-                          nullptr);
+  foreach_grid_coordinate(
+      reshape_context, reshape_context->top.level, object_grid_element_to_tangent_displacement);
 }
 
 /** \} */
@@ -767,13 +777,9 @@ void multires_reshape_object_grids_to_tangent_displacement(
 
 static void assign_final_coords_from_mdisps(const MultiresReshapeContext *reshape_context,
                                             const GridCoord *grid_coord,
-                                            void * /*userdata_v*/)
+                                            const float3 &P,
+                                            const float3x3 &tangent_matrix)
 {
-  float3 P;
-  float3x3 tangent_matrix;
-  multires_reshape_evaluate_base_mesh_limit_at_grid(
-      reshape_context, grid_coord, P, tangent_matrix);
-
   ReshapeGridElement grid_element = multires_reshape_grid_element_for_grid_coord(reshape_context,
                                                                                  grid_coord);
   const float3 D = math::transform_direction(tangent_matrix, *grid_element.displacement);
@@ -788,18 +794,14 @@ void multires_reshape_assign_final_coords_from_mdisps(
   BLI_assert(reshape_context->orig.mdisps != nullptr);
 
   foreach_grid_coordinate(
-      reshape_context, reshape_context->top.level, assign_final_coords_from_mdisps, nullptr);
+      reshape_context, reshape_context->top.level, assign_final_coords_from_mdisps);
 }
 
 static void assign_final_elements_from_orig_mdisps(const MultiresReshapeContext *reshape_context,
                                                    const GridCoord *grid_coord,
-                                                   void * /*userdata_v*/)
+                                                   const float3 &P,
+                                                   const float3x3 &tangent_matrix)
 {
-  float3 P;
-  float3x3 tangent_matrix;
-  multires_reshape_evaluate_base_mesh_limit_at_grid(
-      reshape_context, grid_coord, P, tangent_matrix);
-
   const ReshapeConstGridElement orig_grid_element =
       multires_reshape_orig_grid_element_for_grid_coord(reshape_context, grid_coord);
 
@@ -820,10 +822,8 @@ void multires_reshape_assign_final_elements_from_orig_mdisps(
   /* The final elements are calculated from the original grids. */
   BLI_assert(reshape_context->orig.mdisps != nullptr);
 
-  foreach_grid_coordinate(reshape_context,
-                          reshape_context->top.level,
-                          assign_final_elements_from_orig_mdisps,
-                          nullptr);
+  foreach_grid_coordinate(
+      reshape_context, reshape_context->top.level, assign_final_elements_from_orig_mdisps);
 }
 
 /** \} */

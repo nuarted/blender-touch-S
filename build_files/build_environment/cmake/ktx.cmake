@@ -12,6 +12,7 @@ set(OPENTIMELINEIO_EXTRA_ARGS
     -DASTCENC_ISA_SSE41=ON
     -DASTCENC_ISA_SSE2=OFF
     -Dzstd_ROOT=${LIBDIR}/zstd
+    -Dzstd_DIR=${LIBDIR}/zstd/lib/cmake/zstd
 )
 
 

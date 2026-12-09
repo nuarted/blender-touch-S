@@ -54,6 +54,7 @@ static void calc_node(const Depsgraph &depsgraph,
                       Object &object,
                       const Brush &brush,
                       const float strength,
+                      const Span<float3> cached_limit,
                       bke::pbvh::GridsNode &node,
                       LocalData &tls)
 {
@@ -69,9 +70,37 @@ static void calc_node(const Depsgraph &depsgraph,
 
   tls.translations.resize(positions.size());
   const MutableSpan<float3> translations = tls.translations;
-  calc_limit_positions(subdiv_ccg, grids, translations);
-  for (const int i : positions.index_range()) {
-    translations[i] -= positions[i];
+  if (!cached_limit.is_empty()) {
+    /* SHARiT: the limit positions kept between strokes (#BKE_subdiv_ccg_limit_positions_begin,
+     * the same values), filled only where the factor isn't 0: elsewhere the translation is scaled
+     * to 0 anyway. */
+    const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+    const Span<float> factors = tls.factors;
+    Vector<int> grid_verts;
+    for (const int i : grids.index_range()) {
+      const int start = i * key.grid_area;
+      grid_verts.clear();
+      for (const int offset : IndexRange(key.grid_area)) {
+        if (factors[start + offset] != 0.0f) {
+          grid_verts.append(offset);
+        }
+      }
+      if (!grid_verts.is_empty()) {
+        BKE_subdiv_ccg_limit_positions_fill(subdiv_ccg, grids[i], grid_verts);
+      }
+      const int64_t grid_start = int64_t(grids[i]) * key.grid_area;
+      for (const int offset : IndexRange(key.grid_area)) {
+        const int k = start + offset;
+        translations[k] = factors[k] != 0.0f ? cached_limit[grid_start + offset] - positions[k] :
+                                               float3(0.0f);
+      }
+    }
+  }
+  else {
+    calc_limit_positions(subdiv_ccg, grids, translations);
+    for (const int i : positions.index_range()) {
+      translations[i] -= positions[i];
+    }
   }
   scale_translations(translations, tls.factors);
 
@@ -93,13 +122,16 @@ void do_displacement_eraser_brush(const Depsgraph &depsgraph,
   const Brush &brush = *BKE_paint_brush_for_read(&sd.paint);
   const float strength = std::min(ss.cache->bstrength, 1.0f);
 
+  /* Empty when the cache is off: each dab evaluates its grids. */
+  const Span<float3> cached_limit = BKE_subdiv_ccg_limit_positions_begin(subdiv_ccg);
+
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
   MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
   node_mask.foreach_index(
       [&](const int i) {
         LocalData &tls = all_tls.local();
-        calc_node(depsgraph, sd, object, brush, strength, nodes[i], tls);
+        calc_node(depsgraph, sd, object, brush, strength, cached_limit, nodes[i], tls);
         bke::pbvh::update_node_bounds_grids(subdiv_ccg.grid_area, positions, nodes[i]);
       },
       exec_mode::grain_size(1));

@@ -611,6 +611,19 @@ static void view2d_curRect_validate_resize(View2D *v2d, bool resize)
           cur->ymax += height - BLI_rctf_size_y(cur);
         }
       }
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: a list of panels (laid out downward from its top) keeps its top edge when its
+       * region's size changes, not its centre. On the iPad a region's size changes without the
+       * user dragging an edge: a panel window opens at the sheet's size, not the size Blender
+       * asked for, the iPad turns, a drawer opens. Kept by its centre, Preferences opened with
+       * the first rows of both its lists above the top edge, under the sheet's title bar (half
+       * the difference between the two sizes: 47 and 54 pixels, 11-29). */
+      else if (resize && (v2d->align & V2D_ALIGN_NO_POS_Y) && !(v2d->align & V2D_ALIGN_NO_NEG_Y) &&
+               v2d->keeptot == V2D_KEEPTOT_BOUNDS)
+      {
+        cur->ymin = cur->ymax - height;
+      }
+#endif
       else {
         temp = BLI_rctf_cent_y(cur);
         dh = height * 0.5f;
@@ -2136,10 +2149,35 @@ void view2d_text_cache_add_rectf(
   }
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+static const View2DTextSink *g_sharit_text_sink = nullptr;
+
+void view2d_text_cache_sink_set(const View2DTextSink *sink)
+{
+  /* Set only while none is set (the caller clears it with a scope guard around one draw). */
+  BLI_assert(sink == nullptr || g_sharit_text_sink == nullptr);
+  g_sharit_text_sink = sink;
+}
+#endif
+
 void view2d_text_cache_draw(ARegion *region)
 {
   View2DString *v2s;
   int col_pack_prev = 0;
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (g_sharit_text_sink != nullptr) {
+    for (v2s = g_v2d_strings; v2s; v2s = v2s->next) {
+      (*g_sharit_text_sink)(v2s->rect, v2s->mval, v2s->col.ub, v2s->str);
+    }
+    g_v2d_strings = nullptr;
+    if (g_v2d_strings_arena) {
+      BLI_memarena_free(g_v2d_strings_arena);
+      g_v2d_strings_arena = nullptr;
+    }
+    return;
+  }
+#endif
 
   /* investigate using BLF_ascender() */
   const int font_id = BLF_default();

@@ -43,7 +43,12 @@ void main()
   }
   else {
     alpha = texture(color_buffer, screen_uv).a;
+#ifdef BACKGROUND_ON_CLEARED_OUTPUT
+    /* Only used for the alpha below, which the blend onto the cleared output discards. */
+    depth = 0.0f;
+#else
     depth = texture(depth_buffer, screen_uv).r;
+#endif
   }
 
   float3 bg_col;
@@ -113,5 +118,10 @@ void main()
     if (depth == 1.0f && alpha == 1.0f) {
       frag_color.a = 1.0f;
     }
+#ifdef BACKGROUND_ON_CLEARED_OUTPUT
+    /* Written without blending: `DRW_STATE_BLEND_BACKGROUND` onto the cleared output (all zero)
+     * gives this color and alpha `DST.a * SRC.a` = 0. */
+    frag_color.a = 0.0f;
+#endif
   }
 }

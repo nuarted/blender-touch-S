@@ -37,6 +37,14 @@
 
 #include "view3d_navigate.hh" /* own include */
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "BLI_time.hh"
+#  include "BLI_vector.hh"
+#  include "DNA_screen_types.h"
+#  include "DNA_windowmanager_types.h"
+#  include "ED_view3d.hh"
+#endif
+
 namespace blender {
 
 /* Prototypes. */
@@ -611,8 +619,80 @@ wmOperatorStatus view3d_navigate_invoke_impl(bContext *C,
 
   viewops_data_free(C, vod);
   op->customdata = nullptr;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if ((ret & OPERATOR_FINISHED) && ELEM(event->type, MOUSEPAN, MOUSEZOOM, MOUSEROTATE)) {
+    ED_view3d_ios_navigation_hold(CTX_wm_region(C));
+  }
+#endif
   return ret;
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** Views kept navigating by gestures, and when their last gesture event came. */
+struct IOSNavigationHold {
+  ARegion *region;
+  double time;
+};
+static Vector<IOSNavigationHold> g_ios_navigation_holds;
+/** How long after a gesture's last event the view still counts as moving. */
+static constexpr double IOS_NAVIGATION_HOLD_S = 0.12;
+
+void ED_view3d_ios_navigation_hold(ARegion *region)
+{
+  if (region == nullptr || region->regiontype != RGN_TYPE_WINDOW || !region->regiondata) {
+    return;
+  }
+  RegionView3D *rv3d = static_cast<RegionView3D *>(region->regiondata);
+  rv3d->rflag |= RV3D_NAVIGATING;
+  const double now = BLI_time_now_seconds();
+  for (IOSNavigationHold &hold : g_ios_navigation_holds) {
+    if (hold.region == region) {
+      hold.time = now;
+      return;
+    }
+  }
+  g_ios_navigation_holds.append({region, now});
+}
+
+void ED_view3d_ios_navigation_settle(bContext *C)
+{
+  if (g_ios_navigation_holds.is_empty()) {
+    return;
+  }
+  const double now = BLI_time_now_seconds();
+  wmWindowManager *wm = CTX_wm_manager(C);
+  Vector<IOSNavigationHold> keep;
+  for (const IOSNavigationHold &hold : g_ios_navigation_holds) {
+    /* The region may be gone (a file loaded, a workspace switched): find it among the live ones. */
+    bool alive = false;
+    for (wmWindow &win : wm->windows) {
+      bScreen *screen = WM_window_get_active_screen(&win);
+      if (screen == nullptr) {
+        continue;
+      }
+      for (ScrArea &area : screen->areabase) {
+        for (ARegion &region : area.regionbase) {
+          alive |= &region == hold.region;
+        }
+      }
+    }
+    if (!alive) {
+      continue;
+    }
+    if (now - hold.time < IOS_NAVIGATION_HOLD_S) {
+      keep.append(hold);
+      continue;
+    }
+    RegionView3D *rv3d = static_cast<RegionView3D *>(hold.region->regiondata);
+    if (rv3d) {
+      rv3d->rflag &= ~RV3D_NAVIGATING;
+    }
+    /* The still view, drawn again at full quality. */
+    ED_region_tag_redraw(hold.region);
+  }
+  g_ios_navigation_holds = std::move(keep);
+}
+#endif
 
 /** \} */
 
@@ -1281,8 +1361,21 @@ bool ED_view3d_navigation_do(bContext *C,
         break;
       }
 
-      op_return = view3d_navigation_invoke_generic(
-          C, vod, event, kmi.ptr, nav_type, depth_loc_override);
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (iOS): a gesture navigates as `view3d.rotate` and `view3d.zoom` do outside a
+       * modal operator (their `invoke`): a two-finger drag pans, a pinch zooms by its spread. */
+      if (nav_type == &ViewOpsType_rotate && event->type == MOUSEPAN) {
+        op_return = view3d_touch_navigate(C, event);
+      }
+      else if (nav_type == &ViewOpsType_zoom && event->type == MOUSEZOOM) {
+        op_return = view3d_touch_zoom(C, event);
+      }
+      else
+#endif
+      {
+        op_return = view3d_navigation_invoke_generic(
+            C, vod, event, kmi.ptr, nav_type, depth_loc_override);
+      }
 
       if (op_return == OPERATOR_RUNNING_MODAL) {
         vod_intern->is_modal_event = true;

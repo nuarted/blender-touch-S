@@ -78,6 +78,10 @@
 #include "WM_types.hh"
 
 #include "sequencer_intern.hh"
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_sequencer.hh"
+#endif
 #include "sequencer_quads_batch.hh"
 #include "sequencer_scopes.hh"
 
@@ -321,6 +325,13 @@ static void sequencer_preview_clear()
 {
   ui::theme::frame_buffer_clear(TH_SEQ_PREVIEW);
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT: a native canvas's targets while #sequencer_preview_region_draw_sharit draws; null
+ * otherwise (then the region's viewport, as always). */
+static gpu::FrameBuffer *g_sharit_color_fb = nullptr;
+static gpu::FrameBuffer *g_sharit_overlay_fb = nullptr;
+#endif
 
 /* Semantic utility to get a rectangle with positions that correspond to a full frame drawn in the
  * preview region. */
@@ -1223,6 +1234,13 @@ static void text_edit_draw(const bContext *C)
  * Used in cases when there is no editing, or when the display is set to NONE. */
 static void sequencer_preview_draw_empty(ARegion &region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (g_sharit_overlay_fb != nullptr) {
+    GPU_framebuffer_bind_no_srgb(g_sharit_overlay_fb);
+    sequencer_preview_clear();
+    return;
+  }
+#endif
   GPUViewport *viewport = WM_draw_region_get_bound_viewport(&region);
   BLI_assert(viewport);
 
@@ -1246,12 +1264,19 @@ static void preview_draw_begin(const bContext *C,
   sequencer_stop_running_jobs(C, CTX_data_sequencer_scene(C));
 
   GPUViewport *viewport = WM_draw_region_get_bound_viewport(&region);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: in the native pass the canvas merges its targets with the scene's settings itself. */
+  if (g_sharit_color_fb == nullptr) {
+#endif
   BLI_assert(viewport);
 
   /* Configure color space used by the viewport.
    * This also checks for HDR support and enables it for the viewport when found and needed. */
   GPU_viewport_colorspace_set(
       viewport, &view_settings, &display_settings, render_data.dither_intensity);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  }
+#endif
 
   GPU_depth_test(GPU_DEPTH_NONE);
 
@@ -1280,6 +1305,13 @@ static void preview_draw_end(const bContext *C)
 /* Configure current GPU state to draw on the color render frame-buffer of the viewport. */
 static void preview_draw_color_render_begin(ARegion &region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (g_sharit_color_fb != nullptr) {
+    GPU_framebuffer_bind(g_sharit_color_fb);
+    GPU_framebuffer_clear_color(g_sharit_color_fb, double4(0.0));
+    return;
+  }
+#endif
   GPUViewport *viewport = WM_draw_region_get_bound_viewport(&region);
   BLI_assert(viewport);
 
@@ -1292,6 +1324,13 @@ static void preview_draw_color_render_begin(ARegion &region)
 /* Configure current GPU state to draw on the overlay frame-buffer of the viewport. */
 static void preview_draw_overlay_begin(ARegion &region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (g_sharit_overlay_fb != nullptr) {
+    GPU_framebuffer_bind_no_srgb(g_sharit_overlay_fb);
+    sequencer_preview_clear();
+    return;
+  }
+#endif
   GPUViewport *viewport = WM_draw_region_get_bound_viewport(&region);
   BLI_assert(viewport);
 
@@ -1774,7 +1813,12 @@ static void sequencer_preview_draw_overlays(const bContext *C,
   }
 
   /* FPS counter. */
-  if ((U.uiflag & USER_SHOW_FPS) && (space_sequencer.flag & SEQ_SHOW_OVERLAY) &&
+#ifdef WITH_APPLE_CROSSPLATFORM
+  const bool sharit = g_sharit_overlay_fb != nullptr;
+#else
+  const bool sharit = false;
+#endif
+  if (!sharit && (U.uiflag & USER_SHOW_FPS) && (space_sequencer.flag & SEQ_SHOW_OVERLAY) &&
       (CTX_wm_screen(C)->state != SCREENFULL) && ED_screen_animation_no_scrub(&wm))
   {
     const rcti *rect = ED_region_visible_rect(&region);
@@ -1798,6 +1842,16 @@ static void sequencer_preview_draw_overlays(const bContext *C,
 
 void sequencer_preview_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's native preview, when switched on: the shared canvas host draws the region (Blender's
+   * own preview drawing into its targets, the controls native); if it refuses the region, Blender
+   * draws it as usual. (Not while the native preview's own draw runs this.) */
+  if (g_sharit_overlay_fb == nullptr && ed::sharit::seq_preview_native(C, region) &&
+      ed::sharit::seq_preview_draw(C, region))
+  {
+    return;
+  }
+#endif
   const wmWindowManager *wm = CTX_wm_manager(C);
   const ScrArea *area = CTX_wm_area(C);
   const SpaceSeq &space_sequencer = *area->spacedata.first_as<SpaceSeq>();
@@ -1924,6 +1978,20 @@ void sequencer_preview_region_draw(const bContext *C, ARegion *region)
 
   preview_draw_end(C);
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+void sequencer_preview_region_draw_sharit(const bContext *C,
+                                          ARegion *region,
+                                          gpu::FrameBuffer *color_fb,
+                                          gpu::FrameBuffer *overlay_fb)
+{
+  g_sharit_color_fb = color_fb;
+  g_sharit_overlay_fb = overlay_fb;
+  sequencer_preview_region_draw(C, region);
+  g_sharit_color_fb = nullptr;
+  g_sharit_overlay_fb = nullptr;
+}
+#endif
 
 void sequencer_scrubbing_region_draw(const bContext *C, ARegion *region)
 {

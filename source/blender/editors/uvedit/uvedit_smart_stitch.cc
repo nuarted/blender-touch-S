@@ -1891,6 +1891,58 @@ static void stitch_draw(const bContext * /*C*/, ARegion * /*region*/, void *arg)
   }
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+bool ED_uvedit_stitch_preview_get(const wmOperator *op, UVStitchPreview &r_preview)
+{
+  r_preview = UVStitchPreview();
+  if (op == nullptr || op->type == nullptr || !STREQ(op->type->idname, "UV_OT_stitch") ||
+      op->customdata == nullptr)
+  {
+    return false;
+  }
+  const StitchStateContainer *ssc = static_cast<const StitchStateContainer *>(op->customdata);
+  r_preview.vert_mode = ssc->mode == STITCH_VERT;
+  auto uv = [](const float *p, const uint i) { return float2(p[i * 2], p[i * 2 + 1]); };
+  for (uint ob_index = 0; ob_index < ssc->objects_len; ob_index++) {
+    const StitchPreviewer *preview = ssc->states[ob_index] ? ssc->states[ob_index]->stitch_preview :
+                                                            nullptr;
+    if (preview == nullptr) {
+      continue;
+    }
+    if (preview->static_tris) {
+      for (uint i = 0; i < preview->num_static_tris * 3; i++) {
+        r_preview.static_tris.append(uv(preview->static_tris, i));
+      }
+    }
+    if (preview->preview_polys) {
+      /* As `stitch_draw`: each face fanned from its first corner, and its outline. */
+      uint index = 0;
+      for (uint i = 0; i < preview->num_polys; i++) {
+        const uint n = preview->uvs_per_polygon[i];
+        for (uint j = 0; j < n; j++) {
+          r_preview.face_edges.append(uv(preview->preview_polys, index + j));
+          r_preview.face_edges.append(uv(preview->preview_polys, index + (j + 1) % n));
+          if (j >= 1 && j + 1 < n) {
+            r_preview.face_tris.append(uv(preview->preview_polys, index));
+            r_preview.face_tris.append(uv(preview->preview_polys, index + j));
+            r_preview.face_tris.append(uv(preview->preview_polys, index + j + 1));
+          }
+        }
+        index += n;
+      }
+    }
+    const uint per = r_preview.vert_mode ? 1 : 2;
+    for (uint i = 0; i < preview->num_stitchable * per; i++) {
+      r_preview.stitchable.append(uv(preview->preview_stitchable, i));
+    }
+    for (uint i = 0; i < preview->num_unstitchable * per; i++) {
+      r_preview.unstitchable.append(uv(preview->preview_unstitchable, i));
+    }
+  }
+  return true;
+}
+#endif
+
 static UvEdge *uv_edge_get(BMLoop *l, StitchState *state)
 {
   UvEdge tmp_edge;

@@ -38,6 +38,9 @@
 #include "RNA_path.hh"
 
 #include "text_format.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_text.hh"
+#endif
 #include "text_intern.hh" /* Own include. */
 
 namespace blender {
@@ -323,6 +326,13 @@ static void text_main_region_init(wmWindowManager *wm, ARegion *region)
 
 static void text_main_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's native text view, when on: the shared canvas host owns the region (a native text view
+   * over Blender's Text); if it refuses the region, Blender draws it as usual. */
+  if (ed::sharit::text_region_native(C, region) && ed::sharit::text_region_draw(C, region)) {
+    return;
+  }
+#endif
   /* Draw entirely, view changes should be handled here. */
   SpaceText *st = CTX_wm_space_text(C);
   // View2D *v2d = &region->v2d;

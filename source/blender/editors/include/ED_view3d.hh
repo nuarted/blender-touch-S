@@ -236,6 +236,14 @@ void ED_view3d_depth_override(Depsgraph *depsgraph,
                               bool use_overlay,
                               ViewDepths **r_depths);
 void ED_view3d_depths_free(ViewDepths *depths);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: when \a region's latest frame was SHARiT's own (memoryless depth), draws its depth
+ * texture with #ED_view3d_depth_override, once until SHARiT's frame draws the region again; for
+ * readers of the depth as drawn. Does nothing otherwise. Returns true when it drew.
+ */
+bool ED_view3d_depth_ensure(Depsgraph *depsgraph, ARegion *region, View3D *v3d);
+#endif
 bool ED_view3d_depth_read_cached(const ViewDepths *vd,
                                  const int mval[2],
                                  int margin,
@@ -1466,9 +1474,29 @@ bool ED_localview_exit_if_empty(const Depsgraph *depsgraph,
 bool ED_view3d_local_collections_set(const Main *bmain, View3D *v3d);
 void ED_view3d_local_collections_reset(const bContext *C, bool reset_all);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * iOS: finger gestures navigate with one trackpad event at a time (no modal operator), so the view
+ * would never show as navigating and every draw engine would draw each moving frame at full
+ * quality (restarting anti-aliasing every frame). A gesture's view keeps #RV3D_NAVIGATING until
+ * its events stop for a moment; #ED_view3d_ios_navigation_settle (each main loop iteration) clears
+ * it then and redraws once at full quality.
+ */
+void ED_view3d_ios_navigation_hold(ARegion *region);
+void ED_view3d_ios_navigation_settle(bContext *C);
+/**
+ * Touch: the main view's info text (the view's name, the selection, the grid unit, the engines'
+ * info, the performance figures, the statistics) read for Touch's native readouts, nothing
+ * drawn: what `view3d_draw_region_info` writes, run alone by SHARiT's frame, whose pass leaves
+ * Blender's text out. False (nothing read) when the readouts don't take `region`.
+ */
+bool ED_view3d_region_info_native(const bContext *C, ARegion *region);
+#endif
+
 #ifdef WITH_XR_OPENXR
 void ED_view3d_xr_mirror_update(const ScrArea *area, const View3D *v3d, bool enable);
 void ED_view3d_xr_shading_update(wmWindowManager *wm, const View3D *v3d, const Scene *scene);
+
 bool ED_view3d_is_region_xr_mirror_active(const wmWindowManager *wm,
                                           const View3D *v3d,
                                           const ARegion *region);

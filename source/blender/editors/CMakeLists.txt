@@ -56,6 +56,24 @@ if(WITH_BLENDER)
   add_subdirectory(util)
   add_subdirectory(uvedit)
   add_subdirectory(screen)
+
+  # SHARiT's own panel system (decision 15; iOS only).
+  if(WITH_APPLE_CROSSPLATFORM)
+    add_subdirectory(sharit)
+    # SHARiT's native node editors (own library, own files).
+    add_subdirectory(sharit/node)
+    # SHARiT's native Video Sequencer (own library, own files).
+    add_subdirectory(sharit/sequencer)
+    # SHARiT's native Text Editor (own library, own files).
+    add_subdirectory(sharit/text)
+    # SHARiT's native Python Console (own library, own files).
+    add_subdirectory(sharit/console)
+    # SHARiT's native Info editor (own library, own files).
+    add_subdirectory(sharit/info)
+    # SHARiT's native File and Asset Browser editors (own library, own files).
+    add_subdirectory(sharit/file_browser)
+    add_subdirectory(sharit/spreadsheet)
+  endif()
 endif()
 
 add_subdirectory(datafiles)

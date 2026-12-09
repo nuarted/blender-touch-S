@@ -73,7 +73,19 @@ static void set_global_break(bContext &C)
   WM_jobs_stop_all_from_owner(CTX_wm_manager(&C), CTX_data_scene(&C));
 }
 
-void template_running_jobs(Layout *layout, bContext *C)
+/**
+ * The job the status bar shows now (the first that matters in the walk below), how its close
+ * button cancels it, and the operator its icon runs. `owner` null: none.
+ */
+struct RunningJob {
+  void *owner = nullptr;
+  int icon = 0;
+  std::function<void(bContext &)> cancel_fn = nullptr;
+  const char *op_name = nullptr;
+  const char *op_description = nullptr;
+};
+
+static RunningJob running_job_find(bContext *C)
 {
   Main *bmain = CTX_data_main(C);
   wmWindowManager *wm = CTX_wm_manager(C);
@@ -84,9 +96,6 @@ void template_running_jobs(Layout *layout, bContext *C)
   std::function<void(bContext &)> cancel_fn = nullptr;
   const char *op_name = nullptr;
   const char *op_description = nullptr;
-
-  Block *block = layout->block();
-  block_layout_set_current(block, layout);
 
   /* another scene can be rendering too, for example via compositor */
   for (Scene &scene : bmain->scenes) {
@@ -234,6 +243,94 @@ void template_running_jobs(Layout *layout, bContext *C)
       icon = ICON_TEXTURE;
     }
   }
+
+  return {owner, icon, std::move(cancel_fn), op_name, op_description};
+}
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT (Touch, where the status bar's area is not drawn): the same job for a native progress
+ * capsule. Run with the main window and one of its areas in the context, as the status bar's own
+ * draw has them (the walk reads the area's type, a cancel the window's scene).
+ */
+static void running_job_in_main_window(bContext *C, FunctionRef<void(RunningJob &job)> fn)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  wmWindow *win = wm ? wm->windows.first() : nullptr;
+  const bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  /* The status bar's own area (one of the window's global areas), else an editor that is not a
+   * node editor (for one of those the walk leaves a bake job out). */
+  ScrArea *area = nullptr;
+  if (win) {
+    for (ScrArea &global_area : win->global_areas.areabase) {
+      if (global_area.spacetype == SPACE_STATUSBAR) {
+        area = &global_area;
+      }
+    }
+  }
+  if (area == nullptr && screen) {
+    for (const ScrArea &screen_area : screen->areabase) {
+      if (area == nullptr && screen_area.spacetype != SPACE_NODE) {
+        area = const_cast<ScrArea *>(&screen_area);
+      }
+    }
+  }
+  if (area == nullptr) {
+    return;
+  }
+  wmWindow *prev_win = CTX_wm_window(C);
+  ScrArea *prev_area = CTX_wm_area(C);
+  ARegion *prev_region = CTX_wm_region(C);
+  CTX_wm_window_set(C, win);
+  CTX_wm_area_set(C, area);
+  RunningJob job = running_job_find(C);
+  fn(job);
+  CTX_wm_window_set(C, prev_win);
+  CTX_wm_area_set(C, prev_area);
+  CTX_wm_region_set(C, prev_region);
+}
+
+bool running_job_native(
+    bContext *C, std::string &r_name, float &r_progress, bool &r_active, bool &r_can_cancel)
+{
+  bool found = false;
+  running_job_in_main_window(C, [&](RunningJob &job) {
+    if (job.owner == nullptr) {
+      return;
+    }
+    wmWindowManager *wm = CTX_wm_manager(C);
+    found = true;
+    r_active = !(G.is_break || WM_jobs_is_stopped(wm, job.owner));
+    r_progress = WM_jobs_progress(wm, job.owner);
+    r_name = r_active ? RPT_(WM_jobs_name(wm, job.owner)) : RPT_("Canceling...");
+    r_can_cancel = bool(job.cancel_fn) && !wm->runtime->is_interface_locked;
+  });
+  return found;
+}
+
+void running_job_native_cancel(bContext *C)
+{
+  running_job_in_main_window(C, [&](RunningJob &job) {
+    if (job.owner && job.cancel_fn && !CTX_wm_manager(C)->runtime->is_interface_locked) {
+      job.cancel_fn(*C);
+    }
+  });
+}
+#endif
+
+void template_running_jobs(Layout *layout, bContext *C)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+
+  Block *block = layout->block();
+  block_layout_set_current(block, layout);
+
+  RunningJob job = running_job_find(C);
+  void *owner = job.owner;
+  const int icon = job.icon;
+  std::function<void(bContext &)> cancel_fn = std::move(job.cancel_fn);
+  const char *op_name = job.op_name;
+  const char *op_description = job.op_description;
 
   if (owner) {
     const uiFontStyle *fstyle = UI_FSTYLE_WIDGET;

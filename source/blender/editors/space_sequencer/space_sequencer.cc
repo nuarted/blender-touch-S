@@ -53,6 +53,10 @@
 
 #include "sequencer_intern.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_sequencer.hh"
+#endif
+
 namespace blender::ed::vse {
 
 /**************************** common state *****************************/
@@ -483,6 +487,14 @@ static void sequencer_main_region_init(wmWindowManager *wm, ARegion *region)
 /* Strip editing timeline. */
 static void sequencer_main_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's native timeline, when switched on: the shared canvas host draws the region (Blender's
+   * own strip drawing into its targets, the text and the interface native); if it refuses the
+   * region, Blender draws it as usual. */
+  if (ed::sharit::seq_region_native(C, region) && ed::sharit::seq_region_draw(C, region)) {
+    return;
+  }
+#endif
   draw_timeline_seq(C, region);
 
   /* If we have any pending scene strip thumbnail requests, tag the area for a refresh
@@ -1182,6 +1194,14 @@ static void sequencer_channel_region_init(wmWindowManager *wm, ARegion *region)
 
 static void sequencer_channel_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's native channels column, when the native timeline is on: the shared canvas host draws
+   * the region (each channel's name, mute and lock as native controls); if it refuses the region,
+   * Blender draws it as usual. */
+  if (ed::sharit::seq_channels_native(C, region) && ed::sharit::seq_channels_draw(C, region)) {
+    return;
+  }
+#endif
   draw_channels(C, region);
 }
 
@@ -1266,6 +1286,11 @@ static void sequencer_scrubbing_region_layout(const bContext *C, ARegion *region
 
 void ED_spacetype_sequencer()
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the Sequencer's header, popover and sidebar descriptions for Touch's native header,
+   * popovers and the dock's Tool tab. */
+  ed::sharit::seq_descriptions_register();
+#endif
   std::unique_ptr<SpaceType> st = std::make_unique<SpaceType>();
   ARegionType *art;
 

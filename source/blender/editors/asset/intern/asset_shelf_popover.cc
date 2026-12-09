@@ -59,6 +59,14 @@ void type_popup_unlink(const AssetShelfType &shelf_type)
   }
 }
 
+void popup_shelves_new_file()
+{
+  for (AssetShelf *shelf : StaticPopupShelves::shelves()) {
+    settings_set_all_catalog_active(shelf->settings);
+    shelf->settings.search_string[0] = '\0';
+  }
+}
+
 static AssetShelf *lookup_shelf_for_popup(const bContext &C, const AssetShelfType &shelf_type)
 {
   Vector<AssetShelf *> &popup_shelves = StaticPopupShelves::shelves();

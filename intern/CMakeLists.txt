@@ -11,6 +11,11 @@ add_subdirectory(memutil)
 add_subdirectory(opensubdiv)
 add_subdirectory(profile)
 add_subdirectory(mikktspace)
+
+# SHARiT's control kit (UIKit; iOS only).
+if(WITH_APPLE_CROSSPLATFORM)
+  add_subdirectory(sharit_kit)
+endif()
 add_subdirectory(eigen)
 add_subdirectory(sky)
 

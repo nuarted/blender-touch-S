@@ -8,6 +8,7 @@
 
 #ifndef WITH_PYTHON_MODULE
 
+#  include <atomic>
 #  include <cerrno>
 #  include <cstdlib>
 #  include <mutex>
@@ -155,8 +156,28 @@ static void sig_cleanup_and_terminate(int signum)
 #  endif
 }
 #  if !defined(WIN32)
+/**
+ * The crash and abort handlers write files and allocate. When the crash is memory corruption,
+ * malloc can be left locked or abort again, and the handler then hangs forever: the app freezes
+ * at 0% CPU instead of quitting. A timer kills the process if the handler takes too long.
+ */
+static void sig_crash_watchdog_start()
+{
+  signal(SIGALRM, SIG_DFL);
+  alarm(5);
+}
+
 static void sig_handle_crash_fn(int signum)
 {
+  /* A second crash while handling the first (on any thread): don't wait for the first one. */
+  static std::atomic<bool> handling{false};
+  if (handling.exchange(true)) {
+    signal(signum, SIG_DFL);
+    kill(getpid(), signum);
+    return;
+  }
+  sig_crash_watchdog_start();
+
   auto crash_func = [&]() {
     char filepath_crashlog[FILE_MAX];
     BKE_blender_globals_crash_path_get(filepath_crashlog);
@@ -227,6 +248,14 @@ extern LONG WINAPI windows_exception_handler(EXCEPTION_POINTERS *ExceptionInfo)
 
 static void sig_handle_abort(int /*signum*/)
 {
+#  if !defined(WIN32)
+  /* An abort from malloc (memory corruption) can make the purge below hang. */
+  static std::atomic<bool> handling{false};
+  if (handling.exchange(true)) {
+    return;
+  }
+  sig_crash_watchdog_start();
+#  endif
   /* Delete content of temp directory. */
   BKE_tempdir_session_purge();
 }

@@ -2212,4 +2212,26 @@ void GRAPH_OT_select_key_handles(wmOperatorType *ot)
 
 /** \} */
 
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+namespace ed::sharit {
+/* SHARiT (declared in `ED_sharit_action.hh`), read only: is a key or a handle under this place of
+ * the main region, by the pick and the reach of the box select's "tweak" test above
+ * (#graphkeys_box_select_invoke). */
+bool graph_key_at(bContext *C, const int mval[2])
+{
+  bAnimContext ac;
+  if (ANIM_animdata_get_context(C, &ac) == 0) {
+    return false;
+  }
+  tNearestVertInfo *under_mouse = find_nearest_fcurve_vert(&ac, mval);
+  if (under_mouse == nullptr) {
+    return false;
+  }
+  MEM_delete(under_mouse);
+  return true;
+}
+}  // namespace ed::sharit
+#endif
+
 }  // namespace blender

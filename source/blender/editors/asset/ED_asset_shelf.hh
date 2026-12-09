@@ -97,6 +97,9 @@ AssetShelfType *type_find_from_idname(StringRef idname);
  * \{ */
 
 void type_popup_unlink(const AssetShelfType &shelf_type);
+/** SHARiT: after a file load, every popup shelf back on All with no search (they live for the
+ * whole session; the catalog and search chosen in the file before are not the new file's). */
+void popup_shelves_new_file();
 void ensure_asset_library_fetched(const bContext &C, const AssetShelfType &shelf_type);
 
 /** \} */

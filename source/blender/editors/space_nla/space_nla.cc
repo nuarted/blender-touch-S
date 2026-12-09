@@ -45,6 +45,10 @@
 
 #include "nla_intern.hh" /* own include */
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_action.hh"
+#endif
+
 namespace blender {
 
 /* ******************** default callbacks for nla space ***************** */
@@ -170,6 +174,13 @@ static void nla_track_region_init(wmWindowManager *wm, ARegion *region)
 
   /* ensure the 2d view sync works - main region has bottom scroller */
   region->v2d.scroll = V2D_SCROLL_BOTTOM;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (iOS): no bottom scroller. A list never scrolls sideways (#V2D_COMMONVIEW_LIST: zoom
+   * locked, `keeptot` strict), SHARiT does not draw View2D scrollers, and the scroller lies over
+   * the list (it does not shorten the mask, so the vertical sync above is the same without it):
+   * an unseen strip that took a tap on the rows under it (`view2d.scroller_activate`). */
+  region->v2d.scroll &= ~V2D_SCROLL_BOTTOM;
+#endif
 
   view2d_region_reinit(&region->v2d, ui::V2D_COMMONVIEW_LIST, region->winx, region->winy);
 
@@ -188,8 +199,18 @@ static void nla_track_region_init(wmWindowManager *wm, ARegion *region)
 }
 
 /* draw entirely, view changes should be handled here */
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT: set while #nla_track_region_height_sharit runs (the native track list). */
+static bool g_sharit_tracks = false;
+#endif
+
 static void nla_track_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (!g_sharit_tracks && ed::sharit::nla_tracks_region_draw(C, region)) {
+    return; /* (SHARiT: the native track list, `editors/sharit/sharit_action_editor.mm`.) */
+  }
+#endif
   bAnimContext ac;
   if (!ANIM_animdata_get_context(C, &ac)) {
     return;
@@ -219,6 +240,12 @@ static void nla_track_region_draw(const bContext *C, ARegion *region)
   v2d->tot.ymin = -height;
   ui::view2d_curRect_clamp_y(v2d);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (g_sharit_tracks) {
+    ANIM_animdata_freelist(&anim_data);
+    return; /* (SHARiT: the View2D's height alone, for the native list.) */
+  }
+#endif
   ui::view2d_view_ortho(v2d);
 
   draw_nla_track_list(C, &ac, region, anim_data);
@@ -237,6 +264,15 @@ static void nla_track_region_draw(const bContext *C, ARegion *region)
   ANIM_animdata_freelist(&anim_data);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+void nla_track_region_height_sharit(const bContext *C, ARegion *region)
+{
+  g_sharit_tracks = true;
+  nla_track_region_draw(C, region);
+  g_sharit_tracks = false;
+}
+#endif
+
 /* add handlers, stuff you only do once or on area/region changes */
 static void nla_main_region_init(wmWindowManager *wm, ARegion *region)
 {
@@ -251,8 +287,21 @@ static void nla_main_region_init(wmWindowManager *wm, ARegion *region)
   WM_event_add_keymap_handler(&region->runtime->handlers, keymap);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT: set while #nla_main_region_draw_sharit runs (the native canvas draws the region). */
+static bool g_sharit_canvas = false;
+#endif
+
 static void nla_main_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the native NLA editor for Touch (style 1; `editors/sharit/sharit_action_editor.mm`)
+   * draws the region itself when it covers it (through #nla_main_region_draw_sharit); otherwise
+   * Blender draws as always. */
+  if (!g_sharit_canvas && ed::sharit::nla_region_draw(C, region)) {
+    return;
+  }
+#endif
   /* draw entirely, view changes should be handled here */
   SpaceNla *snla = CTX_wm_space_nla(C);
   Scene *scene = CTX_data_scene(C);
@@ -305,12 +354,33 @@ static void nla_main_region_draw(const bContext *C, ARegion *region)
   /* reset view matrix */
   ui::view2d_view_restore(C);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (g_sharit_canvas) {
+    return; /* (SHARiT: interface, the canvas's native ruler.) */
+  }
+#endif
   const int fps = round_db_to_int(scene->frames_per_second());
   ED_time_scrub_draw(region, scene, snla->flag & SNLA_DRAWTIME, true, fps);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+void nla_main_region_draw_sharit(const bContext *C, ARegion *region)
+{
+  g_sharit_canvas = true;
+  nla_main_region_draw(C, region);
+  g_sharit_canvas = false;
+}
+#endif
+
 static void nla_main_region_draw_overlay(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: its scrub box and scrollers are interface; the native canvas draws the current frame's
+   * line itself. */
+  if (ed::sharit::nla_region_overlay_covered(C, region)) {
+    return;
+  }
+#endif
   /* draw entirely, view changes should be handled here */
   const SpaceNla *snla = CTX_wm_space_nla(C);
   const Scene *scene = CTX_data_scene(C);

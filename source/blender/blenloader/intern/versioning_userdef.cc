@@ -1852,6 +1852,12 @@ void blo_do_versions_userdef(UserDef *userdef)
     }
   }
 
+  /* iOS fork: gamepad navigation. Guarded by a flag instead of a subversion bump, so files from
+   * this build keep opening without a "newer version" warning in official Blender 5.3. */
+  if ((userdef->gamepad_navigation.flag & USER_GAMEPAD_NAV_INITIALIZED) == 0) {
+    userdef->gamepad_navigation = GamepadNavigation();
+  }
+
   /**
    * Always bump subversion in BKE_blender_version.h when adding versioning
    * code here, and wrap it inside a USER_VERSION_ATLEAST check.

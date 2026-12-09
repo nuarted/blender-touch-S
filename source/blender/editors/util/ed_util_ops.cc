@@ -600,6 +600,9 @@ void ED_operatortypes_edutils()
   WM_operatortype_append(ED_OT_redo);
   WM_operatortype_append(ED_OT_undo_redo);
   WM_operatortype_append(ED_OT_undo_history);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  WM_operatortype_append(ED_OT_sharit_undo_bracket);
+#endif
 }
 
 }  // namespace blender

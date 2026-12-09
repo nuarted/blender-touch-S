@@ -112,4 +112,26 @@ void main()
                                               0.125f;
     out_color.a *= additive_alpha;
   }
+
+#ifdef GRID_SMOOTH
+  /* SHARiT: what the line buffer and its resolve (`overlay_antialiasing.bsl.hh`) make of the
+   * grid, in one draw. The line buffer alpha-blends the perspective iterations over each other
+   * (the same color, alphas scaled by `additive_alpha`); this draw is iteration 0 and takes
+   * their combined alpha. The resolve then scales the result by the line's coverage at this
+   * distance (its neighbor kernel for the pixels beside the line). */
+  if (drw_view_is_perspective()) {
+    const float a = out_color.a;
+    out_color.a = 1.0f - (1.0f - a) * (1.0f - 0.5f * a) * (1.0f - 0.25f * a) *
+                             (1.0f - 0.125f * a);
+  }
+  const float kernel_size = theme.sizes.pixel * 0.5f - 0.5f;
+  const float coverage = do_smooth_lines ? smoothstep(LINE_SMOOTH_END,
+                                                      LINE_SMOOTH_START,
+                                                      abs(line_dist) - kernel_size) :
+                                           step(-0.5f, kernel_size - abs(line_dist));
+  if (coverage <= 0.0f) {
+    gpu_discard_fragment();
+  }
+  out_color.a *= coverage;
+#endif
 }

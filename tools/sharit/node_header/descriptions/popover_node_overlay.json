@@ -1,0 +1,91 @@
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "NODE_PT_overlay",
+      "title": "Overlays",
+      "closed": false,
+      "hide_header": true,
+      "data": "space",
+      "rows": [
+        {
+          "label": "Node Editor Overlays"
+        },
+        {
+          "prop": "overlay.show_wire_color",
+          "text": "Wire Colors",
+          "active": "overlay.show_overlays"
+        },
+        {
+          "prop": "overlay.show_reroute_auto_labels",
+          "text": "Reroute Auto Labels",
+          "active": "overlay.show_overlays"
+        },
+        {
+          "separator": true
+        },
+        {
+          "prop": "overlay.show_context_path",
+          "text": "Context Path",
+          "active": "overlay.show_overlays"
+        },
+        {
+          "prop": "show_annotation",
+          "text": "Annotations",
+          "active": "overlay.show_overlays"
+        },
+        {
+          "separator": true,
+          "when": "supports_previews"
+        },
+        {
+          "prop": "overlay.show_previews",
+          "text": "Previews",
+          "when": "supports_previews",
+          "active": "overlay.show_overlays"
+        },
+        {
+          "prop": "overlay.preview_shape",
+          "expand": true,
+          "text": "-",
+          "when": "supports_previews and tree_type == 'ShaderNodeTree'",
+          "active": "overlay.show_overlays and overlay.show_previews"
+        },
+        {
+          "separator": true,
+          "when": "tree_type == 'GeometryNodeTree'"
+        },
+        {
+          "prop": "overlay.show_timing",
+          "text": "Timings",
+          "when": "tree_type == 'GeometryNodeTree' or tree_type == 'CompositorNodeTree'",
+          "active": "overlay.show_overlays"
+        },
+        {
+          "prop": "overlay.show_named_attributes",
+          "text": "Named Attributes",
+          "when": "tree_type == 'GeometryNodeTree'",
+          "active": "overlay.show_overlays"
+        },
+        {
+          "prop": "overlay.show_text_info",
+          "when": "tree_type == 'CompositorNodeTree'",
+          "active": "overlay.show_overlays and show_backdrop"
+        },
+        {
+          "prop": "overlay.show_render_size",
+          "text": "Render Region",
+          "with": [
+            "overlay.passepartout_alpha"
+          ],
+          "labels": [
+            "Render Region",
+            "Passepartout"
+          ],
+          "when": "tree_type == 'CompositorNodeTree'",
+          "active": "overlay.show_overlays and show_backdrop"
+        }
+      ]
+    }
+  ]
+}

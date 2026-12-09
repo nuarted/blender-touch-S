@@ -1,0 +1,44 @@
+{
+  "root": "object",
+  "needs": "object.data",
+  "sections": [
+    {
+      "id": "DATA_PT_context_pointcloud",
+      "hide_header": true,
+      "when": "object.type == 'POINTCLOUD' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"id_picker": "data", "text": "-"}
+      ]
+    },
+    {
+      "id": "DATA_PT_pointcloud_type",
+      "title": "Type",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'POINTCLOUD' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "type"}
+      ]
+    },
+    {
+      "id": "DATA_PT_pointcloud_attributes",
+      "title": "Attributes",
+      "data": "object.data",
+      "when": "object.type == 'POINTCLOUD' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"list": "attributes", "text": "Attributes", "active": "attributes.active_index", "rows": 3, "detail": ["data_type"], "item_when": "not is_internal", "add": "geometry.attribute_add", "remove": "geometry.attribute_remove", "menu": "POINTCLOUD_MT_attribute_context_menu"}
+      ]
+    },
+    {
+      "id": "DATA_PT_custom_props_pointcloud",
+      "title": "Custom Properties",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'POINTCLOUD' and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"operator": "wm.properties_add", "text": "New", "icon": "ADD", "props": {"data_path": "object.data"}},
+        {"auto": "custom"}
+      ]
+    }
+  ]
+}

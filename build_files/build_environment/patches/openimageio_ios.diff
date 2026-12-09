@@ -1,0 +1,99 @@
+diff -ruN a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt	2026-11-14 17:24:22
++++ b/CMakeLists.txt	2026-11-14 17:24:22
+@@ -293,7 +293,7 @@
+     add_subdirectory (src/iinfo)
+     add_subdirectory (src/maketx)
+     add_subdirectory (src/oiiotool)
+-    add_subdirectory (src/testtex)
++    #add_subdirectory (src/testtex)
+     add_subdirectory (src/iv)
+ endif ()
+ 
+diff -ruN a/src/cmake/add_oiio_plugin.cmake b/src/cmake/add_oiio_plugin.cmake
+--- a/src/cmake/add_oiio_plugin.cmake	2026-11-14 17:24:22
++++ b/src/cmake/add_oiio_plugin.cmake	2026-11-14 17:24:22
+@@ -80,6 +80,8 @@
+                 target_link_directories (${_plugin_NAME} PRIVATE ${_plugin_LINK_DIRECTORIES})
+             endif ()
+             target_link_libraries (${_plugin_NAME} PUBLIC OpenImageIO
++                                                   ${OPENEXR_LIBRARIES}
++                                                   ${IMATH_LIBRARIES} ${TBB_LIBRARIES}
+                                                    PRIVATE ${_plugin_LINK_LIBRARIES})
+             set_target_properties (${_plugin_NAME} PROPERTIES PREFIX "" FOLDER "Plugins")
+             install_targets (${_plugin_NAME})
+diff -ruN a/src/cmake/compiler.cmake b/src/cmake/compiler.cmake
+--- a/src/cmake/compiler.cmake	2026-11-14 17:24:22
++++ b/src/cmake/compiler.cmake	2026-11-14 17:24:22
+@@ -765,6 +765,7 @@
+     install (TARGETS ${INSTALL_TARGETS_UNPARSED_ARGUMENTS}
+              EXPORT ${PROJ_NAME}_EXPORTED_TARGETS
+              RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT user
++             BUNDLE DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT user
+              LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT user ${namelink_option}
+              ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT developer)
+ endmacro()
+diff -ruN a/src/cmake/externalpackages.cmake b/src/cmake/externalpackages.cmake
+--- a/src/cmake/externalpackages.cmake	2026-11-14 17:24:22
++++ b/src/cmake/externalpackages.cmake	2026-11-14 17:24:22
+@@ -64,7 +64,7 @@
+ # Force Imath includes to be before everything else to ensure that we have
+ # the right Imath/OpenEXR version, not some older version in the system
+ # library.
+-include_directories(BEFORE ${IMATH_INCLUDES} ${OPENEXR_INCLUDES})
++include_directories(BEFORE SYSTEM ${IMATH_INCLUDES} ${IMATH_INCLUDES}/Imath ${OPENEXR_INCLUDES} ${TBB_INCLUDE_DIRS})
+ set (OPENIMAGEIO_IMATH_TARGETS Imath::Imath)
+ set (OPENIMAGEIO_OPENEXR_TARGETS OpenEXR::OpenEXR)
+ set (OPENIMAGEIO_IMATH_DEPENDENCY_VISIBILITY "PRIVATE" CACHE STRING
+diff -ruN a/src/cmake/pythonutils.cmake b/src/cmake/pythonutils.cmake
+--- a/src/cmake/pythonutils.cmake	2026-11-14 17:24:22
++++ b/src/cmake/pythonutils.cmake	2026-11-14 17:24:22
+@@ -156,6 +156,7 @@
+ 
+     install (TARGETS ${target_name}
+              RUNTIME DESTINATION ${PYTHON_SITE_DIR} COMPONENT user
++             BUNDLE DESTINATION ${PYTHON_SITE_DIR} COMPONENT user
+              LIBRARY DESTINATION ${PYTHON_SITE_DIR} COMPONENT user)
+ 
+     install (FILES __init__.py stubs/OpenImageIO/__init__.pyi stubs/OpenImageIO/py.typed
+diff -ruN a/src/libOpenImageIO/CMakeLists.txt b/src/libOpenImageIO/CMakeLists.txt
+--- a/src/libOpenImageIO/CMakeLists.txt	2026-11-14 17:24:22
++++ b/src/libOpenImageIO/CMakeLists.txt	2026-11-14 17:24:31
+@@ -80,7 +80,7 @@
+     target_compile_options (OpenImageIO
+                             PRIVATE ${format_plugin_compile_options})
+     target_include_directories (OpenImageIO BEFORE
+-                                PRIVATE ${format_plugin_include_dirs})
++                                PUBLIC ${format_plugin_include_dirs})
+ 
+     # Organize the embedded plugins into source folders
+     set (plugin_types "")
+@@ -146,7 +146,6 @@
+             OpenImageIO_Util
+             ${OPENIMAGEIO_IMATH_DEPENDENCY_VISIBILITY}
+             ${OPENIMAGEIO_IMATH_TARGETS}
+-        PRIVATE
+             ${OPENIMAGEIO_OPENEXR_TARGETS}
+             ${format_plugin_libs} # Add all the target link libraries from the plugins
+             OpenColorIO::OpenColorIO
+@@ -155,6 +154,8 @@
+             $<TARGET_NAME_IF_EXISTS:TBB::tbb>
+             $<TARGET_NAME_IF_EXISTS:Freetype::Freetype>
+             $<TARGET_NAME_IF_EXISTS:BZip2::BZip2>
++            ${OPENEXR_LIBRARIES}
++            ${IMATH_LIBRARIES} ${TBB_LIBRARIES}
+             ZLIB::ZLIB
+             ${CMAKE_DL_LIBS}
+         )
+diff -ruN a/src/openexr.imageio/CMakeLists.txt b/src/openexr.imageio/CMakeLists.txt
+--- a/src/openexr.imageio/CMakeLists.txt	2026-11-14 17:24:22
++++ b/src/openexr.imageio/CMakeLists.txt	2026-11-14 17:24:22
+@@ -21,7 +21,7 @@
+ endif ()
+ 
+ add_oiio_plugin (${openexr_src}
+-    INCLUDE_DIRS ${OPENEXR_INCLUDES} ${IMATH_INCLUDE_DIR}/OpenEXR
++    INCLUDE_DIRS ${OPENEXR_INCLUDES} ${IMATH_INCLUDE_DIR} ${IMATH_INCLUDE_DIR} ${OPENEXR_INCLUDES} ${TBB_INCLUDE_DIRS}
+     LINK_LIBRARIES
+         $<TARGET_NAME_IF_EXISTS:OpenEXR::OpenEXR>
+         $<TARGET_NAME_IF_EXISTS:OpenEXR::OpenEXRCore>

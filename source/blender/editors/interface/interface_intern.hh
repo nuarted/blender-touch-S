@@ -1250,6 +1250,25 @@ bool searchbox_event(
  */
 bool searchbox_apply(Button *but, ARegion *region);
 void searchbox_free(bContext *C, ARegion *region);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT (Touch): a search box's items for a native list, and the active one set from it. */
+int searchbox_native_items(const ARegion *region,
+                           Vector<std::string> &r_names,
+                           Vector<int> &r_icons,
+                           Vector<int64_t> &r_but_flags,
+                           int *r_active,
+                           bool *r_more);
+bool searchbox_native_set_active(ARegion *region, int index);
+#endif
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT (Touch): the job the status bar would show now (`interface_template_running_jobs.cc`),
+ * for a native progress capsule: its name ("Canceling..." once stopped), its progress from 0 to
+ * 1, whether it still runs and whether it can be cancelled; false: no job. And its cancel, as the
+ * status bar's close button runs it. */
+bool running_job_native(
+    bContext *C, std::string &r_name, float &r_progress, bool &r_active, bool &r_can_cancel);
+void running_job_native_cancel(bContext *C);
+#endif
 /**
  * XXX weak: search_func adds all partial matches.
  */
@@ -1300,6 +1319,10 @@ PopupBlockHandle *popup_menu_create(bContext *C,
 
 using PopoverCreateFunc = std::function<void(bContext *, Layout *, PanelType *)>;
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT (Touch): the panel a popover shows, or null (`interface_region_popover.cc`). */
+const PanelType *popover_panel_type_get(const PopupBlockHandle *handle);
+#endif
 PopupBlockHandle *popover_panel_create(bContext *C,
                                        ARegion *butregion,
                                        Button *but,
@@ -1456,6 +1479,12 @@ void button_activate_event(bContext *C, ARegion *region, Button *but);
 void button_activate_over(bContext *C, ARegion *region, Button *but);
 void button_execute_begin(bContext *C, ARegion *region, Button *but, void **active_back);
 void button_execute_end(bContext *C, ARegion *region, Button *but, void *active_back);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT: the buttons' postponed functions (callbacks, RNA updates, undo pushes) run now. */
+void button_funcs_after_apply(bContext *C);
+/* SHARiT: the undo step a click on the button would queue (#button_execute queues none). */
+void button_undo_queue(Button *but);
+#endif
 void button_active_free(const bContext *C, Button *but);
 void button_semi_modal_state_free(const bContext *C, Button *but);
 /**

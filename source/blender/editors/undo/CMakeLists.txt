@@ -16,6 +16,7 @@ set(INC_SYS
 set(SRC
   ed_undo.cc
   memfile_undo.cc
+  sharit_undo_bracket.cc
   undo_system_types.cc
 
   undo_intern.hh

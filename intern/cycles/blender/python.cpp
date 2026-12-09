@@ -11,6 +11,8 @@
 #include "blender/sync.h"
 #include "blender/util.h"
 
+#include "device/device.h"
+
 #include "session/denoising.h"
 #include "session/merge.h"
 
@@ -22,6 +24,8 @@
 #include "util/log.h"
 #include "util/openimagedenoise.h"
 #include "util/path.h"
+#include "util/profiling.h"
+#include "util/stats.h"
 #include "util/string.h"
 #include "util/task.h"
 #include "util/types.h"
@@ -893,6 +897,34 @@ static PyObject *maketx_func(PyObject * /*self*/, PyObject *args, PyObject *keyw
 #  endif
 #endif
 
+/**
+ * Compile the Metal kernels in the background, before the first render needs them (iOS: on a
+ * new install or after an update the first render otherwise waits minutes for them). Creates a
+ * headless Metal device with the default settings, whose generic kernels are the ones a render
+ * uses, and keeps it so the asynchronous compile (#MetalDevice::load_kernels) finishes and its
+ * binary archives are written to the cache. Returns at once; a second call does nothing.
+ */
+static PyObject *metal_prewarm_func(PyObject * /*self*/, PyObject * /*args*/)
+{
+#ifdef WITH_METAL
+  static Stats stats;
+  static Profiler profiler;
+  static unique_ptr<Device> device;
+  if (!device) {
+    const vector<DeviceInfo> devices = Device::available_devices(DEVICE_MASK_METAL);
+    if (!devices.empty()) {
+      device = Device::create(devices.front(), stats, profiler, true);
+      if (device) {
+        device->load_kernels(0);
+      }
+    }
+  }
+  return PyBool_FromLong(device != nullptr);
+#else
+  Py_RETURN_FALSE;
+#endif
+}
+
 static PyMethodDef methods[] = {
     {"init", init_func, METH_VARARGS, ""},
     {"exit", exit_func, METH_VARARGS, ""},
@@ -910,6 +942,7 @@ static PyMethodDef methods[] = {
     {"osl_compile", osl_compile_func, METH_VARARGS, ""},
 #endif
     {"available_devices", available_devices_func, METH_VARARGS, ""},
+    {"metal_prewarm", metal_prewarm_func, METH_NOARGS, ""},
     {"system_info", system_info_func, METH_NOARGS, ""},
 
     /* Standalone denoising */

@@ -12,6 +12,7 @@
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_screen_types.h"
+#include "DNA_userdef_types.h"
 #include "DNA_windowmanager_types.h"
 
 #include "BKE_paint.hh"
@@ -92,4 +93,19 @@ void grease_pencil_cursor_draw(PaintCursorContext &pcontext);
 void mesh_cursor_update_and_init(PaintCursorContext &pcontext);
 void mesh_cursor_active_draw(PaintCursorContext &pcontext);
 void mesh_cursor_inactive_draw(PaintCursorContext &pcontext);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT's look of the brush cursor (a red ring, the falloff gradient on the surface, a black
+ * dot that glides with the Pencil, only a faint ring while stroking): the SHARiT style's in
+ * every paint mode, and Touch's in Sculpt Mode (decision 33: Touch's Sculpt Mode gets the
+ * SHARiT style's sculpting). Touch's other paint modes keep Blender's cursor.
+ */
+inline bool sharit_cursor_look(const PaintCursorContext &pcontext)
+{
+  return U.interface_style.style == USER_INTERFACE_STYLE_NATIVE_IOS ||
+         (U.interface_style.style == USER_INTERFACE_STYLE_TOUCH &&
+          pcontext.mode == PaintMode::Sculpt);
+}
+#endif
+
 }  // namespace blender::ed::sculpt_paint

@@ -24,6 +24,7 @@ set(INC
   ../draw/engines/overlay/shaders/infos
   ../draw/engines/select
   ../draw/engines/select/shaders/infos
+  ../draw/engines/sharit_sculpt
   ../draw/engines/workbench
   ../draw/engines/workbench/shaders/infos
   ../draw/intern
@@ -93,6 +94,7 @@ set(SRC
   intern/gpu_select_sample_query.cc
   intern/gpu_shader.cc
   intern/gpu_shader_builtin.cc
+  intern/gpu_sharit_free_check.cc
   intern/gpu_shader_create_info.cc
   intern/gpu_shader_dependency.cc
   intern/gpu_shader_interface.cc
@@ -171,6 +173,9 @@ set(SRC
   GPU_shader.hh
   GPU_shader_builtin.hh
   GPU_shader_shared.hh
+  GPU_sharit_free_check.hh
+  GPU_sharit_frame.hh
+  GPU_sharit_msaa.hh
   GPU_state.hh
   GPU_storage_buffer.hh
   GPU_texture.hh
@@ -425,6 +430,8 @@ set(METAL_SRC
   metal/mtl_context.mm
   metal/mtl_debug.mm
   metal/mtl_framebuffer.mm
+  metal/mtl_sharit_frame.mm
+  metal/mtl_sharit_msaa.mm
   metal/mtl_immediate.mm
   metal/mtl_index_buffer.mm
   metal/mtl_memory.mm
@@ -435,6 +442,8 @@ set(METAL_SRC
   metal/mtl_shader_generate.cc
   metal/mtl_shader_interface.mm
   metal/mtl_shader_log.mm
+  metal/mtl_ios_shader_stats.mm
+  metal/mtl_ios_switch_names.mm
   metal/mtl_state.mm
   metal/mtl_storage_buffer.mm
   metal/mtl_texture.mm
@@ -468,6 +477,8 @@ set(METAL_SRC
   metal/mtl_shader_shared.hh
   metal/mtl_state.hh
   metal/mtl_storage_buffer.hh
+  metal/mtl_sharit_frame.hh
+  metal/mtl_sharit_msaa.hh
   metal/mtl_texture.hh
   metal/mtl_texture_pool.hh
   metal/mtl_uniform_buffer.hh

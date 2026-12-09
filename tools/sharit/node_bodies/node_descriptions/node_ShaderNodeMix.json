@@ -1,0 +1,35 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_mix.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeMix_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        },
+        {
+          "prop": "factor_mode",
+          "text": "-",
+          "when": "data_type == 'VECTOR'"
+        },
+        {
+          "prop": "blend_type",
+          "text": "-",
+          "when": "data_type == 'RGBA'"
+        },
+        {
+          "prop": "clamp_result",
+          "when": "data_type == 'RGBA'"
+        },
+        {
+          "prop": "clamp_factor"
+        }
+      ]
+    }
+  ]
+}

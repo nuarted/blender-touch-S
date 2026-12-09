@@ -739,4 +739,21 @@ void NLA_OT_click_select(wmOperatorType *ot)
 
 /* *********************************************** */
 
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+namespace ed::sharit {
+/* SHARiT (declared in `ED_sharit_action.hh`), read only: is a strip under this place of the main
+ * region, by the pick and the reach of the box select's "tweak" test above
+ * (#nlaedit_mouse_is_over_strip, on #nlaedit_strip_at_region_position). */
+bool nla_strip_at(bContext *C, const int mval[2])
+{
+  bAnimContext ac;
+  if (ANIM_animdata_get_context(C, &ac) == 0) {
+    return false;
+  }
+  return nlaedit_mouse_is_over_strip(&ac, mval);
+}
+}  // namespace ed::sharit
+#endif
+
 }  // namespace blender

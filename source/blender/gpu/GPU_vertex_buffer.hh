@@ -181,6 +181,19 @@ class VertBuf {
   virtual void bind_as_texture(uint binding) = 0;
 
   virtual void wrap_handle(uint64_t handle) = 0;
+  /**
+   * Use `size` bytes at `data` as the buffer's contents, without a copy, where the backend can
+   * (Metal on unified memory). Returns false (buffer unchanged) where it can't.
+   */
+  virtual bool wrap_host_memory(const void * /*data*/, size_t /*size*/)
+  {
+    return false;
+  }
+  /** The memory #wrap_host_memory wrapped was freed since (wrap again before drawing). */
+  virtual bool host_memory_freed() const
+  {
+    return false;
+  }
 
   /* Size of the data allocated. */
   size_t size_alloc_get() const
@@ -359,6 +372,27 @@ void GPU_vertbuf_bind_as_ssbo(gpu::VertBuf *verts, int binding);
 void GPU_vertbuf_bind_as_texture(gpu::VertBuf *verts, int binding);
 
 void GPU_vertbuf_wrap_handle(gpu::VertBuf *verts, uint64_t handle);
+/**
+ * The buffer's `vertex_len` vertices are `data` itself, read by the GPU in place without a copy
+ * (Metal shared memory). The memory must stay allocated and in place while the buffer can be
+ * drawn; CPU writes show up in the next draws. Calling it again re-points the same buffer (batches
+ * using it stay valid). Returns false, leaving the buffer as it was, where the backend can't.
+ */
+bool GPU_vertbuf_wrap_host_memory(gpu::VertBuf &verts, const void *data, uint vertex_len);
+/**
+ * The memory #GPU_vertbuf_wrap_host_memory wrapped was freed since. Freeing it waits for GPU work
+ * already submitted (so no frame reads freed memory); the buffer must be wrapped again (even at
+ * the same address) before its next use.
+ */
+bool GPU_vertbuf_host_memory_freed(const gpu::VertBuf &verts);
+/**
+ * -=S=-: call before writing, in place, memory that #GPU_vertbuf_wrap_host_memory buffers read
+ * (a sculpt step moving vertices): waits for the GPU work already submitted, so a frame still being
+ * drawn doesn't read a mix of the old and the new positions (seen on the iPad, 12-07: a Grab drag
+ * on a 25M face Multires mesh tore between tiles while it moved). Returns the milliseconds waited,
+ * or -1 when nothing is wrapped or nothing was in flight (the usual case: no cost).
+ */
+double GPU_vertbuf_host_memory_write_wait();
 
 /**
  * XXX: do not use!

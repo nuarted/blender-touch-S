@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_collection_info.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeCollectionInfo_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "transform_space",
+          "expand": true
+        }
+      ]
+    }
+  ]
+}

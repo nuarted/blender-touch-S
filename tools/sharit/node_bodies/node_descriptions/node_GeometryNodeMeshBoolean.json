@@ -1,0 +1,22 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_boolean.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeMeshBoolean_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "operation",
+          "text": "-"
+        },
+        {
+          "prop": "solver",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

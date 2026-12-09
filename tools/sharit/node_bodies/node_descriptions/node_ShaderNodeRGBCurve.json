@@ -1,0 +1,23 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (SH_NODE_CURVE_RGB)",
+  "sections": [
+    {
+      "id": "ShaderNodeRGBCurve_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "mapping.tone",
+          "text": "-",
+          "expand": true,
+          "when": "id_data.type == 'COMPOSITING'"
+        },
+        {
+          "curve": "mapping"
+        }
+      ]
+    }
+  ]
+}

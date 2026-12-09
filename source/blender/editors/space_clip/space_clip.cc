@@ -34,6 +34,9 @@
 #include "ED_anim_api.hh" /* for timeline cursor drawing */
 #include "ED_clip.hh"
 #include "ED_mask.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_clip.hh"
+#endif
 #include "ED_screen.hh"
 #include "ED_space_api.hh"
 #include "ED_time_scrub_ui.hh"
@@ -713,6 +716,14 @@ static void clip_main_region_draw(const bContext *C, ARegion *region)
   /* data... */
   movieclip_main_area_set_view2d(C, region);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the native Movie Clip editor for Touch (style 1; `editors/sharit/sharit_clip_editor.mm`)
+   * draws the region itself when it covers it; otherwise Blender draws as always. */
+  if (ed::sharit::clip_editor_region_draw(C, region)) {
+    return;
+  }
+#endif
+
   /* callback */
   ED_region_draw_cb_draw(C, region, REGION_DRAW_PRE_VIEW);
 
@@ -959,6 +970,15 @@ static void clip_preview_region_draw(const bContext *C, ARegion *region)
 {
   SpaceClip *sc = CTX_wm_space_clip(C);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the native Movie Clip editor for Touch (style 1; `editors/sharit/sharit_clip_editor.mm`)
+   * draws the Graph and Dopesheet views itself when it covers the region; otherwise Blender draws
+   * as always. */
+  if (ed::sharit::clip_editor_preview_region_draw(C, region)) {
+    return;
+  }
+#endif
+
   if (sc->view == SC_VIEW_GRAPH) {
     graph_region_draw(C, region);
   }
@@ -1000,6 +1020,15 @@ static void clip_channels_region_draw(const bContext *C, ARegion *region)
   SpaceClip *sc = CTX_wm_space_clip(C);
   MovieClip *clip = ED_space_clip_get_clip(sc);
   View2D *v2d = &region->v2d;
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the native Movie Clip editor for Touch (style 1; `editors/sharit/sharit_clip_editor.mm`)
+   * shows the Dopesheet's channel list as a native list over this region when it covers it;
+   * otherwise Blender draws as always. */
+  if (ed::sharit::clip_editor_channels_region_draw(C, region)) {
+    return;
+  }
+#endif
 
   if (clip) {
     BKE_tracking_dopesheet_update(&clip->tracking);

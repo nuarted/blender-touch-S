@@ -37,6 +37,9 @@
 
 #include "ED_asset_shelf.hh"
 #include "ED_buttons.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_frame.hh"
+#endif
 #include "ED_image.hh"
 #include "ED_ime.hh"
 #include "ED_screen.hh"
@@ -1009,6 +1012,11 @@ void ED_area_status_text(ScrArea *area, const char *str)
     }
   }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (Touch): no visible header (the frame hides it; a native one shows the editor's
+   * header): the text is kept for the native header to show. */
+  ed::sharit::frame_area_status_text_set(area, ar ? nullptr : str);
+#endif
   if (ar) {
     if (str) {
       if (ar->runtime->headerstr == nullptr) {
@@ -1195,6 +1203,11 @@ static void area_azone_init(const wmWindow *win, const bScreen *screen, ScrArea 
   if (ED_area_is_global(area)) {
     return;
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (ed::sharit::frame_active()) {
+    return; /* SHARiT Classic Touch: no corners; the frame and the dock arrange editors. */
+  }
+#endif
 
   if (screen->temp) {
     return;
@@ -1554,6 +1567,11 @@ static void region_azones_add_edge(ScrArea *area,
 static void region_azones_add(const bScreen *screen, ScrArea *area, ARegion *region)
 {
   const bool is_fullscreen = screen->state == SCREENFULL;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (ed::sharit::frame_region_hidden(area, region)) {
+    return; /* SHARiT Classic Touch: native controls replace it; no tab to reopen it. */
+  }
+#endif
 
   /* Only display tab or icons when the header region is hidden
    * (not the tool header - they overlap). */
@@ -1625,6 +1643,13 @@ static void region_overlap_fix(ScrArea *area, ARegion *region)
     if (region_is_hidden(region_iter)) {
       continue;
     }
+#ifdef WITH_APPLE_CROSSPLATFORM
+    if (ed::sharit::frame_region_hidden(area, region_iter)) {
+      /* SHARiT Classic Touch: a region the native controls replace takes no room; its empty
+       * rectangle on the room's edge isn't one the next region overlaps. */
+      continue;
+    }
+#endif
     if (region_iter->flag & RGN_FLAG_POLL_FAILED) {
       continue;
     }
@@ -1676,6 +1701,11 @@ static void region_overlap_fix(ScrArea *area, ARegion *region)
     if (region_is_hidden(region_iter)) {
       continue;
     }
+#ifdef WITH_APPLE_CROSSPLATFORM
+    if (ed::sharit::frame_region_hidden(area, region_iter)) {
+      continue; /* SHARiT Classic Touch: as above. */
+    }
+#endif
     if (region_iter->flag & RGN_FLAG_POLL_FAILED) {
       continue;
     }
@@ -1702,7 +1732,18 @@ bool ED_region_is_overlap(const int spacetype, const int regiontype)
     return true;
   }
   if ((U.uiflag2 & USER_REGION_OVERLAP) == 0) {
-    return false;
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT (editors, 12-08) In Touch a 3D view runs on under the native controls (the top row,
+     * the tool column, the dock), so a side region laid out beside the view rather than over it
+     * stood at the view's edge, under the dock: Blender's sidebar (an add-on's tabs, Editors >
+     * Blender's Sidebar) could not be reached. Its side regions overlap whatever the preference
+     * says, and the frame lays them in the room the native controls leave
+     * (#frame_overlap_rect). The preference still applies in Classic and to other editors. */
+    if (!(spacetype == SPACE_VIEW3D && ed::sharit::frame_active()))
+#endif
+    {
+      return false;
+    }
   }
 
   switch (spacetype) {
@@ -1770,13 +1811,28 @@ static void region_rect_recursive(
   }
 
   int alignment = RGN_ALIGN_ENUM_FROM_MASK(region->alignment);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT Classic Touch: regions its native controls replace take no room. */
+  const bool sharit_hidden = ed::sharit::frame_region_hidden(area, region);
+  const bool is_hidden = region_is_hidden(region) || sharit_hidden;
+  if (region->prev == nullptr) {
+    /* The area's first region: Blender's own overlapping regions inside the native controls. */
+    ed::sharit::frame_overlap_rect(area, overlap_remainder);
+  }
+#else
   const bool is_hidden = region_is_hidden(region);
+#endif
 
   /* set here, assuming userpref switching forces to call this again */
   region->overlap = ED_region_is_overlap(area->spacetype, region->regiontype);
 
   /* clear state flags first */
   region->flag &= ~(RGN_FLAG_TOO_SMALL | RGN_FLAG_SIZE_CLAMP_X | RGN_FLAG_SIZE_CLAMP_Y);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (sharit_hidden) {
+    region->flag |= RGN_FLAG_TOO_SMALL; /* Not drawn (recomputed on every layout). */
+  }
+#endif
   /* user errors */
   if ((region->next == nullptr) && !ELEM(alignment, RGN_ALIGN_QSPLIT, RGN_ALIGN_FLOAT)) {
     alignment = RGN_ALIGN_NONE;
@@ -1833,6 +1889,12 @@ static void region_rect_recursive(
 
   if (region->regiontype == RGN_TYPE_HEADER) {
     prefsizey = ED_area_headersize();
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* Classic on iOS: a taller top bar, room for SHARiT's app menu button (the orange S). */
+    if (area->spacetype == SPACE_TOPBAR && WM_ios_touch_ux()) {
+      prefsizey = int(prefsizey * ED_IOS_TOPBAR_SCALE);
+    }
+#endif
   }
   else if (region->regiontype == RGN_TYPE_TOOL_HEADER) {
     prefsizey = ED_area_headersize();
@@ -2231,6 +2293,10 @@ static void area_calc_totrct(const bScreen *screen, ScrArea *area, const rcti *w
   /* for speedup */
   area->winx = BLI_rcti_size_x(&area->totrct) + 1;
   area->winy = BLI_rcti_size_y(&area->totrct) + 1;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT Classic Touch: the frame's run-time rectangle (nothing saved changes). */
+  ed::sharit::frame_area_rect(screen, area, window_rect);
+#endif
 }
 
 /**
@@ -4877,6 +4943,10 @@ static void region_visible_rect_calc(ARegion *region, rcti *rect)
       }
     }
   }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT Classic Touch: inside the native controls over the main 3D view. */
+  ed::sharit::frame_visible_rect(region, rect);
+#endif
   BLI_rcti_translate(rect, -region->winrct.xmin, -region->winrct.ymin);
 }
 

@@ -1,0 +1,23 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_ambient_occlusion.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeAmbientOcclusion_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "samples"
+        },
+        {
+          "prop": "inside"
+        },
+        {
+          "prop": "only_local"
+        }
+      ]
+    }
+  ]
+}

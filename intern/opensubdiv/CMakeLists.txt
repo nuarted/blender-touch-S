@@ -72,6 +72,14 @@ if(WITH_OPENSUBDIV)
     bf::dependencies::epoxy
   )
 
+  # Large limit-surface batches on the GPU with OpenSubdiv's Metal evaluator (multires).
+  if(APPLE)
+    list(APPEND SRC internal/evaluator/eval_output_metal.mm)
+    set_source_files_properties(
+      internal/evaluator/eval_output_metal.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc"
+    )
+  endif()
+
   if(WITH_METAL_BACKEND)
     add_definitions(-DWITH_METAL_BACKEND)
   endif()

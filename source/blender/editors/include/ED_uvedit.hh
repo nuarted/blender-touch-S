@@ -11,6 +11,8 @@
 #include "DNA_listBase.h"
 
 #include "BLI_function_ref.hh"
+#include "BLI_math_vector_types.hh"
+#include "BLI_vector.hh"
 #include "BLI_vector_list.hh"
 
 #include "BKE_customdata.hh"
@@ -32,6 +34,7 @@ struct Object;
 struct Scene;
 struct SpaceImage;
 struct ToolSettings;
+struct wmOperator;
 struct View2D;
 struct ViewLayer;
 struct bContext;
@@ -394,5 +397,24 @@ int bm_mesh_calc_uv_islands(const Scene *scene,
  * Returns true if UV coordinates lie on a valid tile in UDIM grid or tiled image.
  */
 bool uv_coords_isect_udim(const Image *image, const int udim_grid[2], const float coords[2]);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: a running Stitch's preview (#UV_OT_stitch's own drawing, `stitch_draw`), as plain UV
+ * coordinates for a natively drawn UV editor: the static island's triangles, the preview faces as
+ * triangles and as edges (pairs), and the stitchable and unstitchable vertices (points, in vertex
+ * mode) or edges (pairs, in edge mode).
+ */
+struct UVStitchPreview {
+  Vector<float2> static_tris;
+  Vector<float2> face_tris;
+  Vector<float2> face_edges;
+  Vector<float2> stitchable;
+  Vector<float2> unstitchable;
+  bool vert_mode = true;
+};
+/** False when \a op isn't a running Stitch. */
+bool ED_uvedit_stitch_preview_get(const wmOperator *op, UVStitchPreview &r_preview);
+#endif
 
 }  // namespace blender

@@ -268,7 +268,8 @@ class Wireframe : Overlay {
 
   void copy_depth(TextureRef &depth_tx)
   {
-    if (!enabled_ || !do_depth_copy_workaround_) {
+    /* Nothing to draw (no object shows wires): the full-screen depth copy would be wasted. */
+    if (!enabled_ || !do_depth_copy_workaround_ || wireframe_ps_.is_empty()) {
       return;
     }
 

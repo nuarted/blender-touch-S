@@ -25,6 +25,9 @@
 #include "BKE_outliner_treehash.hh"
 #include "BKE_screen.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_panels.hh"
+#endif
 #include "ED_screen.hh"
 #include "ED_space_api.hh"
 
@@ -91,6 +94,14 @@ static void outliner_main_region_init(wmWindowManager *wm, ARegion *region)
 static void outliner_main_region_draw(const bContext *C, ARegion *region)
 {
   View2D *v2d = &region->v2d;
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's native Outliner, when switched on: Blender builds the tree, SHARiT draws it. */
+  if (ed::sharit::outliner_region_draw(C, region)) {
+    ui::theme::frame_buffer_clear(TH_BACK);
+    return;
+  }
+#endif
 
 #ifdef USE_OUTLINER_DRAW_CLAMPS_SCROLL_HACK
   const rctf v2d_cur_prev = v2d->cur;

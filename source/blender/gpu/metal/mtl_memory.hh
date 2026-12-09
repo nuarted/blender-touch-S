@@ -20,9 +20,7 @@
 #include <set>
 #include <unordered_map>
 
-#include <Cocoa/Cocoa.h>
 #include <Metal/Metal.h>
-#include <QuartzCore/QuartzCore.h>
 
 @class CAMetalLayer;
 @class MTLCommandQueue;
@@ -438,6 +436,21 @@ class MTLBufferPool {
   ~MTLBufferPool();
 
   gpu::MTLBuffer *allocate(uint64_t size, bool cpu_visible);
+  /** Bytes in spare buffers kept for reuse (development memory report). */
+  int64_t spare_bytes() const
+  {
+    return allocations_in_pool_.load();
+  }
+  /** Bytes of every buffer the pool allocated, in use or spare (development memory report). */
+  int64_t total_bytes();
+  /** Calls `fn` with the size of every buffer the pool allocated (development memory report). */
+  template<typename Fn> void foreach_buffer_size(const Fn &fn)
+  {
+    std::lock_guard lock(buffer_pool_lock_);
+    for (gpu::MTLBuffer *buffer = allocations_list_base_; buffer; buffer = buffer->next) {
+      fn(buffer->get_size());
+    }
+  }
   gpu::MTLBuffer *allocate_aligned(uint64_t size, uint alignment, bool cpu_visible);
   gpu::MTLBuffer *allocate_with_data(uint64_t size, bool cpu_visible, const void *data = nullptr);
   gpu::MTLBuffer *allocate_aligned_with_data(uint64_t size,
@@ -495,8 +508,14 @@ class MTLScratchBufferManager {
    * buffers from the memory pools on the fly. */
   static constexpr uint mtl_scratch_buffer_max_size_ = 128 * 1024 * 1024;
 
-  /* Initial size of circular scratch buffers prior to growth. */
+  /* Initial size of circular scratch buffers prior to growth. iPad: small, since every GPU
+   * context has #mtl_max_scratch_buffers_ of them from its creation (about 20 buffers, 320 MB at
+   * 16 MB, mostly in contexts that never draw much); a busy one grows to what its frames need. */
+#ifdef WITH_APPLE_CROSSPLATFORM
+  static constexpr uint mtl_scratch_buffer_initial_size_ = 2 * 1024 * 1024;
+#else
   static constexpr uint mtl_scratch_buffer_initial_size_ = 16 * 1024 * 1024;
+#endif
 
  private:
   /* Parent MTLContext. */

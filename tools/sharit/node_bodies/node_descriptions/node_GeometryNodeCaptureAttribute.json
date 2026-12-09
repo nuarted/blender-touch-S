@@ -1,0 +1,53 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_attribute_capture.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeCaptureAttribute_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "domain",
+          "text": "-"
+        }
+      ]
+    },
+    {
+      "id": "GeometryNodeCaptureAttribute_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "domain",
+          "text": "-"
+        }
+      ],
+      "children": [
+        {
+          "id": "capture_attribute_items",
+          "title": "Capture Items",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "list": "capture_items",
+              "text": "-",
+              "active": "active_index",
+              "add": "node.capture_attribute_item_add",
+              "remove": "node.capture_attribute_item_remove",
+              "move": "node.capture_attribute_item_move",
+              "move_prop": "direction"
+            },
+            {
+              "prop": "active_item.data_type",
+              "when": "active_item"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

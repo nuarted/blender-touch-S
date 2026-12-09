@@ -1,0 +1,26 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_vector_transform.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeVectorTransform_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "vector_type",
+          "expand": true
+        },
+        {
+          "prop": "convert_from",
+          "text": "-"
+        },
+        {
+          "prop": "convert_to",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

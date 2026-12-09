@@ -13,6 +13,7 @@
 #include "GPU_state.hh"
 
 #include "BLF_api.hh"
+#include "BLI_map.hh"
 
 #include "BLI_math_color_c.hh"
 #include "BLI_math_vector_c.hh"
@@ -1121,9 +1122,207 @@ bool icon_get_theme_color(int icon_id, uchar color[4])
   return theme::get_icon_color_4ubv(di->data.texture.theme_color, color);
 }
 
+#if defined(WITH_APPLE_CROSSPLATFORM) && !defined(WITH_HEADLESS)
+/**
+ * SHARiT: Blender's single-color interface icons that have an Apple counterpart are drawn from
+ * SF Symbols (Human Interface Guidelines: SF Symbols). Icons that are Blender's own, such as
+ * object, modifier and tool icons, have no counterpart and keep Blender's drawing.
+ */
+static const char *ios_symbol_for_icon(const uint icon_id)
+{
+  static const Map<int, const char *> symbols = [] {
+    Map<int, const char *> map;
+    const std::pair<int, const char *> entries[] = {
+      {ICON_CHECKBOX_HLT, "checkmark.square.fill"},
+      {ICON_CHECKBOX_DEHLT, "square"},
+      {ICON_HIDE_OFF, "eye"},
+      {ICON_HIDE_ON, "eye.slash"},
+      {ICON_RESTRICT_SELECT_OFF, "cursorarrow"},
+      {ICON_RESTRICT_SELECT_ON, "cursorarrow.slash"},
+      {ICON_UNLOCKED, "lock.open"},
+      {ICON_LOCKED, "lock"},
+      {ICON_DECORATE_UNLOCKED, "lock.open"},
+      {ICON_DECORATE_LOCKED, "lock"},
+      {ICON_VIEW_UNLOCKED, "lock.open"},
+      {ICON_VIEW_LOCKED, "lock"},
+      {ICON_UNPINNED, "pin"},
+      {ICON_PINNED, "pin.fill"},
+      {ICON_FAKE_USER_OFF, "shield"},
+      {ICON_FAKE_USER_ON, "shield.fill"},
+      {ICON_RECORD_OFF, "record.circle"},
+      {ICON_RECORD_ON, "record.circle.fill"},
+      {ICON_RADIOBUT_OFF, "circle"},
+      {ICON_RADIOBUT_ON, "largecircle.fill.circle"},
+      {ICON_SOLO_OFF, "star"},
+      {ICON_SOLO_ON, "star.fill"},
+      {ICON_RIGHTARROW, "chevron.right@0.6"},
+      {ICON_RIGHTARROW_THIN, "chevron.right@0.6"},
+      {ICON_DOWNARROW_HLT, "chevron.down@0.6"},
+      {ICON_DISCLOSURE_TRI_DOWN, "chevron.down@0.6"},
+      {ICON_DISCLOSURE_TRI_RIGHT, "chevron.right@0.6"},
+      {ICON_TRIA_DOWN, "chevron.down@0.6"},
+      {ICON_TRIA_UP, "chevron.up@0.6"},
+      {ICON_TRIA_LEFT, "chevron.left@0.6"},
+      {ICON_TRIA_RIGHT, "chevron.right@0.6"},
+      {ICON_BACK, "chevron.left@0.6"},
+      {ICON_FORWARD, "chevron.right@0.6"},
+      {ICON_ARROW_LEFTRIGHT, "arrow.left.and.right"},
+      {ICON_SORT_ASC, "arrow.up"},
+      {ICON_SORT_DESC, "arrow.down"},
+      {ICON_FILE_PARENT, "arrow.turn.left.up"},
+      {ICON_LOOP_BACK, "arrow.uturn.backward"},
+      {ICON_LOOP_FORWARDS, "arrow.uturn.forward"},
+      {ICON_FILE_REFRESH, "arrow.clockwise"},
+      {ICON_RECOVER_LAST, "clock.arrow.circlepath"},
+      {ICON_FULLSCREEN_ENTER, "arrow.up.left.and.arrow.down.right"},
+      {ICON_FULLSCREEN_EXIT, "arrow.down.right.and.arrow.up.left"},
+      {ICON_CANCEL, "xmark.circle"},
+      {ICON_X, "xmark"},
+      {ICON_PANEL_CLOSE, "xmark"},
+      {ICON_ERROR, "exclamationmark.octagon"},
+      {ICON_QUESTION, "questionmark.circle"},
+      {ICON_HELP, "questionmark.circle"},
+      {ICON_STATUS_ERROR, "xmark.octagon"},
+      {ICON_STATUS_ERROR_FILLED, "xmark.octagon.fill"},
+      {ICON_STATUS_INFO, "info.circle"},
+      {ICON_STATUS_INFO_FILLED, "info.circle.fill"},
+      {ICON_INFO, "info.circle"},
+      {ICON_STATUS_WARNING, "exclamationmark.triangle"},
+      {ICON_STATUS_WARNING_FILLED, "exclamationmark.triangle.fill"},
+      {ICON_CHECKMARK, "checkmark@0.8"},
+      {ICON_FILE_TICK, "checkmark"},
+      {ICON_ADD, "plus"},
+      {ICON_PLUS, "plus"},
+      {ICON_REMOVE, "minus"},
+      {ICON_TRASH, "trash"},
+      {ICON_DUPLICATE, "plus.square.on.square"},
+      {ICON_PRESET_NEW, "plus.circle"},
+      {ICON_FILE_NEW, "doc.badge.plus"},
+      {ICON_NEWFOLDER, "folder.badge.plus"},
+      {ICON_COPYDOWN, "doc.on.doc"},
+      {ICON_PASTEDOWN, "doc.on.clipboard"},
+      {ICON_EYEDROPPER, "eyedropper"},
+      {ICON_HAND, "hand.raised"},
+      {ICON_VIEW_PAN, "hand.raised"},
+      {ICON_LINKED, "link"},
+      {ICON_URL, "link"},
+      {ICON_CONSTRAINT, "link"},
+      {ICON_OPTIONS, "slider.horizontal.3"},
+      {ICON_COLLAPSEMENU, "line.3.horizontal"},
+      {ICON_GRIP, "line.3.horizontal"},
+      {ICON_THREE_DOTS, "ellipsis"},
+      {ICON_QUIT, "power"},
+      {ICON_EXPORT, "square.and.arrow.up"},
+      {ICON_IMPORT, "square.and.arrow.down"},
+      {ICON_FILTER, "line.3.horizontal.decrease"},
+      {ICON_FILTER_FILLED, "line.3.horizontal.decrease.circle.fill"},
+      {ICON_VIEWZOOM, "magnifyingglass"},
+      {ICON_ZOOM_IN, "plus.magnifyingglass"},
+      {ICON_ZOOM_OUT, "minus.magnifyingglass"},
+      {ICON_VIEW_ZOOM, "plus.magnifyingglass"},
+      {ICON_SETTINGS, "gearshape"},
+      {ICON_PREFERENCES, "gearshape"},
+      {ICON_TAG, "tag"},
+      {ICON_BOOKMARKS, "bookmark"},
+      {ICON_HOME, "house"},
+      {ICON_COLOR, "paintpalette"},
+      {ICON_PLAY, "play.fill"},
+      {ICON_PAUSE, "pause.fill"},
+      {ICON_REW, "backward.end.fill"},
+      {ICON_FF, "forward.end.fill"},
+      {ICON_FRAME_PREV, "backward.frame.fill"},
+      {ICON_FRAME_NEXT, "forward.frame.fill"},
+      {ICON_PREV_KEYFRAME, "backward.fill"},
+      {ICON_NEXT_KEYFRAME, "forward.fill"},
+      {ICON_REC, "record.circle"},
+      {ICON_TIME, "clock"},
+      {ICON_SORTTIME, "clock"},
+      {ICON_KEYFRAME, "diamond"},
+      {ICON_KEYFRAME_HLT, "diamond.fill"},
+      {ICON_DECORATE_ANIMATE, "diamond"},
+      {ICON_DECORATE_KEYFRAME, "diamond.fill"},
+      {ICON_TOOL_SETTINGS, "wrench.and.screwdriver"},
+      {ICON_WORLD, "globe"},
+      {ICON_OUTPUT, "printer"},
+      {ICON_TEXT, "doc.text"},
+      {ICON_CONSOLE, "terminal"},
+      {ICON_FILEBROWSER, "folder"},
+      {ICON_IMAGE, "photo"},
+      {ICON_SOUND, "speaker.wave.2"},
+      {ICON_SPEAKER, "speaker.wave.2"},
+      {ICON_SPREADSHEET, "tablecells"},
+      {ICON_OUTLINER, "list.bullet.indent"},
+      {ICON_GRAPH, "chart.xyaxis.line"},
+      {ICON_RENDER_STILL, "camera"},
+      {ICON_RENDER_ANIMATION, "film"},
+      {ICON_RENDER_RESULT, "photo"},
+      {ICON_VIEW_CAMERA, "video"},
+      {ICON_FILE, "doc"},
+      {ICON_FILE_BLANK, "doc"},
+      {ICON_FILE_FOLDER, "folder"},
+      {ICON_FILE_IMAGE, "photo"},
+      {ICON_FILE_MOVIE, "film"},
+      {ICON_FILE_SOUND, "waveform"},
+      {ICON_FILE_TEXT, "doc.text"},
+      {ICON_FILE_FONT, "textformat"},
+      {ICON_FILE_ARCHIVE, "archivebox"},
+      {ICON_FILE_HIDDEN, "eye.slash"},
+      {ICON_FILE_3D, "cube"},
+      {ICON_DOWNLOAD, "arrow.down.circle"},
+      {ICON_DISK_DRIVE, "internaldrive"},
+      {ICON_EXTERNAL_DRIVE, "externaldrive"},
+      {ICON_USB_DRIVE, "externaldrive"},
+      {ICON_NETWORK_DRIVE, "network"},
+      {ICON_IMGDISPLAY, "square.grid.2x2"},
+      {ICON_SHORTDISPLAY, "list.bullet"},
+      {ICON_LONGDISPLAY, "list.dash"},
+      {ICON_SORTALPHA, "textformat.abc"},
+      {ICON_EXTENSION, "puzzlepiece.extension"},
+      {ICON_PLUGIN, "puzzlepiece"},
+      {ICON_INTERNET, "globe"},
+      {ICON_INTERNET_OFFLINE, "wifi.slash"},
+      {ICON_USER, "person"},
+      {ICON_COMMUNITY, "person.3"},
+      {ICON_EXPERIMENTAL, "flask"},
+      {ICON_MEMORY, "memorychip"},
+      {ICON_HEART, "heart"},
+      {ICON_FUND, "heart"},
+      {ICON_LIGHT, "lightbulb"},
+      {ICON_LIGHT_POINT, "lightbulb"},
+      {ICON_LIGHT_SUN, "sun.max"},
+      {ICON_BOLD, "bold"},
+      {ICON_ITALIC, "italic"},
+      {ICON_UNDERLINE, "underline"},
+      {ICON_ALIGN_LEFT, "text.alignleft"},
+      {ICON_ALIGN_CENTER, "text.aligncenter"},
+      {ICON_ALIGN_RIGHT, "text.alignright"},
+      {ICON_ALIGN_JUSTIFY, "text.justify"},
+      {ICON_LINENUMBERS_ON, "list.number"},
+      {ICON_LINENUMBERS_OFF, "list.number"},
+      {ICON_GESTURE_PAN, "hand.draw"},
+      {ICON_GESTURE_ROTATE, "rotate.3d"},
+      {ICON_GESTURE_ZOOM, "arrow.up.left.and.arrow.down.right"},
+    };
+    for (const auto &entry : entries) {
+      map.add(entry.first, entry.second);
+    }
+    return map;
+  }();
+  return symbols.lookup_default(int(icon_id), nullptr);
+}
+
+static bool ios_render_symbol(const char *name, const int size, unsigned char *r_alpha)
+{
+  return WM_ios_render_system_symbol(name, size, r_alpha);
+}
+#endif
+
 void icons_init()
 {
 #ifndef WITH_HEADLESS
+#  ifdef WITH_APPLE_CROSSPLATFORM
+  BLF_ios_icon_symbols_set(ios_symbol_for_icon, ios_render_symbol);
+#  endif
   init_internal_icons();
   init_event_icons();
 #endif

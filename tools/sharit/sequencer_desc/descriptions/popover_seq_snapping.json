@@ -1,0 +1,29 @@
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "SEQUENCER_PT_preview_snapping", "title": "Preview Snapping", "closed": false, "data": "scene.tool_settings.sequencer_tool_settings", "when": "view_type in {'PREVIEW', 'SEQUENCER_PREVIEW'} and workspace.sequencer_scene",
+      "rows": [
+        {"label": "Snap to"},
+        {"prop": "snap_to_borders"},
+        {"prop": "snap_to_center"},
+        {"prop": "snap_to_strips_preview"}
+      ]
+    },
+    {
+      "id": "SEQUENCER_PT_sequencer_snapping", "title": "Sequencer Snapping", "closed": false, "data": "scene.tool_settings.sequencer_tool_settings", "when": "view_type in {'SEQUENCER', 'SEQUENCER_PREVIEW'} and workspace.sequencer_scene",
+      "rows": [
+        {"label": "Snap to"},
+        {"prop": "snap_to_frame_range"},
+        {"prop": "snap_to_current_frame"},
+        {"prop": "snap_to_hold_offset"},
+        {"prop": "snap_to_markers"},
+        {"prop": "snap_to_retiming_keys"},
+        {"prop": "snap_to_all_channels"},
+        {"label": "Ignore"},
+        {"prop": "snap_ignore_muted", "text": "Muted Strips"},
+        {"prop": "snap_ignore_sound", "text": "Sound Strips"}
+      ]
+    }
+  ]
+}

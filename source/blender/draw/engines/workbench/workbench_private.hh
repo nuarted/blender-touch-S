@@ -280,6 +280,9 @@ struct SceneResources {
   Texture dummy_texture_tx = {"dummy_texture"};
   Texture dummy_tile_data_tx = {"dummy_tile_data"};
   Texture dummy_tile_array_tx = {"dummy_tile_array"};
+  /** Bound where no sculpt face colors are (`WB_FACE_COLOR_SLOT`). */
+  StorageBuffer<float4> dummy_face_color_buf = {"dummy_face_colors"};
+  StorageBuffer<float4> dummy_face_normal_buf = {"dummy_face_normals"};
 
   gpu::Batch *volume_cube_batch = nullptr;
 
@@ -294,6 +297,17 @@ struct SceneResources {
 
   void init(const SceneState &scene_state, const DRWContext *ctx);
   void load_jitter_tx(int total_samples);
+};
+
+/**
+ * iPad, dense sculpt meshes drawn by face corner (UVs, corner colors): the arrays the vertex
+ * shader pulls positions and normals from (#SculptBatch::pull_corner_verts). All null otherwise.
+ */
+struct PulledVerts {
+  gpu::VertBuf *corner_verts = nullptr;
+  gpu::VertBuf *positions = nullptr;
+  gpu::VertBuf *normals = nullptr;
+  bool operator==(const PulledVerts &other) const = default;
 };
 
 class MeshPass : public PassMain {
@@ -317,6 +331,20 @@ class MeshPass : public PassMain {
 
   Map<TextureSubPassKey, PassMain::Sub *> texture_subpass_map_;
 
+  /** iPad, dense sculpt meshes: sub-passes binding per-triangle data (#get_tri_data_subpass). */
+  struct TriDataKey {
+    PassMain::Sub *parent;
+    gpu::StorageBuf *face_colors;
+    gpu::VertBuf *face_normals;
+    PulledVerts pull;
+    uint64_t hash() const
+    {
+      return get_default_hash(get_default_hash(parent, face_colors, face_normals),
+                              get_default_hash(pull.corner_verts, pull.positions, pull.normals));
+    }
+    bool operator==(const TriDataKey &other) const = default;
+  };
+  Map<TriDataKey, PassMain::Sub *> tri_data_subpass_map_;
   PassMain::Sub *passes_[geometry_type_len][shader_type_len] = {{nullptr}};
 
   ePipelineType pipeline_;
@@ -338,6 +366,15 @@ class MeshPass : public PassMain {
 
   PassMain::Sub &get_subpass(eGeometryType geometry_type,
                              const MaterialTexture *texture = nullptr);
+  /**
+   * iPad, dense sculpt meshes: a sub-pass of `parent` (a mesh sub-pass) reading `face_colors`
+   * (one color per triangle) and/or `face_normals` (one normal per flat triangle) and/or the
+   * arrays of a draw by face corner (`pull`); null ones keep the pass's dummies.
+   */
+  PassMain::Sub &get_tri_data_subpass(PassMain::Sub &parent,
+                                      gpu::StorageBuf *face_colors,
+                                      gpu::VertBuf *face_normals,
+                                      const PulledVerts &pull = {});
 };
 
 enum class StencilBits : uint8_t {

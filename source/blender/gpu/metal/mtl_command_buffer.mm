@@ -6,11 +6,21 @@
  * \ingroup gpu
  */
 
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS
+#  include <QuartzCore/QuartzCore.h>
+
+#  include "mtl_ios_shader_stats.hh"
+#endif
 #include "DNA_userdef_types.h"
 
 #include "GPU_debug.hh"
 
-#include "intern/GHOST_ContextMTL.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "intern/GHOST_ContextIOS.hh"
+#else
+#  include "intern/GHOST_ContextMTL.hh"
+#endif
 
 #include "mtl_backend.hh"
 #include "mtl_command_buffer.hh"
@@ -20,10 +30,36 @@
 #include "mtl_framebuffer.hh"
 
 #include <fstream>
+#include <mutex>
 
 using namespace blender::gpu;
 
 namespace blender::gpu {
+
+/* The last command buffer committed, for #mtl_wait_for_committed_work (any thread). Command
+ * buffers on the queue complete in commit order. */
+static std::mutex g_last_commit_mutex;
+static id<MTLCommandBuffer> g_last_commit = nil;
+
+double mtl_wait_for_committed_work()
+{
+  id<MTLCommandBuffer> cb = nil;
+  {
+    std::lock_guard lock(g_last_commit_mutex);
+    cb = [g_last_commit retain];
+  }
+  if (cb == nil) {
+    return -1.0;
+  }
+  double waited = -1.0;
+  if (cb.status < MTLCommandBufferStatusCompleted) {
+    const double start = CACurrentMediaTime();
+    [cb waitUntilCompleted];
+    waited = (CACurrentMediaTime() - start) * 1000.0;
+  }
+  [cb release];
+  return waited;
+}
 
 static CLG_LogRef LOG = {"gpu.metal"};
 
@@ -59,7 +95,7 @@ id<MTLCommandBuffer> MTLCommandBufferManager::ensure_begin()
      * NOTE: We currently stall until completion of GPU work upon ::submit if we have reached the
      * in-flight command buffer limit. */
     BLI_assert(MTLCommandBufferManager::num_active_cmd_bufs_in_system <
-               GHOST_ContextMTL::max_command_buffer_count);
+               GHOST_ContextMetal::max_command_buffer_count);
 
     if (G.debug & G_DEBUG_GPU) {
       /* Debug: Enable Advanced Errors for GPU work execution. */
@@ -133,7 +169,13 @@ bool MTLCommandBufferManager::submit(bool wait)
   id<MTLCommandBuffer> cmd_buffer_ref = active_command_buffer_;
   [cmd_buffer_ref retain];
 
-  [cmd_buffer_ref addCompletedHandler:^(id<MTLCommandBuffer> /*cb*/) {
+  [cmd_buffer_ref addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+#if TARGET_OS_IOS
+    ios_shader_stats::record_gpu(cb);
+    ios_shader_stats::record_main_completed();
+#else
+    UNUSED_VARS(cb);
+#endif
     /* Upon command buffer completion, decrement MTLSafeFreeList reference count
      * to allow buffers no longer in use by this CommandBuffer to be freed. */
     cmd_free_buffer_list->decrement_reference();
@@ -146,17 +188,26 @@ bool MTLCommandBufferManager::submit(bool wait)
   }];
 
   /* Submit command buffer to GPU. */
+#if TARGET_OS_IOS
+  ios_shader_stats::record_main_commit();
+#endif
   [active_command_buffer_ commit];
+  {
+    std::lock_guard lock(g_last_commit_mutex);
+    [active_command_buffer_ retain];
+    [g_last_commit release];
+    g_last_commit = active_command_buffer_;
+  }
 
   /* If we have too many active command buffers in flight, wait until completed to avoid running
    * out. We can increase */
   if (MTLCommandBufferManager::num_active_cmd_bufs_in_system >=
-      (GHOST_ContextMTL::max_command_buffer_count - 1))
+      (GHOST_ContextMetal::max_command_buffer_count - 1))
   {
     wait = true;
     MTL_LOG_WARNING(
         "Maximum number of command buffers in flight. Host will wait until GPU work has "
-        "completed. Consider increasing GHOST_ContextMTL::max_command_buffer_count or reducing "
+        "completed. Consider increasing GHOST_Context*::max_command_buffer_count or reducing "
         "work fragmentation to better utilize system hardware. Command buffers are flushed upon "
         "GPUContext switches, this is the most common cause of excessive command buffer "
         "generation.");
@@ -164,7 +215,13 @@ bool MTLCommandBufferManager::submit(bool wait)
 
   if (wait || (G.debug & G_DEBUG_GPU)) {
     /* Wait until current GPU work has finished executing. */
+#if TARGET_OS_IOS
+    const double wait_start = CACurrentMediaTime();
+#endif
     [active_command_buffer_ waitUntilCompleted];
+#if TARGET_OS_IOS
+    ios_shader_stats::record_wait(CACurrentMediaTime() - wait_start);
+#endif
 
     /* Command buffer execution debugging can return an error message if
      * execution has failed or encountered GPU-side errors. */
@@ -338,7 +395,12 @@ id<MTLRenderCommandEncoder> MTLCommandBufferManager::ensure_begin_render_command
     active_command_encoder_type_ = MTL_RENDER_COMMAND_ENCODER;
 
     /* Add debug label. */
-    if (G.debug & G_DEBUG_GPU) {
+    if ((G.debug & G_DEBUG_GPU)
+#if TARGET_OS_IOS
+        || ios_shader_stats::labels_enabled()
+#endif
+    )
+    {
       std::string debug_name = "FrameBuf: " + std::string(active_frame_buffer_->name_get());
       [active_render_command_encoder_ setLabel:@(debug_name.c_str())];
     }
@@ -394,7 +456,12 @@ id<MTLBlitCommandEncoder> MTLCommandBufferManager::ensure_begin_blit_encoder()
     active_command_encoder_type_ = MTL_BLIT_COMMAND_ENCODER;
 
     /* Add debug label. */
-    if (G.debug & G_DEBUG_GPU) {
+    if ((G.debug & G_DEBUG_GPU)
+#if TARGET_OS_IOS
+        || ios_shader_stats::labels_enabled()
+#endif
+    )
+    {
       std::string debug_name = GPU_debug_get_groups_names({1, 1});
       [active_blit_command_encoder_ setLabel:@(debug_name.c_str())];
     }
@@ -687,8 +754,12 @@ bool MTLCommandBufferManager::insert_memory_barrier(GPUBarrier barrier_bits,
   /* Resolve scope. */
   MTLBarrierScope scope = 0;
   if (barrier_bits & GPU_BARRIER_SHADER_IMAGE_ACCESS || barrier_bits & GPU_BARRIER_TEXTURE_FETCH) {
+#if MTL_BACKEND_SUPPORTS_RENDER_TARGET_BARRIER
     bool is_compute = (active_command_encoder_type_ != MTL_RENDER_COMMAND_ENCODER);
     scope |= (is_compute ? 0 : MTLBarrierScopeRenderTargets) | MTLBarrierScopeTextures;
+#else
+    scope |= MTLBarrierScopeTextures;
+#endif
   }
   if (barrier_bits & GPU_BARRIER_SHADER_STORAGE ||
       barrier_bits & GPU_BARRIER_VERTEX_ATTRIB_ARRAY || barrier_bits & GPU_BARRIER_ELEMENT_ARRAY ||
@@ -728,19 +799,23 @@ bool MTLCommandBufferManager::insert_memory_barrier(GPUBarrier barrier_bits,
           after_stage_flags = MTLRenderStageFragment;
         }
 
+#if MTL_BACKEND_SUPPORTS_RENDER_TARGET_BARRIER
         id<MTLRenderCommandEncoder> rec = this->get_active_render_command_encoder();
         BLI_assert(rec != nil);
         [rec memoryBarrierWithScope:scope
                         afterStages:after_stage_flags
                        beforeStages:before_stage_flags];
+#endif
         return true;
       }
 
       /* Compute. */
       case MTL_COMPUTE_COMMAND_ENCODER: {
+#if MTL_BACKEND_SUPPORTS_RENDER_TARGET_BARRIER
         id<MTLComputeCommandEncoder> rec = this->get_active_compute_command_encoder();
         BLI_assert(rec != nil);
         [rec memoryBarrierWithScope:scope];
+#endif
         return true;
       }
     }

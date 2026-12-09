@@ -28,6 +28,11 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 
 inline namespace inflate_cc {
@@ -37,6 +42,8 @@ struct LocalData {
   Vector<float> factors;
   Vector<float> distances;
   Vector<float3> translations;
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts). */
+  Vector<int> node_verts;
 };
 
 BLI_NOINLINE static void apply_scale(const MutableSpan<float3> translations, const float3 &scale)
@@ -94,18 +101,50 @@ static void calc_grids(const Depsgraph &depsgraph,
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
 
   const Span<int> grids = node.grids();
+  /* The translations start as the vertices' normals. */
+  auto calc_translations = [&](const Span<float3> positions,
+                               const Span<float> factors,
+                               const MutableSpan<float3> translations) {
+    apply_scale(translations, scale);
+    scale_translations(translations, factors);
+    clip_and_lock_translations(sd, ss, positions, translations);
+  };
+
+  /* Only the vertices the dab can reach, when nothing needs the whole node. */
+  if (sparse_grid_verts(ss, brush, node, tls.node_verts)) {
+    const Span<int> node_verts = tls.node_verts;
+    Array<float3> dense;
+    if (bke::pbvh::sculpt_debug_verify()) {
+      /* The full computation, not applied, to check the sparse one against. */
+      const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+      calc_factors_common_grids(
+          depsgraph, brush, object, positions, node, tls.factors, tls.distances);
+      dense.reinitialize(positions.size());
+      gather_grids_normals(subdiv_ccg, grids, dense);
+      calc_translations(positions, tls.factors, dense);
+    }
+    const MutableSpan positions = gather_grids_positions_sparse(
+        subdiv_ccg, grids, node_verts, tls.positions);
+    calc_factors_common_grids_sparse(
+        brush, object, positions, grids, node_verts, tls.factors, tls.distances);
+    tls.translations.resize(positions.size());
+    gather_grids_normals_sparse(subdiv_ccg, grids, node_verts, tls.translations);
+    calc_translations(positions, tls.factors, tls.translations);
+    if (!dense.is_empty()) {
+      verify_sparse_translations("inflate", dense, node_verts, tls.translations);
+    }
+    apply_translations_sparse(tls.translations, grids, node_verts, subdiv_ccg);
+    return;
+  }
+
   const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
 
   calc_factors_common_grids(depsgraph, brush, object, positions, node, tls.factors, tls.distances);
 
   tls.translations.resize(positions.size());
-  const MutableSpan<float3> translations = tls.translations;
-  gather_grids_normals(subdiv_ccg, grids, translations);
-  apply_scale(translations, scale);
-  scale_translations(translations, tls.factors);
-
-  clip_and_lock_translations(sd, ss, positions, translations);
-  apply_translations(translations, grids, subdiv_ccg);
+  gather_grids_normals(subdiv_ccg, grids, tls.translations);
+  calc_translations(positions, tls.factors, tls.translations);
+  apply_translations(tls.translations, grids, subdiv_ccg);
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,
@@ -150,6 +189,12 @@ void do_inflate_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::mesh_inflate_brush(depsgraph, sd, object, brush, scale, node_mask)) {
+        break;
+      }
+#endif
       const Mesh &mesh = *id_cast<Mesh *>(object.data);
       const MeshAttributeData attribute_data(mesh);
       const PositionDeformData position_data(depsgraph, object);
@@ -172,6 +217,16 @@ void do_inflate_brush(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::grids_inflate_brush(sd, object, brush, scale, node_mask)) {
+        if (gpu_sculpt::grids_queue_pending()) {
+          /* Queued: the moved nodes are tagged when the queue drains. */
+          return;
+        }
+        break;
+      }
+#endif
       SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
       MutableSpan<float3> positions = subdiv_ccg.positions;
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();

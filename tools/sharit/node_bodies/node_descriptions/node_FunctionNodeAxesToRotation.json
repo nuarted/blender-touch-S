@@ -1,0 +1,22 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/function/nodes/node_fn_axes_to_rotation.cc",
+  "sections": [
+    {
+      "id": "FunctionNodeAxesToRotation_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "primary_axis",
+          "expand": true
+        },
+        {
+          "prop": "secondary_axis",
+          "expand": true
+        }
+      ]
+    }
+  ]
+}

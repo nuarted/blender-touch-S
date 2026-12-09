@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/function/nodes/node_fn_hash_value.cc",
+  "sections": [
+    {
+      "id": "FunctionNodeHashValue_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

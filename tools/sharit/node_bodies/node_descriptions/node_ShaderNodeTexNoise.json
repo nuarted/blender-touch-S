@@ -1,0 +1,26 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_tex_noise.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeTexNoise_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "noise_dimensions",
+          "text": "-"
+        },
+        {
+          "prop": "noise_type",
+          "text": "-"
+        },
+        {
+          "prop": "normalize",
+          "when": "noise_type == 'FBM'"
+        }
+      ]
+    }
+  ]
+}

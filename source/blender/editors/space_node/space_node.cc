@@ -72,6 +72,10 @@
 
 #include "node_intern.hh" /* own include */
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_node.hh"
+#endif
+
 namespace blender {
 
 /* ******************** tree path ********************* */
@@ -1032,6 +1036,19 @@ static void node_main_region_init(wmWindowManager *wm, ARegion *region)
 
 static void node_main_region_draw(const bContext *C, ARegion *region)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's native node canvas, when switched on: Blender lays out (no drawing) and the shared
+   * canvas host draws the region (`node_region_draw` true) into its own drawable (a framebuffer
+   * whose only color attachment is the host's target, not this region's), so nothing Blender does
+   * to its region can erase it; nothing of Blender's is drawn here. If the host refuses the
+   * region, Blender draws it as usual (logged). */
+  if (ed::sharit::node_region_native(C, region)) {
+    node_layout_only(*C, *region);
+    if (ed::sharit::node_region_draw(C, region)) {
+      return;
+    }
+  }
+#endif
   node_draw_space(*C, *region);
 }
 
@@ -1790,6 +1807,10 @@ static void node_asset_shelf_region_init(wmWindowManager *wm, ARegion *region)
 
 void ED_spacetype_node()
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the Node Editor's header and popover descriptions for Touch's native header. */
+  ed::sharit::node_descriptions_register();
+#endif
   using namespace blender::ed;
   using namespace blender::ed::space_node;
 

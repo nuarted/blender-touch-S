@@ -388,6 +388,20 @@ void EDBM_select_swap(BMEditMesh *em, BMesh *bm); /* exported for UV */
 bool EDBM_select_interior_faces(BMesh *bm);
 ViewContext em_setup_viewcontext(bContext *C); /* rename? */
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * Native iOS interface: the selection highlight in Edit Mesh (`editmesh_ios_highlight.cc`):
+ * the component a tap would take in red, and proportional editing's falloff on the surface.
+ */
+void ED_mesh_ios_highlight_register();
+/**
+ * Finds the component under the Pencil (`xy`, window pixels) in the context's 3D Viewport;
+ * `remove`: Ctrl is held (a tap would deselect it). `allowed` false clears it.
+ */
+void ED_mesh_ios_highlight_hover(bContext *C, bool allowed, const int xy[2], bool remove);
+void ED_mesh_ios_highlight_file_loaded();
+#endif
+
 bool EDBM_mesh_deselect_all_multi_ex(Span<Base *> bases);
 bool EDBM_mesh_deselect_all_multi(bContext *C);
 bool EDBM_selectmode_disable_multi_ex(Scene *scene,
@@ -585,6 +599,9 @@ void EDBM_redo_state_restore_and_free(BMBackup *backup,
                                       BMesh *bm,
                                       bool recalc_looptris) ATTR_NONNULL(1, 2, 3);
 void EDBM_redo_state_free(BMBackup *backup) ATTR_NONNULL(1);
+
+/** -=S=- hook (12-06): whether this knife operator is drawing a cut line now (`editmesh_knife.cc`). */
+bool EDBM_knife_is_drawing_cut(const wmOperator *op);
 
 namespace ed::mesh {
 

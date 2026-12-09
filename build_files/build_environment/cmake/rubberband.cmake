@@ -21,6 +21,26 @@ set(RUBBERBAND_EXTRA_OPTIONS
   -Dfft=fftw
 )
 
+if(WITH_APPLE_CROSSPLATFORM)
+  if(NOT EXISTS "${MESON_APPLE_CONFIGURATION_FILE}")
+    message(FATAL_ERROR "rubberband requires cross=compilation config file at: '${MESON_APPLE_CONFIGURATION_FILE}'")
+  endif()
+
+  list(APPEND RUBBERBAND_EXTRA_OPTIONS --cross-file ${MESON_APPLE_CONFIGURATION_FILE})
+  # Meson ignores PKG_CONFIG_PATH for the host machine when cross-compiling.
+  list(APPEND RUBBERBAND_EXTRA_OPTIONS -Dpkg_config_path=${LIBDIR}/fftw3/lib/pkgconfig)
+endif()
+
+if(APPLE)
+  set(RUBBERBAND_PATCH_APPLE &&
+    ${PATCH_CMD} -p 1
+      -d ${BUILD_DIR}/rubberband/src/external_rubberband
+      -i ${PATCH_DIR}/rubberband_ios.diff
+  )
+else()
+  set(RUBBERBAND_PATCH_APPLE)
+endif()
+
 ExternalProject_Add(external_rubberband
   URL file://${PACKAGE_DIR}/${RUBBERBAND_FILE}
   DOWNLOAD_DIR ${DOWNLOAD_DIR}
@@ -34,6 +54,7 @@ ExternalProject_Add(external_rubberband
     ${PATCH_CMD} -p 1
       -d ${BUILD_DIR}/rubberband/src/external_rubberband
       -i ${PATCH_DIR}/rubberband_missing_cstdlib.diff
+    ${RUBBERBAND_PATCH_APPLE}
 
   CONFIGURE_COMMAND ${RUBBERBAND_CONFIGURE_ENV} &&
     ${CMAKE_COMMAND} -E env ${RUBBERBAND_PKG_ENV} ${MESON} setup
@@ -49,12 +70,18 @@ ExternalProject_Add(external_rubberband
   INSTALL_DIR ${LIBDIR}/rubberband
 )
 
+# NOTE: For Apple-crossplatform builds, we will rely on host python being built for cross-compilation
 add_dependencies(
   external_rubberband
   external_fftw
-  # Needed for `MESON`.
-  external_python_site_packages
 )
+if(NOT WITH_APPLE_CROSSPLATFORM)
+  add_dependencies(
+    external_rubberband
+    # Needed for `MESON`.
+    external_python_site_packages
+  )
+endif()
 
 if(WIN32)
   if(BUILD_MODE STREQUAL Release)

@@ -66,6 +66,9 @@
 
 #include "object_intern.hh" /* own include */
 
+#include "BKE_sharit_stage_log.hh"
+#include "BLI_sharit_dev_switch.hh"
+
 namespace blender::ed::object {
 
 /* TODO(sebpa): unstable, can lead to unrecoverable errors. */
@@ -123,6 +126,12 @@ static wmOperatorStatus voxel_remesh_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (development, `remesh_time_log_`): where Voxel Remesh spends its time, a line in
+   * `Documents/sculpt_verify.log` (#bke::sharit_stage_log; the remesher adds its own stages). */
+  bke::sharit_stage_log::begin(SHARIT_DEV_SWITCH("remesh_time_log_"));
+#endif
+  const int faces_before = mesh->faces_num;
   float isovalue = 0.0f;
   if (mesh->flag & ME_REMESH_REPROJECT_VOLUME) {
     isovalue = mesh->remesh_voxel_size * 0.3f;
@@ -132,6 +141,7 @@ static wmOperatorStatus voxel_remesh_exec(bContext *C, wmOperator *op)
       mesh, mesh->remesh_voxel_size, mesh->remesh_voxel_adaptivity, isovalue, op->reports);
 
   if (!new_mesh) {
+    bke::sharit_stage_log::end("voxel remesh (failed)");
     BKE_report(op->reports, RPT_ERROR, "Voxel remesher failed to create mesh");
     return OPERATOR_CANCELLED;
   }
@@ -139,16 +149,19 @@ static wmOperatorStatus voxel_remesh_exec(bContext *C, wmOperator *op)
   if (ob->mode == OB_MODE_SCULPT) {
     sculpt_paint::undo::geometry_begin(scene, *ob, op);
   }
+  bke::sharit_stage_log::lap("undo_begin");
 
   if (mesh->flag & ME_REMESH_FIX_POLES && mesh->remesh_voxel_adaptivity <= 0.0f) {
     Mesh *mesh_fixed_poles = BKE_mesh_remesh_voxel_fix_poles(new_mesh);
     BKE_id_free(nullptr, new_mesh);
     new_mesh = mesh_fixed_poles;
   }
+  bke::sharit_stage_log::lap("fix_poles");
 
   if (mesh->flag & ME_REMESH_REPROJECT_VOLUME) {
     BKE_shrinkwrap_remesh_target_project(new_mesh, mesh, ob);
   }
+  bke::sharit_stage_log::lap("project");
 
   if (mesh->flag & ME_REMESH_REPROJECT_ATTRIBUTES) {
     bke::mesh_remesh_reproject_attributes(*mesh, *new_mesh);
@@ -158,18 +171,28 @@ static wmOperatorStatus voxel_remesh_exec(bContext *C, wmOperator *op)
         "sharp_face", bke::AttrDomain::Face, false);
     bke::mesh_smooth_set(*new_mesh, !sharp_face[0]);
   }
+  bke::sharit_stage_log::lap("reproject_attributes");
 
   BKE_mesh_nomain_to_mesh(new_mesh, mesh, ob);
+  bke::sharit_stage_log::lap("nomain_to_mesh");
   /* Spatially organize the mesh after remesh. */
   bke::mesh_apply_spatial_organization(*mesh);
+  bke::sharit_stage_log::lap("spatial_organization");
 
   if (ob->mode == OB_MODE_SCULPT) {
     sculpt_paint::undo::geometry_end(*ob);
     BKE_sculptsession_free_pbvh(*ob);
   }
+  bke::sharit_stage_log::lap("undo_end+free_pbvh");
   BKE_mesh_batch_cache_dirty_tag(id_cast<Mesh *>(ob->data), BKE_MESH_BATCH_DIRTY_ALL);
   DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
   WM_event_add_notifier(C, NC_GEOM | ND_DATA, ob->data);
+  bke::sharit_stage_log::lap("tags");
+  {
+    char what[96];
+    snprintf(what, sizeof(what), "voxel remesh (%d faces -> %d)", faces_before, mesh->faces_num);
+    bke::sharit_stage_log::end(what);
+  }
 
   return OPERATOR_FINISHED;
 }

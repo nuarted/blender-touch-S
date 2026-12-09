@@ -29,6 +29,10 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 
 inline namespace draw_vector_displacement_cc {
@@ -38,6 +42,8 @@ struct LocalData {
   Vector<float> factors;
   Vector<float> distances;
   Vector<float3> translations;
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts). */
+  Vector<int> node_verts;
 };
 
 static void calc_brush_texture_colors(const PaintMode paint_mode,
@@ -137,13 +143,23 @@ static void calc_grids(const Depsgraph &depsgraph,
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
 
   const Span<int> grids = node.grids();
-  const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+  /* Only the vertices the dab can reach (#sparse_grid_verts), when nothing needs the whole
+   * node: those out of reach get nothing. */
+  const bool sparse = sparse_grid_verts(ss, brush, node, tls.node_verts);
+  const MutableSpan<float3> positions = sparse ? gather_grids_positions_sparse(
+                                                    subdiv_ccg, grids, tls.node_verts, tls.positions) :
+                                                gather_grids_positions(subdiv_ccg, grids, tls.positions);
 
   tls.factors.resize(positions.size());
   const MutableSpan<float> factors = tls.factors;
-  fill_factor_from_hide_and_mask(subdiv_ccg, grids, factors);
+  if (sparse) {
+    fill_factor_from_hide_and_mask_sparse(subdiv_ccg, grids, tls.node_verts, factors);
+  }
+  else {
+    fill_factor_from_hide_and_mask(subdiv_ccg, grids, factors);
+  }
   filter_region_clip_factors(ss, positions, factors);
-  if (brush.flag & BRUSH_FRONTFACE) {
+  if (!sparse && (brush.flag & BRUSH_FRONTFACE)) {
     calc_front_face(cache.view_normal_symm, subdiv_ccg, grids, factors);
   }
 
@@ -154,7 +170,10 @@ static void calc_grids(const Depsgraph &depsgraph,
   apply_hardness_to_distances(cache, distances);
   calc_brush_strength_factors(cache, brush, distances, factors);
 
-  auto_mask::calc_grids_factors(depsgraph, object, cache.automasking.get(), node, grids, factors);
+  if (!sparse) {
+    auto_mask::calc_grids_factors(
+        depsgraph, object, cache.automasking.get(), node, grids, factors);
+  }
 
   tls.translations.resize(positions.size());
   const MutableSpan<float3> translations = tls.translations;
@@ -165,7 +184,12 @@ static void calc_grids(const Depsgraph &depsgraph,
   }
 
   clip_and_lock_translations(sd, ss, positions, translations);
-  apply_translations(translations, grids, subdiv_ccg);
+  if (sparse) {
+    apply_translations_sparse(translations, grids, tls.node_verts, subdiv_ccg);
+  }
+  else {
+    apply_translations(translations, grids, subdiv_ccg);
+  }
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,
@@ -224,6 +248,12 @@ void do_draw_vector_displacement_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab (the node bounds are made there too). */
+      if (gpu_sculpt::mesh_vdm_brush(depsgraph, sd, object, brush, node_mask)) {
+        break;
+      }
+#endif
       Mesh &mesh = *id_cast<Mesh *>(object.data);
       const PositionDeformData position_data(depsgraph, object);
       const Span<float3> vert_normals = bke::pbvh::vert_normals_eval(depsgraph, object);

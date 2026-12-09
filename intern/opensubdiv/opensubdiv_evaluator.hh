@@ -130,6 +130,22 @@ class EvalOutputAPI {
                             float *dPdu,
                             float *dPdv);
 
+  // Like #evaluatePatchesLimit (with both derivatives), on the GPU with OpenSubdiv's Metal
+  // evaluator (Apple platforms, CPU evaluators). Returns false when it isn't available or fails;
+  // the outputs are then untouched and the caller evaluates on the CPU. Meant for large batches
+  // (one GPU round trip each); safe to call from any thread (GPU work is serialized).
+  bool evaluatePatchesLimitMetal(const OpenSubdiv_PatchCoord *patch_coords,
+                                 const int num_patch_coords,
+                                 float *P,
+                                 float *dPdu,
+                                 float *dPdv);
+
+  // The patch table the evaluator was made from (for the Metal evaluator; not owned).
+  void setFarPatchTable(const OpenSubdiv::Far::PatchTable *patch_table);
+
+  // GPU state for #evaluatePatchesLimitMetal (`eval_output_metal.mm`).
+  struct MetalData;
+
   // Fill the output buffers and variables with data from the PatchMap.
   void getPatchMap(blender::gpu::VertBuf *patch_map_handles,
                    blender::gpu::VertBuf *patch_map_quadtree,
@@ -173,9 +189,22 @@ class EvalOutputAPI {
   // Return true if source vertex data has been set.
   bool hasVertexData() const;
 
+  // A number that changes whenever the limit surface may change (the control points are set or
+  // refined); unique across all evaluators, so caches keyed on it can't confuse two of them.
+  uint64_t getDataGeneration() const
+  {
+    return data_generation_;
+  }
+  static uint64_t nextDataGeneration();
+
  protected:
   PatchMap *patch_map_;
   EvalOutput *implementation_;
+  const OpenSubdiv::Far::PatchTable *far_patch_table_ = nullptr;
+  // Bumped whenever the source (control point) data changes, so a GPU copy knows to update.
+  uint64_t data_generation_ = nextDataGeneration();
+  // GPU state for #evaluatePatchesLimitMetal (Apple only), created on first use.
+  MetalData *metal_ = nullptr;
 };
 
 }  // namespace blender::opensubdiv

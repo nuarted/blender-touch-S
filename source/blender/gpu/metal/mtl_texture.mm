@@ -26,6 +26,7 @@
 #include "mtl_context.hh"
 #include "mtl_debug.hh"
 #include "mtl_storage_buffer.hh"
+#include "mtl_sharit_msaa.hh"
 #include "mtl_texture.hh"
 #include "mtl_vertex_buffer.hh"
 
@@ -93,6 +94,19 @@ gpu::MTLTexture::MTLTexture(const char *name,
   is_baked_ = true;
   is_dirty_ = false;
   resource_mode_ = MTL_TEXTURE_MODE_EXTERNAL;
+}
+
+/* Development memory report (#GPU_ios_memory_stats): bytes of standard texture allocations. */
+static std::atomic<int64_t> g_texture_bytes = 0;
+
+void mtl_texture_memory_add(const int64_t bytes)
+{
+  g_texture_bytes += bytes;
+}
+
+int64_t mtl_texture_memory_bytes()
+{
+  return g_texture_bytes.load();
 }
 
 gpu::MTLTexture::~MTLTexture()
@@ -175,9 +189,11 @@ void gpu::MTLTexture::bake_mip_swizzle_view()
     MTLPixelFormat texture_view_pixel_format = gpu_texture_format_to_metal(format_);
     if (texture_view_stencil_) {
       switch (texture_view_pixel_format) {
+#if MTL_BACKEND_SUPPORTS_D24_S8_SYMBOLS
         case MTLPixelFormatDepth24Unorm_Stencil8:
           texture_view_pixel_format = MTLPixelFormatX24_Stencil8;
           break;
+#endif
         case MTLPixelFormatDepth32Float_Stencil8:
           texture_view_pixel_format = MTLPixelFormatX32_Stencil8;
           break;
@@ -1134,6 +1150,9 @@ void gpu::MTLTexture::update_sub(int mip,
       [staging_texture release];
     }
 
+    /* NOTE: Skipped on iOS: no managed storage mode, and the GPU-access optimization pass is
+     * not used there. Desktop (macOS) keeps the upstream behavior. */
+#if MTL_BACKEND_DESKTOP
     /* Finalize Blit Encoder. */
     if (can_use_direct_blit) {
       /* Textures which use MTLStorageModeManaged need to have updated contents
@@ -1153,6 +1172,7 @@ void gpu::MTLTexture::update_sub(int mip,
       }
       [blit_encoder optimizeContentsForGPUAccess:texture_];
     }
+#endif
 
     /* Decrement texture reference counts. This ensures temporary texture views are released. */
     [texture_handle release];
@@ -1212,10 +1232,12 @@ void MTLTexture::update_sub(int offset[3],
                 destinationLevel:0
                destinationOrigin:MTLOriginMake(offset[0], offset[1], 0)];
 
+#if MTL_BACKEND_DESKTOP
     if (texture_.storageMode == MTLStorageModeManaged) {
       [blit_encoder synchronizeResource:texture_];
     }
     [blit_encoder optimizeContentsForGPUAccess:texture_];
+#endif
   }
   else {
     BLI_assert(false);
@@ -1944,6 +1966,7 @@ void gpu::MTLTexture::read_internal(int mip,
 
     if (copy_successful) {
 
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
       /* Use Blit encoder to synchronize results back to CPU. */
       if (dest_buf->get_resource_options() == MTLResourceStorageModeManaged) {
         id<MTLBlitCommandEncoder> enc = ctx->main_command_buffer.ensure_begin_blit_encoder();
@@ -1952,6 +1975,7 @@ void gpu::MTLTexture::read_internal(int mip,
         }
         [enc synchronizeResource:destination_buffer];
       }
+#endif
 
       /* Ensure GPU copy commands have completed. */
       GPU_finish();
@@ -2247,6 +2271,9 @@ void gpu::MTLTexture::ensure_baked()
         texture_descriptor_.sampleCount = 1;
         texture_descriptor_.cpuCacheMode = MTLCPUCacheModeDefaultCache;
         texture_descriptor_.hazardTrackingMode = MTLHazardTrackingModeDefault;
+        if (sharit_msaa_samples > 1) {
+          mtl_sharit_msaa_descriptor(texture_descriptor_, sharit_msaa_samples);
+        }
       } break;
 
       /* 3D */
@@ -2410,6 +2437,8 @@ void gpu::MTLTexture::ensure_baked()
 
       /* Standard texture allocation. */
       texture_ = [ctx->device newTextureWithDescriptor:texture_descriptor_];
+      reported_bytes_ = int64_t(texture_.allocatedSize);
+      mtl_texture_memory_add(reported_bytes_);
 
 #ifndef NDEBUG
       if (internal_gpu_image_usage_flags_ & GPU_TEXTURE_USAGE_MEMORYLESS) {
@@ -2435,6 +2464,10 @@ void gpu::MTLTexture::ensure_baked()
 
 void gpu::MTLTexture::reset()
 {
+  if (reported_bytes_ != 0) {
+    mtl_texture_memory_add(-reported_bytes_);
+    reported_bytes_ = 0;
+  }
   MTL_LOG_DEBUG("Texture %s reset. Size %d, %d, %d", this->get_name(), w_, h_, d_);
   /* Delete associated METAL resources. */
   if (texture_ != nil) {
@@ -2556,9 +2589,13 @@ void *MTLPixelBuffer::map()
    * in-flight on the GPU. */
   MTLContext *ctx = MTLContext::get();
   BLI_assert(ctx);
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   MTLResourceOptions resource_options = ([ctx->device hasUnifiedMemory]) ?
                                             MTLResourceStorageModeShared :
                                             MTLResourceStorageModeManaged;
+#else
+  MTLResourceOptions resource_options = MTLResourceStorageModeShared;
+#endif
 
   if (buffer_ != nil) {
     id<MTLBuffer> new_buffer = [ctx->device newBufferWithBytes:[buffer_ contents]
@@ -2581,9 +2618,11 @@ void MTLPixelBuffer::unmap()
   }
 
   /* Ensure changes are synchronized. */
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   if (buffer_.resourceOptions & MTLResourceStorageModeManaged) {
     [buffer_ didModifyRange:NSMakeRange(0, size_)];
   }
+#endif
 }
 
 GPUPixelBufferNativeHandle MTLPixelBuffer::get_native_handle()

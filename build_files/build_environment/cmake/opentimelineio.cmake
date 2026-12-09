@@ -28,6 +28,19 @@ set(OPENTIMELINEIO_EXTRA_ARGS
   -DCMAKE_CXX_STANDARD=17
 )
 
+if(WITH_APPLE_CROSSPLATFORM)
+  # The host Python cannot describe the iOS Python; point FindPython at the target headers.
+  list(APPEND OPENTIMELINEIO_EXTRA_ARGS
+    -DPython_ROOT_DIR=${LIBDIR}/python
+    -DPython_INCLUDE_DIR=${LIBDIR}/python/include/python${PYTHON_SHORT_VERSION}/
+    -Dpybind11_DIR=${LIBDIR}/pybind11/share/cmake/pybind11
+    # iOS cross-compiles only search the SDK for packages, so *_ROOT is ignored.
+    -DImath_DIR=${LIBDIR}/imath/lib/cmake/Imath
+    -DRapidJSON_DIR=${LIBDIR}/rapidjson/lib/cmake/RapidJSON
+    -Dminizip-ng_DIR=${LIBDIR}/minizipng/lib/cmake/minizip
+  )
+endif()
+
 ExternalProject_Add(external_opentimelineio
   URL file://${PACKAGE_DIR}/${OPENTIMELINEIO_FILE}
   DOWNLOAD_DIR ${DOWNLOAD_DIR}

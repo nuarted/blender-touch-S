@@ -1,0 +1,33 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (node_texture_buts_proc, TEX_WOOD)",
+  "storage": "WoodTexture",
+  "storage_note": "The rows' data is the node's own texture (node->storage, a WoodTexture), as Blender's tex_ptr: these nodes have no RNA properties of their own. The host gives that pointer as the set's root `node` (sharit_node_body.cc, body_root_pointer).",
+  "sections": [
+    {
+      "id": "TextureNodeTexWood_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "noise_basis",
+          "text": "-"
+        },
+        {
+          "prop": "wood_type",
+          "text": "-"
+        },
+        {
+          "prop": "noise_basis_2",
+          "expand": true
+        },
+        {
+          "prop": "noise_type",
+          "expand": true,
+          "active": "wood_type not in {'BANDS', 'RINGS'}"
+        }
+      ]
+    }
+  ]
+}

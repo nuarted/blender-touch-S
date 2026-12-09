@@ -4909,6 +4909,109 @@ static void draw_nodetree(const bContext &C, ARegion &region, bNodeTree &ntree)
   node_draw_nodetree(C, tree_draw_ctx, region, *snode, ntree, nodes, blocks);
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT: the lines over the nodes of the tree laid out last, see #node_extra_info_texts. */
+static uint32_t g_sharit_extra_info_tree = 0;
+static Array<Vector<NodeExtraInfoText>> g_sharit_extra_info_texts;
+
+Span<Vector<NodeExtraInfoText>> node_extra_info_texts(const bNodeTree &ntree)
+{
+  if (ntree.id.session_uid != g_sharit_extra_info_tree) {
+    return {};
+  }
+  return g_sharit_extra_info_texts;
+}
+
+/** SHARiT: the evaluation's logs the lines are read from, as `draw_nodetree` sets them up. */
+static void sharit_extra_info_logs(TreeDrawContext &tree_draw_ctx,
+                                   const SpaceNode &snode,
+                                   const bNodeTree &ntree)
+{
+  if (ELEM(ntree.type, NTREE_GEOMETRY, NTREE_COMPOSIT)) {
+    tree_draw_ctx.tree_logs = nodes::eval_log::NodesEvalLog::get_contextual_tree_logs(snode);
+    tree_draw_ctx.tree_logs.foreach_tree_log(
+        [&](nodes::eval_log::NodeTreeLog &log) { log.ensure_execution_times(); });
+  }
+}
+
+/**
+ * SHARiT: the lines over the nodes, collected as `draw_nodetree` does (so the frames' sizes make
+ * room for them, as on Desktop) and kept as text for SHARiT's canvas to draw. The rows stay in
+ * the draw context, which frees their tooltip arguments when it goes, as after Blender's draw.
+ */
+static void sharit_extra_info_collect(const bContext &C,
+                                      TreeDrawContext &tree_draw_ctx,
+                                      const SpaceNode &snode,
+                                      bNodeTree &ntree)
+{
+  sharit_extra_info_logs(tree_draw_ctx, snode, ntree);
+  g_sharit_extra_info_tree = ntree.id.session_uid;
+  g_sharit_extra_info_texts.reinitialize(ntree.all_nodes().size());
+  for (const bNode *node : ntree.all_nodes()) {
+    Vector<NodeExtraInfoRow> &rows = tree_draw_ctx.extra_info_rows_per_node[node->index()];
+    rows = node_get_extra_info(C, tree_draw_ctx, snode, *node);
+    Vector<NodeExtraInfoText> &texts = g_sharit_extra_info_texts[node->index()];
+    texts.clear();
+    for (const NodeExtraInfoRow &row : rows) {
+      texts.append({row.text, row.icon});
+    }
+  }
+}
+
+Vector<std::string> node_extra_info_tooltips(const bContext &C,
+                                             const SpaceNode &snode,
+                                             const bNode &node)
+{
+  TreeDrawContext tree_draw_ctx;
+  tree_draw_ctx.bmain = CTX_data_main(&C);
+  tree_draw_ctx.window = CTX_wm_window(&C);
+  tree_draw_ctx.scene = CTX_data_scene(&C);
+  tree_draw_ctx.region = CTX_wm_region(&C);
+  tree_draw_ctx.depsgraph = CTX_data_depsgraph_pointer(&C);
+  tree_draw_ctx.extra_info_rows_per_node.reinitialize(1);
+  sharit_extra_info_logs(tree_draw_ctx, snode, node.owner_tree());
+  /* (In the context, so that the rows' tooltip arguments are freed with it.) */
+  Vector<NodeExtraInfoRow> &rows = tree_draw_ctx.extra_info_rows_per_node[0];
+  rows = node_get_extra_info(C, tree_draw_ctx, snode, node);
+  Vector<std::string> tooltips;
+  for (const NodeExtraInfoRow &row : rows) {
+    std::string tooltip = row.tooltip;
+    if (row.tooltip_fn != nullptr) {
+      tooltip = row.tooltip_fn(const_cast<bContext *>(&C), row.tooltip_fn_arg, row.tooltip);
+    }
+    tooltips.append(std::move(tooltip));
+  }
+  return tooltips;
+}
+
+void node_layout_only(const bContext &C, ARegion & /*region*/)
+{
+  SpaceNode &snode = *CTX_wm_space_node(&C);
+  snode_set_context(C);
+  if (snode.edittree == nullptr) {
+    return;
+  }
+  bNodeTree &ntree = *snode.edittree;
+  ntree.ensure_topology_cache();
+  Array<bNode *> nodes = tree_draw_order_calc_nodes(ntree);
+  /* The node blocks are only laid out (their buttons give the row heights); they are never drawn
+   * and go with the region's other blocks at its next redraw. */
+  Array<ui::Block *> blocks = node_uiblocks_init(C, nodes);
+  bke::ComputeContextCache compute_context_cache;
+  TreeDrawContext tree_draw_ctx;
+  tree_draw_ctx.bmain = CTX_data_main(&C);
+  tree_draw_ctx.window = CTX_wm_window(&C);
+  tree_draw_ctx.scene = CTX_data_scene(&C);
+  tree_draw_ctx.region = CTX_wm_region(&C);
+  tree_draw_ctx.depsgraph = CTX_data_depsgraph_pointer(&C);
+  tree_draw_ctx.extra_info_rows_per_node.reinitialize(nodes.size());
+  tree_draw_ctx.menu_switch_source_by_index_switch =
+      find_menu_switch_sources_for_index_switch_nodes(snode, ntree, compute_context_cache);
+  sharit_extra_info_collect(C, tree_draw_ctx, snode, ntree);
+  node_update_nodetree(C, tree_draw_ctx, ntree, nodes, blocks);
+}
+#endif
+
 static void draw_background_color()
 {
   float color[3];

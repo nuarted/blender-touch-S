@@ -12,7 +12,121 @@
 #include "mtl_storage_buffer.hh"
 #include "mtl_vertex_buffer.hh"
 
+#include <QuartzCore/QuartzCore.h>
+#include <mach/vm_page_size.h>
+#include <cstdio>
+#include <vector>
+#include <mutex>
+
 namespace blender::gpu {
+
+/* -------------------------------------------------------------------- */
+/** \name Freeing wrapped host memory
+ *
+ * Buffers made by #MTLVertBuf::wrap_host_memory read memory Blender owns (sculpt arrays). When
+ * such memory is freed (leaving Sculpt Mode, a multires level change, undo, deleting the object,
+ * an array re-allocated), frames already submitted may still read it. The allocator calls
+ * #free_watch_hook before freeing any block while wrapped memory exists: a block overlapping
+ * wrapped memory first waits for the committed GPU work, and the buffer is flagged to be wrapped
+ * again. Nothing waits per redraw.
+ * \{ */
+
+namespace {
+struct WatchedMemory {
+  uintptr_t start, end;
+  MTLVertBuf *vbuf;
+};
+std::mutex g_watch_mutex;
+std::vector<WatchedMemory> g_watched;
+thread_local bool g_in_hook = false;
+
+void log_watched_free(const size_t size, const double waited_ms)
+{
+  @autoreleasepool {
+    NSString *docs = [NSSearchPathForDirectoriesInDomains(
+        NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    NSString *path = [docs stringByAppendingPathComponent:@"direct_draw_free.log"];
+    if (FILE *f = fopen(path.fileSystemRepresentation, "a")) {
+      if (waited_ms >= 0.0) {
+        fprintf(f, "%.3f freed wrapped memory (%zu KB): GPU work in flight, waited %.2f ms\n",
+                CACurrentMediaTime(), size / 1024, waited_ms);
+      }
+      else {
+        fprintf(f, "%.3f freed wrapped memory (%zu KB): no GPU work in flight\n",
+                CACurrentMediaTime(), size / 1024);
+      }
+      fclose(f);
+    }
+  }
+}
+
+void free_watch_hook(const void *vmemh)
+{
+  if (g_in_hook) {
+    return;
+  }
+  const uintptr_t start = uintptr_t(vmemh);
+  const uintptr_t end = start + MEM_allocN_len(vmemh);
+  bool hit = false;
+  {
+    std::lock_guard lock(g_watch_mutex);
+    for (int64_t i = int64_t(g_watched.size()) - 1; i >= 0; i--) {
+      const WatchedMemory &w = g_watched[i];
+      if (w.start < end && start < w.end) {
+        w.vbuf->flag_host_memory_freed();
+        g_watched.erase(g_watched.begin() + i);
+        hit = true;
+      }
+    }
+    if (g_watched.empty()) {
+      MEM_free_watch_hook = nullptr;
+    }
+  }
+  if (!hit) {
+    return;
+  }
+  g_in_hook = true;
+  const double waited = mtl_wait_for_committed_work();
+  log_watched_free(end - start, waited);
+  g_in_hook = false;
+}
+
+}  // namespace
+
+double mtl_wait_for_work_reading_host_memory()
+{
+  {
+    std::lock_guard lock(g_watch_mutex);
+    if (g_watched.empty()) {
+      return -1.0;
+    }
+  }
+  return mtl_wait_for_committed_work();
+}
+
+namespace {
+void watch_memory(MTLVertBuf *vbuf, const void *data, const size_t size)
+{
+  std::lock_guard lock(g_watch_mutex);
+  g_watched.push_back({uintptr_t(data), uintptr_t(data) + size, vbuf});
+  MEM_free_watch_hook = free_watch_hook;
+}
+
+void unwatch_memory(MTLVertBuf *vbuf)
+{
+  std::lock_guard lock(g_watch_mutex);
+  for (int64_t i = int64_t(g_watched.size()) - 1; i >= 0; i--) {
+    if (g_watched[i].vbuf == vbuf) {
+      g_watched.erase(g_watched.begin() + i);
+    }
+  }
+  if (g_watched.empty()) {
+    MEM_free_watch_hook = nullptr;
+  }
+}
+}  // namespace
+
+/** \} */
 
 MTLVertBuf::MTLVertBuf() : VertBuf() {}
 
@@ -45,11 +159,22 @@ void MTLVertBuf::resize_data()
 
 void MTLVertBuf::release_data()
 {
-  if (vbo_ != nullptr) {
+  if (is_host_wrapper_) {
+    unwatch_memory(this);
+  }
+  if (vbo_ != nullptr && is_host_wrapper_) {
+    /* Not pooled: the object is ours, its buffer is released with it. */
+    delete vbo_;
+    vbo_ = nullptr;
+    is_wrapper_ = false;
+  }
+  else if (vbo_ != nullptr) {
     vbo_->free();
     vbo_ = nullptr;
     is_wrapper_ = false;
   }
+  is_host_wrapper_ = false;
+  vbo_offset_ = 0;
 
   GPU_TEXTURE_FREE_SAFE(buffer_texture_);
 
@@ -68,6 +193,10 @@ void MTLVertBuf::upload_data()
 
 void MTLVertBuf::bind()
 {
+  if (is_host_wrapper_) {
+    /* The host memory is the contents: nothing to allocate or upload. */
+    return;
+  }
   /* Determine allocation size. Set minimum allocation size to be
    * the maximal of a single attribute to avoid validation and
    * correctness errors. */
@@ -179,11 +308,13 @@ void MTLVertBuf::bind()
           destinationOffset:0
                        size:min_ulul([copy_new_buffer length], [copy_prev_buffer length])];
 
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
       /* Flush newly copied data back to host-side buffer, if one exists.
        * Ensures data and cache coherency for managed MTLBuffers. */
       if (copy_new_buffer.storageMode == MTLStorageModeManaged) {
         [enc synchronizeResource:copy_new_buffer];
       }
+#endif
 
       /* For VBOs flagged as static, release host data as it will no longer be needed. */
       if (usage_ == GPU_USAGE_STATIC) {
@@ -223,10 +354,12 @@ void MTLVertBuf::update_sub(uint start, uint len, const void *data)
   MTLTemporaryBuffer scratch_allocation =
       ctx->get_scratch_buffer_manager().scratch_buffer_allocate_range_aligned(len, 256);
   memcpy(scratch_allocation.data, data, len);
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   if ([scratch_allocation.metal_buffer storageMode] == MTLStorageModeManaged) {
     [scratch_allocation.metal_buffer
         didModifyRange:NSMakeRange(scratch_allocation.buffer_offset, len)];
   }
+#endif
   id<MTLBuffer> data_buffer = scratch_allocation.metal_buffer;
   uint64_t data_buffer_offset = scratch_allocation.buffer_offset;
 
@@ -244,10 +377,12 @@ void MTLVertBuf::update_sub(uint start, uint len, const void *data)
       destinationOffset:start
                    size:len];
 
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   /* Flush modified buffer back to host buffer, if one exists. */
   if (dst_buffer.storageMode == MTLStorageModeManaged) {
     [enc synchronizeResource:dst_buffer];
   }
+#endif
 }
 
 void MTLVertBuf::copy_sub(VertBuf &source_buf,
@@ -295,9 +430,11 @@ void MTLVertBuf::copy_sub(VertBuf &source_buf,
 
   /* Flush copied data back to the host-side buffer, if one exists.
    * Ensures data and cache coherency for managed MTLBuffers. */
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   if (dst_buf.storageMode == MTLStorageModeManaged) {
     [enc synchronizeResource:dst_buf];
   }
+#endif
 
   /* Flag as in-use, as contents are in use by the GPU. */
   this->flag_used();
@@ -356,11 +493,13 @@ void MTLVertBuf::read(void *data) const
   if (usage_ != GPU_USAGE_DEVICE_ONLY) {
 
     /* Ensure data is flushed for host caches. */
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
     id<MTLBuffer> source_buffer = vbo_->get_metal_buffer();
     if (source_buffer.storageMode == MTLStorageModeManaged) {
       id<MTLBlitCommandEncoder> enc = ctx->main_command_buffer.ensure_begin_blit_encoder();
       [enc synchronizeResource:source_buffer];
     }
+#endif
 
     /* Ensure GPU has finished operating on commands which may modify data. */
     GPU_finish();
@@ -387,11 +526,13 @@ void MTLVertBuf::read(void *data) const
         destinationOffset:0
                      size:min_ulul([source_buffer length], [dest_buffer length])];
 
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
     /* Flush newly copied data back to host-side buffer, if one exists.
      * Ensures data and cache coherency for managed MTLBuffers. */
     if (dest_buffer.storageMode == MTLStorageModeManaged) {
       [enc synchronizeResource:dest_buffer];
     }
+#endif
 
     /* wait for GPU. */
     GPU_finish();
@@ -416,6 +557,49 @@ void MTLVertBuf::wrap_handle(uint64_t handle)
 
   /* We assume the data is already on the device, so no need to allocate or send it. */
   flag = GPU_VERTBUF_DATA_UPLOADED;
+}
+
+bool MTLVertBuf::wrap_host_memory(const void *data, const size_t size)
+{
+  if (data == nullptr || size == 0) {
+    return false;
+  }
+  MTLContext *ctx = MTLContext::get();
+  if (ctx == nullptr || ctx->device == nil) {
+    return false;
+  }
+  /* Metal wraps whole pages: the pages around the data, and the data at an offset in them. */
+  const uintptr_t page = vm_page_size;
+  const uintptr_t start = uintptr_t(data) & ~(page - 1);
+  const uintptr_t end = (uintptr_t(data) + size + page - 1) & ~(page - 1);
+  if (is_host_wrapper_ && vbo_ != nullptr && !host_freed_.load(std::memory_order_relaxed) &&
+      vbo_->get_host_ptr() == (void *)start && [vbo_->get_metal_buffer() length] == end - start)
+  {
+    unwatch_memory(this);
+    watch_memory(this, data, size);
+    vbo_offset_ = uintptr_t(data) - start;
+    alloc_size_ = size;
+    return true;
+  }
+  id<MTLBuffer> buffer = [ctx->device newBufferWithBytesNoCopy:reinterpret_cast<void *>(start)
+                                                        length:end - start
+                                                       options:MTLResourceStorageModeShared
+                                                   deallocator:nil];
+  if (buffer == nil) {
+    return false;
+  }
+  this->release_data();
+  vbo_ = new gpu::MTLBuffer(buffer); /* Retains it. */
+  [buffer release];
+  host_freed_.store(false, std::memory_order_relaxed);
+  watch_memory(this, data, size);
+  vbo_offset_ = uintptr_t(data) - start;
+  is_wrapper_ = true;
+  is_host_wrapper_ = true;
+  alloc_size_ = size;
+  contents_in_flight_ = false;
+  flag = GPU_VERTBUF_INIT | GPU_VERTBUF_DATA_UPLOADED;
+  return true;
 }
 
 void MTLVertBuf::flag_used()

@@ -33,6 +33,15 @@ set(OPENEXR_EXTRA_ARGS
   -DPython3_EXECUTABLE=${PYTHON_BINARY}
 )
 
+if(WITH_APPLE_CROSSPLATFORM)
+  # The host Python cannot describe the iOS Python; point FindPython3 at the target headers.
+  list(APPEND OPENEXR_EXTRA_ARGS
+    -DPython3_ROOT=${LIBDIR}/python
+    -DPython3_INCLUDE_DIR=${LIBDIR}/python/include/python${PYTHON_SHORT_VERSION}/
+    -Dpybind11_DIR=${LIBDIR}/pybind11/share/cmake/pybind11
+  )
+endif()
+
 ExternalProject_Add(external_openexr
   URL file://${PACKAGE_DIR}/${OPENEXR_FILE}
   DOWNLOAD_DIR ${DOWNLOAD_DIR}

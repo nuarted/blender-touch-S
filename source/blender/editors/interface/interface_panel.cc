@@ -30,6 +30,8 @@
 #include "DNA_userdef_types.h"
 
 #include "BKE_context.hh"
+#include "BKE_global.hh" /* SHARiT: #G_MAIN (#panel_exit_state_no_context_recursive). */
+#include "BKE_main.hh"
 #include "BKE_recents.hh"
 #include "BKE_screen.hh"
 
@@ -320,6 +322,41 @@ static void panel_exit_state_recursive(const bContext *C, Panel &panel)
   }
 }
 
+/* SHARiT: the same end of a panel's interaction when there is no context to end it through
+ * (#panels_free_instanced called by a panel type's unregistering, `rna_ui.cc`). A panel that is
+ * animating has #handler_panel and a timer on its window; freed without taking them off, the
+ * next timer event ran the handler on the freed panel (a crash: a style switched by a script
+ * reads the other style's preferences, which unregisters panel types, right after Blender has
+ * laid a modifier's panel out). What #panel_activate_state does for #PANEL_STATE_EXIT, with the
+ * window found from the window manager instead of the context. */
+static int handler_panel(bContext *C, const wmEvent *event, void *userdata);
+static void handler_remove_panel(bContext *C, void *userdata);
+static void panel_set_runtime_flag_recursive(Panel *panel, short flag, bool value);
+
+static void panel_exit_state_no_context_recursive(Panel &panel)
+{
+  if (panel.activedata != nullptr) {
+    HandlePanelData *data = static_cast<HandlePanelData *>(panel.activedata);
+    wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
+    if (wm != nullptr) {
+      if (data->animtimer) {
+        WM_event_timer_remove(wm, data->animtimer->win, data->animtimer);
+        data->animtimer = nullptr;
+      }
+      for (wmWindow &win : wm->windows) {
+        WM_event_remove_ui_handler(
+            &win.runtime->modalhandlers, handler_panel, handler_remove_panel, &panel, false);
+      }
+    }
+    panel_set_runtime_flag_recursive(&panel, PANEL_IS_DRAG_DROP, false);
+    MEM_delete(data);
+    panel.activedata = nullptr;
+  }
+  for (Panel &child : panel.children) {
+    panel_exit_state_no_context_recursive(child);
+  }
+}
+
 void panels_free_instanced(const bContext *C, ARegion *region)
 {
   /* Delete panels with the instanced flag. */
@@ -334,6 +371,10 @@ void panels_free_instanced(const bContext *C, ARegion *region)
      * them. */
     if (C != nullptr) {
       panel_exit_state_recursive(C, panel);
+    }
+    else {
+      /* SHARiT: without a context too (see #panel_exit_state_no_context_recursive). */
+      panel_exit_state_no_context_recursive(panel);
     }
 
     /* Free panel's custom data. */
@@ -690,6 +731,49 @@ Panel *panel_find_by_type(ListBaseT<Panel> *lb, const PanelType *pt)
   return nullptr;
 }
 
+/* SHARiT: the lines that make a new panel and give it its place, lifted out of #panel_begin
+ * (which calls this, so Blender's own path is the same lines). Touch's native Properties keeps a
+ * section's open state in Blender's own #Panel and so has to make the panel of a section that
+ * Blender never laid out, the first time its header is tapped: by these lines, not by a copy of
+ * them. `after`: the panel it comes right after (in a layout pass: the panel begun before it);
+ * null: it is the first. */
+Panel *panel_ensure(ListBaseT<Panel> *lb, PanelType *pt, Panel *after)
+{
+  Panel *panel = BKE_panel_new(pt);
+
+  if (pt->flag & PANEL_TYPE_DEFAULT_CLOSED) {
+    panel->flag |= PNL_CLOSED;
+    panel->runtime_flag |= PANEL_WAS_CLOSED;
+  }
+
+  panel->ofsx = 0;
+  panel->ofsy = 0;
+  panel->sizex = 0;
+  panel->sizey = 0;
+  panel->blocksizex = 0;
+  panel->blocksizey = 0;
+  panel->runtime_flag |= PANEL_NEW_ADDED;
+
+  BLI_addtail(lb, panel);
+
+  /* If a new panel is added, we insert it right after the panel that was last added.
+   * This way new panels are inserted in the right place between versions. */
+  if (after) {
+    BLI_remlink(lb, panel);
+    BLI_insertlinkafter(lb, after, panel);
+  }
+
+  panel->sortorder = (after) ? after->sortorder + 1 : 0;
+
+  for (Panel &panel_next : *lb) {
+    if (&panel_next != panel && panel_next.sortorder >= panel->sortorder) {
+      panel_next.sortorder++;
+    }
+  }
+
+  return panel;
+}
+
 Panel *panel_begin(
     ARegion *region, ListBaseT<Panel> *lb, Block *block, PanelType *pt, Panel *panel, bool *r_open)
 {
@@ -697,52 +781,32 @@ Panel *panel_begin(
   const char *drawname = CTX_IFACE_(pt->translation_context, pt->label);
   const bool newpanel = (panel == nullptr);
 
-  if (newpanel) {
-    panel = BKE_panel_new(pt);
-
-    if (pt->flag & PANEL_TYPE_DEFAULT_CLOSED) {
-      panel->flag |= PNL_CLOSED;
-      panel->runtime_flag |= PANEL_WAS_CLOSED;
-    }
-
-    panel->ofsx = 0;
-    panel->ofsy = 0;
-    panel->sizex = 0;
-    panel->sizey = 0;
-    panel->blocksizex = 0;
-    panel->blocksizey = 0;
-    panel->runtime_flag |= PANEL_NEW_ADDED;
-
-    BLI_addtail(lb, panel);
-  }
-  else {
-    /* Panel already exists. */
-    panel->type = pt;
-  }
-
-  panel->runtime->block = block;
-
-  panel_drawname_set(panel, drawname);
-
-  /* If a new panel is added, we insert it right after the panel that was last added.
-   * This way new panels are inserted in the right place between versions. */
+  /* The panel that was last added (a new panel has no such flag yet, so looking before it is
+   * made finds the same one). */
   for (panel_last = lb->first(); panel_last; panel_last = panel_last->next) {
     if (panel_last->runtime_flag & PANEL_LAST_ADDED) {
-      BLI_remlink(lb, panel);
-      BLI_insertlinkafter(lb, panel_last, panel);
       break;
     }
   }
 
   if (newpanel) {
-    panel->sortorder = (panel_last) ? panel_last->sortorder + 1 : 0;
+    /* SHARiT: made and placed by #panel_ensure (the lines that were here). */
+    panel = panel_ensure(lb, pt, panel_last);
+  }
+  else {
+    /* Panel already exists. */
+    panel->type = pt;
 
-    for (Panel &panel_next : *lb) {
-      if (&panel_next != panel && panel_next.sortorder >= panel->sortorder) {
-        panel_next.sortorder++;
-      }
+    /* We insert it right after the panel that was last added. */
+    if (panel_last) {
+      BLI_remlink(lb, panel);
+      BLI_insertlinkafter(lb, panel_last, panel);
     }
   }
+
+  panel->runtime->block = block;
+
+  panel_drawname_set(panel, drawname);
 
   if (newpanel && region->regiontype == RGN_TYPE_TOOLS &&
       STRPREFIX(panel->panelname, "FILEBROWSER_PT_"))

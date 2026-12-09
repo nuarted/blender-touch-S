@@ -362,11 +362,71 @@ static GlyphBLF *blf_glyph_cache_add_blank(GlyphCacheBLF *gc, const uint charcod
   return result;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+static const char *(*g_ios_symbol_for_icon)(uint icon_id) = nullptr;
+static bool (*g_ios_symbol_render)(const char *name, int size, unsigned char *r_alpha) = nullptr;
+
+void BLF_ios_icon_symbols_set(const char *(*symbol_for_icon)(uint icon_id),
+                              bool (*render)(const char *name, int size, unsigned char *r_alpha))
+{
+  g_ios_symbol_for_icon = symbol_for_icon;
+  g_ios_symbol_render = render;
+}
+
+/** A single-color icon from an SF Symbol, in the place Blender's own icon would take. */
+static GlyphBLF *blf_glyph_cache_add_ios_symbol(GlyphCacheBLF *gc, const uint charcode)
+{
+  if (g_ios_symbol_for_icon == nullptr || g_ios_symbol_render == nullptr) {
+    return nullptr;
+  }
+  const char *name = g_ios_symbol_for_icon(charcode - BLF_ICON_OFFSET);
+  const int size = int(ceil(gc->size));
+  if (name == nullptr || size <= 0 || size > 1024) {
+    return nullptr;
+  }
+  Array<uchar> alpha(size * size);
+  if (!g_ios_symbol_render(name, size, alpha.data())) {
+    return nullptr;
+  }
+  std::unique_ptr<GlyphBLF> g = std::make_unique<GlyphBLF>();
+  g->c = charcode;
+  g->idx = 0;
+  g->advance_x = size * 64;
+  g->subpixel = 0;
+  g->flags = GlyphFlagBLF::None;
+  g->box_xmin = 0;
+  g->box_xmax = size * 64;
+  g->box_ymin = 0;
+  g->box_ymax = size * 64;
+  g->lsb_delta = 0;
+  g->rsb_delta = 0;
+  g->pos[0] = 0;
+  g->pos[1] = size;
+  g->dims[0] = size;
+  g->dims[1] = size;
+  g->pitch = size;
+  g->num_channels = 1;
+  g->bitmap = MEM_new_array_uninitialized<uchar>(size_t(size) * size_t(size), "glyph bitmap");
+  memcpy(g->bitmap, alpha.data(), size_t(size) * size_t(size));
+  GlyphBLF *result = g.get();
+  GlyphCacheKey key = {charcode, 0};
+  gc->glyphs.add(key, std::move(g));
+  return result;
+}
+#endif
+
 static GlyphBLF *blf_glyph_cache_add_svg(GlyphCacheBLF *gc,
                                          const uint charcode,
                                          const bool color,
                                          FunctionRef<void(std::string &)> edit_source_cb = nullptr)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (!color) {
+    if (GlyphBLF *symbol = blf_glyph_cache_add_ios_symbol(gc, charcode)) {
+      return symbol;
+    }
+  }
+#endif
   std::string svg_source = blf_get_icon_svg(int(charcode) - BLF_ICON_OFFSET);
   if (edit_source_cb) {
     edit_source_cb(svg_source);
@@ -1308,7 +1368,14 @@ static FT_GlyphSlot blf_glyph_render(FontBLF *settings_font,
     slant = blf_glyph_set_variation_slant(glyph_font, coords, slant, slant_target);
     width = blf_glyph_set_variation_width(glyph_font, coords, width, width_target);
     spacing = blf_glyph_set_variation_spacing(glyph_font, coords, spacing, spacing_target);
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* The optical size axis is in points, and font sizes here are pixels: on the iPad (two pixels
+     * a point) San Francisco would get its "Display" cut at interface sizes, where iOS draws the
+     * "Text" cut. */
+    blf_glyph_set_variation_optical_size(glyph_font, coords, settings_font->size * 0.5f);
+#else
     blf_glyph_set_variation_optical_size(glyph_font, coords, settings_font->size);
+#endif
 
     /* Save updated design coordinates. */
     FT_Set_Var_Design_Coordinates(glyph_font->face, BLF_VARIATIONS_MAX, &coords[0]);

@@ -268,6 +268,14 @@ ConcurrentStatesParams MetalDeviceQueue::concurrent_states_params() const
   ConcurrentStatesParams params;
   params.baseline = 4194304;
 
+#  ifdef WITH_APPLE_CROSSPLATFORM
+  /* Return minimal default working set (no growth beyond the baseline).
+   * TODO: Tune based on device and runtime status on iOS. */
+  params.min = params.baseline;
+  params.max = params.baseline;
+  return params;
+#  endif
+
   /* Increasing the state count doesn't notably benefit M1-family systems. */
   if (MetalInfo::get_apple_gpu_architecture(metal_device_->mtlDevice) == APPLE_M1) {
     params.min = params.baseline;

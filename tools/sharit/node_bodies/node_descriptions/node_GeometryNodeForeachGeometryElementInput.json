@@ -1,0 +1,59 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_foreach_geometry_element.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeForeachGeometryElementInput_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "paired_output.domain",
+          "text": "-",
+          "when": "paired_output"
+        }
+      ]
+    },
+    {
+      "id": "GeometryNodeForeachGeometryElementInput_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [],
+      "children": [
+        {
+          "id": "input",
+          "title": "Input Fields",
+          "closed": false,
+          "data": "node.paired_output",
+          "rows": [
+            {
+              "list": "input_items",
+              "text": "-",
+              "active": "active_input_index",
+              "add": "node.foreach_geometry_element_zone_input_item_add",
+              "remove": "node.foreach_geometry_element_zone_input_item_remove",
+              "move": "node.foreach_geometry_element_zone_input_item_move",
+              "move_prop": "direction"
+            }
+          ]
+        },
+        {
+          "id": "foreach_inspection",
+          "hide_header": true,
+          "title": "",
+          "data": "node.paired_output",
+          "rows": [
+            {
+              "prop": "inspection_index"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "active item settings (socket_type): the items have no active_item pointer in RNA, only an index"
+  ]
+}

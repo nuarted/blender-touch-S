@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (NODE_GROUP, node_draw_buttons_group)",
+  "sections": [
+    {
+      "id": "GeometryNodeGroup_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "node_tree",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_combine_bundle.cc",
+  "sections": [
+    {
+      "id": "NodeCombineBundle_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "operator": "node.sockets_sync",
+          "text": "Sync",
+          "icon": "FILE_REFRESH"
+        },
+        {
+          "prop": "define_signature"
+        }
+      ],
+      "children": [
+        {
+          "id": "bundle_items",
+          "title": "Bundle Items",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "list": "bundle_items",
+              "text": "-",
+              "active": "active_index",
+              "add": "node.combine_bundle_item_add",
+              "remove": "node.combine_bundle_item_remove",
+              "move": "node.combine_bundle_item_move",
+              "move_prop": "direction"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "active item settings (socket_type as Type, structure_type as Shape): the items have no active_item pointer in RNA, only an index"
+  ]
+}

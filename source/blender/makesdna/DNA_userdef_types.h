@@ -137,6 +137,19 @@ enum eWalkNavigation_Flag : short {
 };
 ENUM_OPERATORS(eWalkNavigation_Flag)
 
+/** #GamepadNavigation.flag */
+enum eGamepadNavigation_Flag : short {
+  /** Let a connected game controller move the 3D viewport. */
+  USER_GAMEPAD_NAV_ENABLED = (1 << 0),
+  USER_GAMEPAD_NAV_INVERT_X = (1 << 1),
+  USER_GAMEPAD_NAV_INVERT_Y = (1 << 2),
+  /** Orbit around the selection instead of the view center. */
+  USER_GAMEPAD_NAV_ORBIT_SELECTION = (1 << 3),
+  /** Defaults have been applied (preferences saved before gamepad navigation existed). */
+  USER_GAMEPAD_NAV_INITIALIZED = (1 << 14),
+};
+ENUM_OPERATORS(eGamepadNavigation_Flag)
+
 /** #UserDef.uiflag */
 enum eUserpref_UI_Flag : uint32_t {
   USER_NO_MULTITOUCH_GESTURES = (1 << 0),
@@ -883,6 +896,47 @@ struct WalkNavigation {
   char _pad0[6] = {};
 };
 
+/** #UserDef_InterfaceStyle.style */
+enum eUserDef_InterfaceStyle : char {
+  /** Blender's standard interface. */
+  USER_INTERFACE_STYLE_CLASSIC = 0,
+  /** Reserved for the Blender Touch interface. */
+  USER_INTERFACE_STYLE_TOUCH = 1,
+  /** Native iPadOS controls over the 3D Viewport (iOS). */
+  USER_INTERFACE_STYLE_NATIVE_IOS = 2,
+};
+
+/** #UserDef_InterfaceStyle.flag (-=S=- editors, 12-06). */
+enum eUserDef_InterfaceStyle_Flag : char {
+  /** Touch: the puck (Shift, Alt, Ctrl and the Quick Menu, lower left) hidden by choice. Zero,
+   * the default, shows it. */
+  USER_INTERFACE_STYLE_HIDE_PUCK = (1 << 0),
+};
+
+/** Which interface the app shows (iOS). */
+struct UserDef_InterfaceStyle {
+  eUserDef_InterfaceStyle style = USER_INTERFACE_STYLE_CLASSIC;
+  /** #eUserDef_InterfaceStyle_Flag. */
+  char flag = 0;
+  char _pad0[6] = {};
+};
+
+/** Game controller navigation of the 3D viewport (iOS). */
+struct GamepadNavigation {
+  /** Orbit speed in degrees per second at full stick. */
+  float orbit_speed = 120.0f;
+  /** Zoom speed (higher is faster). */
+  float zoom_speed = 1.5f;
+  /** Pan speed per second, relative to the view distance. */
+  float pan_speed = 0.8f;
+  /** Stick dead zone (0..1). */
+  float deadzone = 0.15f;
+  eGamepadNavigation_Flag flag = eGamepadNavigation_Flag(USER_GAMEPAD_NAV_ENABLED |
+                                                         USER_GAMEPAD_NAV_ORBIT_SELECTION |
+                                                         USER_GAMEPAD_NAV_INITIALIZED);
+  char _pad0[6] = {};
+};
+
 struct XrNavigation {
   float vignette_intensity = 70;
   float turn_speed = DEG2RAD(60);
@@ -924,6 +978,8 @@ enum eUserPref_Section : char {
   USER_SECTION_EXTENSIONS = 17,
   USER_SECTION_DEVELOPER_TOOLS = 18,
   USER_SECTION_ASSETS = 19,
+  /** SHARiT: the donation section (`USERPREF_PT_donate`). */
+  USER_SECTION_DONATE = 20,
 };
 
 /** #UserDef_SpaceData.flag (State of the user preferences UI). */
@@ -1429,6 +1485,8 @@ struct UserDef {
 
   struct WalkNavigation walk_navigation;
   struct XrNavigation xr_navigation;
+  struct GamepadNavigation gamepad_navigation;
+  struct UserDef_InterfaceStyle interface_style;
 
   /** The UI for the user preferences. */
   UserDef_SpaceData space_data;

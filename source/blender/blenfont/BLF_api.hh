@@ -192,6 +192,16 @@ void BLF_draw(int fontid, const char *str, size_t str_len, ResultBLF *r_info = n
 int BLF_draw_mono(int fontid, const char *str, size_t str_len, int char_width, int tab_columns)
     ATTR_NONNULL(2);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: single-color icons drawn from Apple's SF Symbols where one fits. \a symbol_for_icon
+ * names the symbol for an icon (or returns null), \a render draws it into a coverage bitmap;
+ * icons without a symbol, or a symbol iOS lacks, keep Blender's own drawing.
+ */
+void BLF_ios_icon_symbols_set(const char *(*symbol_for_icon)(uint icon_id),
+                              bool (*render)(const char *name, int size, unsigned char *r_alpha));
+#endif
+
 void BLF_draw_svg_icon(uint icon_id,
                        float x,
                        float y,
@@ -438,6 +448,18 @@ int BLF_default();
  * Draw the string using the default font, size and DPI.
  */
 void BLF_draw_default(float x, float y, float z, const char *str, size_t str_len) ATTR_NONNULL();
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT (Touch): while set, #BLF_draw_default hands its text, place and the default font's
+ * colour at the call to `fn` instead of drawing it (the 3D view's info text, shown as native
+ * readouts); null draws again. Set only while none is set.
+ */
+using BLFDrawDefaultCapture = void (*)(
+    float x, float y, const char *str, size_t str_len, const unsigned char rgba[4]);
+void BLF_draw_default_capture_set(BLFDrawDefaultCapture fn);
+/** SHARiT: a font's current colour (what the next draw uses). */
+void BLF_color_get(int fontid, unsigned char r_rgba[4]);
+#endif
 /**
  * Set size and DPI, and return default font ID.
  */

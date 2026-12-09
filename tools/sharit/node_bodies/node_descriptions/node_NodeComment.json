@@ -1,0 +1,21 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/intern/node_common.cc",
+  "sections": [
+    {
+      "id": "NodeComment_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "text",
+          "text": "-"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "Blender edits the text in place in a text box on the node (NODE_OT_comment_edit) and reads it as Markdown; here it is one text row in the inspector, drawn on the node as written."
+  ]
+}

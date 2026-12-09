@@ -1,0 +1,54 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_bake.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeBake_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": []
+    },
+    {
+      "id": "GeometryNodeBake_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [],
+      "children": [
+        {
+          "id": "bake_items",
+          "title": "Bake Items",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "list": "bake_items",
+              "text": "-",
+              "active": "active_index",
+              "add": "node.bake_node_item_add",
+              "remove": "node.bake_node_item_remove",
+              "move": "node.bake_node_item_move",
+              "move_prop": "direction"
+            },
+            {
+              "prop": "active_item.socket_type",
+              "when": "active_item"
+            },
+            {
+              "prop": "active_item.attribute_domain",
+              "when": "active_item and active_item.socket_type in {'FLOAT', 'VECTOR', 'RGBA', 'BOOLEAN', 'INT', 'ROTATION', 'MATRIX'}"
+            },
+            {
+              "prop": "active_item.is_attribute",
+              "when": "active_item and active_item.socket_type in {'FLOAT', 'VECTOR', 'RGBA', 'BOOLEAN', 'INT', 'ROTATION', 'MATRIX'}"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "bake controls (Mode, Bake / Pack / Delete buttons, bake state, Bake Target, Custom Path, Custom Range, Data-Block References): they live on the nodes modifier bake found from the context object and this node, and the operators need that modifier and bake id"
+  ]
+}

@@ -30,6 +30,11 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 
 inline namespace thumb_cc {
@@ -38,6 +43,11 @@ struct LocalData {
   Vector<float> factors;
   Vector<float> distances;
   Vector<float3> translations;
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts_orig), and their original
+   * positions and normals. */
+  Vector<int> node_verts;
+  Vector<float3> orig_positions;
+  Vector<float3> orig_normals;
 };
 
 static void calc_faces(const Depsgraph &depsgraph,
@@ -83,27 +93,50 @@ static void calc_grids(const Depsgraph &depsgraph,
 {
   SculptSession &ss = *object.runtime->sculpt_session;
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
-  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
 
   const OrigPositionData orig_data = orig_position_data_get_grids(object, node);
   const Span<int> grids = node.grids();
-  const int grid_verts_num = grids.size() * key.grid_area;
 
-  calc_factors_common_from_orig_data_grids(depsgraph,
-                                           brush,
-                                           object,
-                                           orig_data.positions,
-                                           orig_data.normals,
-                                           node,
-                                           tls.factors,
-                                           tls.distances);
+  /* Only the vertices the dab can reach (measured at their original positions), when nothing
+   * needs the whole node: those out of reach get nothing. */
+  const bool sparse = sparse_grid_verts_orig(ss, brush, node, orig_data.positions, tls.node_verts);
+  Span<float3> orig_positions = orig_data.positions;
+  Span<float3> orig_normals = orig_data.normals;
+  if (sparse) {
+    const Span<int> node_verts = tls.node_verts;
+    tls.orig_positions.resize(node_verts.size());
+    tls.orig_normals.resize(node_verts.size());
+    for (const int64_t k : node_verts.index_range()) {
+      tls.orig_positions[k] = orig_data.positions[node_verts[k]];
+      tls.orig_normals[k] = orig_data.normals[node_verts[k]];
+    }
+    orig_positions = tls.orig_positions;
+    orig_normals = tls.orig_normals;
+    calc_factors_common_grids_sparse(
+        brush, object, orig_positions, grids, node_verts, tls.factors, tls.distances);
+  }
+  else {
+    calc_factors_common_from_orig_data_grids(depsgraph,
+                                             brush,
+                                             object,
+                                             orig_data.positions,
+                                             orig_data.normals,
+                                             node,
+                                             tls.factors,
+                                             tls.distances);
+  }
 
-  tls.translations.resize(grid_verts_num);
+  tls.translations.resize(orig_positions.size());
   const MutableSpan<float3> translations = tls.translations;
   translations_from_offset_and_factors(offset, tls.factors, translations);
 
-  clip_and_lock_translations(sd, ss, orig_data.positions, translations);
-  apply_translations(translations, grids, subdiv_ccg);
+  clip_and_lock_translations(sd, ss, orig_positions, translations);
+  if (sparse) {
+    apply_translations_sparse(translations, grids, tls.node_verts, subdiv_ccg);
+  }
+  else {
+    apply_translations(translations, grids, subdiv_ccg);
+  }
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,
@@ -152,6 +185,12 @@ void do_thumb_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab (Draw Sharp's pass: the same math). */
+      if (gpu_sculpt::mesh_thumb_brush(depsgraph, sd, object, brush, offset, node_mask)) {
+        break;
+      }
+#endif
       const Mesh &mesh = *id_cast<Mesh *>(object.data);
       const MeshAttributeData attribute_data(mesh);
       const PositionDeformData position_data(depsgraph, object);
@@ -166,6 +205,12 @@ void do_thumb_brush(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::grids_draw_sharp_brush(sd, object, brush, offset, node_mask)) {
+        break;
+      }
+#endif
       SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
       MutableSpan<float3> positions = subdiv_ccg.positions;
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();

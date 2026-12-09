@@ -48,6 +48,7 @@ set(SRC
   editmesh_tools.cc
   editmesh_undo.cc
   editmesh_utils.cc
+  editmesh_ios_highlight.cc
   mesh_data.cc
   mesh_join.cc
   mesh_mirror.cc

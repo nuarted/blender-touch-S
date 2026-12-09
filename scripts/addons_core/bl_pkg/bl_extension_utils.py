@@ -236,12 +236,79 @@ def blender_ext_cmd(python_args: Sequence[str]) -> Sequence[str]:
 # Call JSON.
 #
 
+def _commands_in_process() -> bool:
+    # -=S=-: the iPad (and the iPad app on a Mac) can't start a process: the app sandbox refuses
+    # `fork`/`spawn` (`PermissionError`, EPERM) although Python reports `darwin` and believes it
+    # can. Its own built-in module `_sharit_frame` tells the app from Blender on macOS.
+    import importlib.util
+    return importlib.util.find_spec("_sharit_frame") is not None
+
+
+COMMANDS_IN_PROCESS = _commands_in_process()
+
+
+def _command_output_from_json_0_in_process(
+        args: Sequence[str],
+        use_idle: bool,
+) -> Generator[InfoItemSeq, bool, None]:
+    # -=S=-: `blender_ext.py` run inside the app on a thread of its own, as its command line runs
+    # it (its parser and the sub-command's function, not `main()`, which sets a SIGINT handler and
+    # can't run off the main thread). What it would print reaches this generator through a queue,
+    # each message through JSON as from the process (so its data has the same types), and a
+    # request to exit reaches it as the return value of its message function, which it checks
+    # after each message, as it checks the SIGINT flag.
+    import queue
+    import threading
+    from .cli import blender_ext
+
+    messages: "queue.SimpleQueue[tuple[str, Any]]" = queue.SimpleQueue()
+    request_exit = threading.Event()
+
+    def msg_fn(ty: str, data: Any) -> bool:
+        messages.put((ty, json.loads(json.dumps(data))))
+        return request_exit.is_set()
+
+    def run() -> None:
+        blender_ext._MSG_FN_IN_PROCESS.msg_fn = msg_fn
+        try:
+            parser = blender_ext.argparse_create()
+            cli_args = parser.parse_args([*args, "--output-type=JSON_0"])
+            if hasattr(cli_args, "func"):
+                cli_args.func(cli_args)
+        except BaseException as ex:  # (`SystemExit` from the parser too.)
+            msg_fn("FATAL_ERROR", "{:s}: {:s}".format(type(ex).__name__, str(ex)))
+        finally:
+            blender_ext._MSG_FN_IN_PROCESS.msg_fn = None
+
+    thread = threading.Thread(target=run, name="bl_pkg: {:s}".format(args[0] if args else ""), daemon=True)
+    thread.start()
+    while True:
+        done = not thread.is_alive()
+        json_messages = []
+        while True:
+            try:
+                json_messages.append(messages.get_nowait())
+            except queue.Empty:
+                break
+        if done and not json_messages:
+            break
+        if not json_messages and use_idle:
+            time.sleep(IDLE_WAIT_ON_READ)
+        # Yield even when empty, as the process' reader does (otherwise this generator can block).
+        if (yield json_messages):
+            request_exit.set()
+
+
 def command_output_from_json_0(
         args: Sequence[str],
         use_idle: bool,
         *,
         python_args: Sequence[str],
 ) -> Generator[InfoItemSeq, bool, None]:
+    if COMMANDS_IN_PROCESS:
+        # -=S=-: no subprocesses (see `_commands_in_process`).
+        yield from _command_output_from_json_0_in_process(args, use_idle)
+        return
     cmd = [*blender_ext_cmd(python_args), *args, "--output-type=JSON_0"]
     # Note that the context-manager isn't used to wait until the process is finished as
     # the function only finishes when `poll()` is not none, it's just used to ensure file-handles
@@ -2362,7 +2429,11 @@ class RepoLock:
                 return "lock file could not be read ({:s})".format(str(ex))
 
             # The lock is held.
-            if os.path.exists(data):
+            # -=S=-: the iPad app runs one session at a time (one process; on a Mac, one per
+            # container), so another session's lock is a session that ended without releasing
+            # it: killed by the system, or a failed install in beta 1.01 (whose temporary folder
+            # outlives the kill). Taken over, as a lock whose session's folder is gone.
+            if os.path.exists(data) and not (COMMANDS_IN_PROCESS and data != cookie):
                 if data == cookie:
                     return "lock is already held by this session"
                 return "lock is held by other session \"{:s}\"".format(data)

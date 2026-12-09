@@ -1,0 +1,22 @@
+{
+ "intern/ghost/intern/GHOST_SystemIOS.mm": 1,
+ "source/blender/editors/sharit/console/sharit_console_canvas.mm": 1,
+ "source/blender/editors/sharit/file_browser/sharit_file_browser.mm": 2,
+ "source/blender/editors/sharit/file_browser/sharit_file_tools.mm": 1,
+ "source/blender/editors/sharit/info/sharit_info_canvas.mm": 1,
+ "source/blender/editors/sharit/sequencer/sharit_seq_canvas.mm": 3,
+ "source/blender/editors/sharit/sequencer/sharit_seq_channels.mm": 2,
+ "source/blender/editors/sharit/sequencer/sharit_seq_preview.cc": 2,
+ "source/blender/editors/sharit/sequencer/sharit_seq_tools.mm": 3,
+ "source/blender/editors/sharit/sharit_action_editor.mm": 3,
+ "source/blender/editors/sharit/sharit_addon_sidebar.cc": 1,
+ "source/blender/editors/sharit/sharit_clip_editor.mm": 4,
+ "source/blender/editors/sharit/sharit_editor_canvas.hh": 1,
+ "source/blender/editors/sharit/sharit_editor_canvas.mm": 1,
+ "source/blender/editors/sharit/sharit_image_editor.mm": 4,
+ "source/blender/editors/sharit/sharit_panel_bind.hh": 1,
+ "source/blender/editors/sharit/sharit_panels.mm": 1,
+ "source/blender/editors/sharit/sharit_screen_frame.cc": 12,
+ "source/blender/editors/sharit/spreadsheet/sharit_spreadsheet_canvas.mm": 2,
+ "source/blender/editors/sharit/text/sharit_text_canvas.mm": 2
+}

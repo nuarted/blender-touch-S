@@ -1,0 +1,154 @@
+diff -ruN a/src/cmake/compiler.cmake b/src/cmake/compiler.cmake
+--- a/src/cmake/compiler.cmake	2026-11-14 17:27:45
++++ b/src/cmake/compiler.cmake	2026-11-14 17:27:45
+@@ -671,6 +671,7 @@
+     install (TARGETS ${ARGN}
+              EXPORT ${PROJ_NAME}_EXPORTED_TARGETS
+              RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT user
++	      BUNDLE DESTINATION  "${CMAKE_INSTALL_BINDIR}" COMPONENT user
+              LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT user
+              ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT developer)
+ endmacro()
+diff -ruN a/src/cmake/externalpackages.cmake b/src/cmake/externalpackages.cmake
+--- a/src/cmake/externalpackages.cmake	2026-11-14 17:27:45
++++ b/src/cmake/externalpackages.cmake	2026-11-14 17:27:45
+@@ -56,11 +56,11 @@
+ 
+ 
+ # LLVM library setup
+-checked_find_package (LLVM REQUIRED
+-                      VERSION_MIN 14.0
+-                      VERSION_MAX 22.9
+-                      PRINT LLVM_SYSTEM_LIBRARIES CLANG_LIBRARIES
+-                            LLVM_SHARED_MODE)
++#checked_find_package (LLVM REQUIRED
++#                      VERSION_MIN 14.0
++#                      VERSION_MAX 22.9
++#                      PRINT LLVM_SYSTEM_LIBRARIES CLANG_LIBRARIES
++#                            LLVM_SHARED_MODE)
+ # ensure include directory is added (in case of non-standard locations
+ include_directories (BEFORE SYSTEM "${LLVM_INCLUDES}")
+ link_directories ("${LLVM_LIB_DIR}")
+diff -ruN a/src/cmake/pythonutils.cmake b/src/cmake/pythonutils.cmake
+--- a/src/cmake/pythonutils.cmake	2026-11-14 17:27:45
++++ b/src/cmake/pythonutils.cmake	2026-11-14 17:27:45
+@@ -109,6 +109,7 @@
+ 
+     install (TARGETS ${target_name}
+              RUNTIME DESTINATION ${PYTHON_SITE_DIR}/${lib_MODULE} COMPONENT user
++             BUNDLE DESTINATION  ${PYTHON_SITE_DIR}/${lib_MODULE} COMPONENT user
+              LIBRARY DESTINATION ${PYTHON_SITE_DIR}/${lib_MODULE} COMPONENT user)
+ 
+     install(FILES __init__.py DESTINATION ${PYTHON_SITE_DIR}/${lib_MODULE})
+diff -ruN a/src/libbsdl/bsdl.cmake b/src/libbsdl/bsdl.cmake
+--- a/src/libbsdl/bsdl.cmake	2026-11-14 17:38:41
++++ b/src/libbsdl/bsdl.cmake	2026-11-14 17:38:41
+@@ -17,7 +17,13 @@
+     target_link_libraries(genluts PRIVATE BSDL_BOOTSTRAP Threads::Threads)
+     file(MAKE_DIRECTORY ${BSDL_GEN_HEADERS}/BSDL/SPI)
+     file(MAKE_DIRECTORY ${BSDL_GEN_HEADERS}/BSDL/MTX)
+-    add_custom_command(TARGET genluts POST_BUILD USES_TERMINAL COMMAND $<TARGET_FILE:genluts> ${BSDL_GEN_HEADERS}/BSDL
++    # Cross-compiled builds (iOS) can't run the target genluts; allow a host-built one.
++    if (DEFINED BSDL_GENLUTS_EXECUTABLE)
++        set(_bsdl_genluts_cmd ${BSDL_GENLUTS_EXECUTABLE})
++    else ()
++        set(_bsdl_genluts_cmd $<TARGET_FILE:genluts>)
++    endif ()
++    add_custom_command(TARGET genluts POST_BUILD USES_TERMINAL COMMAND ${_bsdl_genluts_cmd} ${BSDL_GEN_HEADERS}/BSDL
+                     COMMENT "Generating BSDL lookup tables ...")
+ 
+     if (DEFINED bsdl_SPECTRAL_COLOR_SPACES)
+diff -ruN a/src/liboslcomp/CMakeLists.txt b/src/liboslcomp/CMakeLists.txt
+--- a/src/liboslcomp/CMakeLists.txt	2026-11-14 17:27:45
++++ b/src/liboslcomp/CMakeLists.txt	2026-11-14 17:27:45
+@@ -23,7 +23,7 @@
+     )
+ target_link_libraries (${local_lib}
+     PUBLIC
+-        OpenImageIO::OpenImageIO
++        ${OpenImageIO_LIBRARIES}
+         $<TARGET_NAME_IF_EXISTS:Imath::Imath>
+         $<TARGET_NAME_IF_EXISTS:Imath::Half>
+     PRIVATE
+diff -ruN a/src/liboslcomp/oslcomp.cpp b/src/liboslcomp/oslcomp.cpp
+--- a/src/liboslcomp/oslcomp.cpp	2026-11-14 17:27:45
++++ b/src/liboslcomp/oslcomp.cpp	2026-11-14 17:27:45
+@@ -21,6 +21,13 @@
+ #if !defined(__STDC_CONSTANT_MACROS)
+ #    define __STDC_CONSTANT_MACROS 1
+ #endif
++
++// clang uses CALLBACK in its templates which causes issues if it is already defined
++#ifdef _WIN32 && defined(CALLBACK)
++#    undef CALLBACK
++#endif
++
++//
+ #include <clang/Basic/TargetInfo.h>
+ #include <clang/Frontend/CompilerInstance.h>
+ #include <clang/Frontend/TextDiagnosticPrinter.h>
+diff -ruN a/src/liboslexec/CMakeLists.txt b/src/liboslexec/CMakeLists.txt
+--- a/src/liboslexec/CMakeLists.txt	2026-11-14 17:27:45
++++ b/src/liboslexec/CMakeLists.txt	2026-11-14 17:27:45
+@@ -522,7 +522,7 @@
+         )
+     target_link_libraries (${batched_target_lib}
+         PUBLIC
+-            OpenImageIO::OpenImageIO
++            ${OpenImageIO_LIBRARIES}
+             ${local_lib}
+         )
+     if (partio_FOUND)
+@@ -574,7 +574,7 @@
+ target_link_libraries (${local_lib}
+     PUBLIC
+         oslquery oslnoise
+-        OpenImageIO::OpenImageIO
++        ${OpenImageIO_LIBRARIES}
+         $<TARGET_NAME_IF_EXISTS:Imath::Imath>
+         $<TARGET_NAME_IF_EXISTS:Imath::Half>
+     PRIVATE
+@@ -617,7 +617,7 @@
+     add_test (unit_accum ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/accum_test)
+ 
+     add_executable (dual_test dual_test.cpp)
+-    target_link_libraries (dual_test PRIVATE OpenImageIO::OpenImageIO Imath::Imath ${CMAKE_DL_LIBS})
++    target_link_libraries (dual_test PRIVATE ${OpenImageIO_LIBRARIES} Imath::Imath ${CMAKE_DL_LIBS})
+     target_include_directories (dual_test  BEFORE PRIVATE ${OpenImageIO_INCLUDES})
+     set_target_properties (dual_test PROPERTIES FOLDER "Unit Tests")
+     add_test (unit_dual ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/dual_test)
+diff -ruN a/src/liboslexec/shadingsys.cpp b/src/liboslexec/shadingsys.cpp
+--- a/src/liboslexec/shadingsys.cpp	2026-11-14 17:27:45
++++ b/src/liboslexec/shadingsys.cpp	2026-11-14 17:27:45
+@@ -4396,7 +4396,8 @@
+                                     Strutil::escape_chars(tmpdir),
+                                     full_filename, filename_list);
+         // std::cout << "Command =\n" << cmd << "\n";
+-        if (system(cmd.c_str()) != 0) {
++        //if (system(cmd.c_str()) != 0) 
++		{
+             error("archive_shadergroup: executing tar command failed");
+             ok = false;
+         }
+@@ -4405,7 +4406,8 @@
+         std::string cmd = fmtformat("zip -q \"{}\" {}", full_filename,
+                                     filename_list);
+         // std::cout << "Command =\n" << cmd << "\n";
+-        if (system(cmd.c_str()) != 0) {
++        //if (system(cmd.c_str()) != 0) 
++		{
+             error("archive_shadergroup: executing zip command failed");
+             ok = false;
+         }
+diff -ruN a/src/liboslnoise/CMakeLists.txt b/src/liboslnoise/CMakeLists.txt
+--- a/src/liboslnoise/CMakeLists.txt	2026-11-14 17:27:45
++++ b/src/liboslnoise/CMakeLists.txt	2026-11-14 17:27:45
+@@ -16,7 +16,7 @@
+ target_include_directories (${local_lib}  BEFORE PRIVATE ${OpenImageIO_INCLUDES})
+ target_link_libraries (${local_lib}
+     PUBLIC
+-        OpenImageIO::OpenImageIO
++        ${OpenImageIO_LIBRARIES}
+         $<TARGET_NAME_IF_EXISTS:Imath::Imath>
+         $<TARGET_NAME_IF_EXISTS:Imath::Half>
+     PRIVATE

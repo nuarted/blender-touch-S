@@ -7,9 +7,14 @@
  * Implements the Sculpt Mode Brushes.
  */
 
+#include <array>
+#include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <mutex>
 
 #include "MEM_guardedalloc.h"
 
@@ -21,6 +26,7 @@
 #include "BLI_enum_flags.hh"
 #include "BLI_enumerable_thread_specific.hh"
 #include "BLI_listbase.hh"
+#include "BLI_map.hh"
 #include "BLI_math_axis_angle.hh"
 #include "BLI_math_geom_c.hh"
 #include "BLI_math_matrix.hh"
@@ -30,7 +36,9 @@
 #include "BLI_math_vector.hh"
 #include "BLI_rect.hh"
 #include "BLI_set.hh"
+#include "BLI_sharit_dev_switch.hh"
 #include "BLI_span.hh"
+#include "BLI_string.hh"
 #include "BLI_task.hh"
 #include "BLI_task_c.hh"
 #include "BLI_vector.hh"
@@ -62,6 +70,13 @@
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
+#include "BKE_sharit_damage.hh"
+#include "BKE_sculpt_timing.hh"
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "sculpt_gpu.hh"
+#  include "sculpt_gpu_mesh.hh"
+#endif
 #include "BKE_paint_types.hh"
 #include "BKE_report.hh"
 #include "BKE_subdiv_ccg.hh"
@@ -1186,6 +1201,16 @@ void restore_position_from_undo_step(const Depsgraph &depsgraph, Object &object)
 
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take it. */
+      {
+        IndexMask restored;
+        if (gpu_sculpt::mesh_restore_positions(depsgraph, object, restored, memory)) {
+          pbvh.tag_positions_changed(restored);
+          break;
+        }
+      }
+#endif
       const Span<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
       Mesh &mesh = *id_cast<Mesh *>(object.data);
       MutableSpan positions_eval = bke::pbvh::vert_positions_eval_for_write(depsgraph, object);
@@ -1285,29 +1310,116 @@ void restore_position_from_undo_step(const Depsgraph &depsgraph, Object &object)
       const BitGroupVector<> grid_hidden = subdiv_ccg.grid_hidden;
       const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
       MutableSpan<float3> positions = subdiv_ccg.positions;
+      const int grid_size = key.grid_size;
+      const int tiles = bke::pbvh::grid_tiles(grid_size);
+      const int64_t tiles_per_grid = int64_t(tiles) * tiles;
+      /* SHARiT: only what moved since the positions were last put back (all of a node when that
+       * isn't known); the tiles put back are recorded, so the normals and bounds are made in them
+       * alone. Nodes that didn't move are left out. */
+      Array<bool> restored(nodes.size(), false);
       node_mask.foreach_index(
           [&](const int i) {
             const OrigPositionData orig_data = *orig_position_data_lookup_grids(object, nodes[i]);
-            int index = 0;
-            for (const int grid : nodes[i].grids()) {
-              const IndexRange grid_range = bke::ccg::grid_range(key, grid);
-              for (const int i : IndexRange(key.grid_area)) {
-                if (grid_hidden.is_empty() || !grid_hidden[grid][i]) {
-                  positions[grid_range[i]] = orig_data.positions[index];
+            const Span<int> grids = nodes[i].grids();
+            BitVector<> moved;
+            const bke::pbvh::GridStrokeMoves moves = bke::pbvh::take_grid_stroke_moves(
+                grids, grids.size() * tiles_per_grid, moved);
+            if (moves == bke::pbvh::GridStrokeMoves::None) {
+              return;
+            }
+            restored[i] = true;
+            auto restore = [&](const int grid_i, const int offset) {
+              const int grid = grids[grid_i];
+              if (grid_hidden.is_empty() || !grid_hidden[grid][offset]) {
+                positions[grid * key.grid_area + offset] =
+                    orig_data.positions[grid_i * key.grid_area + offset];
+              }
+            };
+            if (moves == bke::pbvh::GridStrokeMoves::Unknown) {
+              for (const int grid_i : grids.index_range()) {
+                for (const int offset : IndexRange(key.grid_area)) {
+                  restore(grid_i, offset);
                 }
-                index++;
+              }
+              moved = BitVector<>(grids.size() * tiles_per_grid, true);
+            }
+            else {
+              /* A tile's own vertices (#bke::pbvh::GRID_TILE: the last row and column of a grid
+               * are the last tiles'): a moved vertex's tile is always among the recorded ones. */
+              for (const int64_t t : moved.index_range()) {
+                if (!moved[t]) {
+                  continue;
+                }
+                const int grid_i = int(t / tiles_per_grid);
+                const int tile = int(t % tiles_per_grid);
+                const int tx = tile % tiles, ty = tile / tiles;
+                const int x0 = tx * bke::pbvh::GRID_TILE, y0 = ty * bke::pbvh::GRID_TILE;
+                const int x1 = tx == tiles - 1 ? grid_size : x0 + bke::pbvh::GRID_TILE;
+                const int y1 = ty == tiles - 1 ? grid_size : y0 + bke::pbvh::GRID_TILE;
+                for (int y = y0; y < y1; y++) {
+                  for (int x = x0; x < x1; x++) {
+                    restore(grid_i, y * grid_size + x);
+                  }
+                }
               }
             }
+            bke::pbvh::record_grid_moved_tiles(grids, std::move(moved), true);
           },
           exec_mode::grain_size(1));
-      pbvh.tag_positions_changed(node_mask);
+      const IndexMask restored_mask = IndexMask::from_bools(node_mask, restored, memory);
+      if (bke::pbvh::sculpt_debug_verify()) {
+        /* Every vertex of the stroke's nodes must be at its original position now. */
+        std::atomic<int64_t> differ = 0;
+        node_mask.foreach_index([&](const int i) {
+          const OrigPositionData orig_data = *orig_position_data_lookup_grids(object, nodes[i]);
+          const Span<int> grids = nodes[i].grids();
+          int64_t node_differ = 0;
+          for (const int grid_i : grids.index_range()) {
+            for (const int offset : IndexRange(key.grid_area)) {
+              if (!grid_hidden.is_empty() && grid_hidden[grids[grid_i]][offset]) {
+                continue;
+              }
+              if (positions[grids[grid_i] * key.grid_area + offset] !=
+                  orig_data.positions[grid_i * key.grid_area + offset])
+              {
+                node_differ++;
+              }
+            }
+          }
+          differ += node_differ;
+        });
+        char line[160];
+        SNPRINTF(line,
+                 "restore: %lld nodes, %lld put back, %lld vertices off their original positions",
+                 (long long)node_mask.size(),
+                 (long long)restored_mask.size(),
+                 (long long)differ.load());
+        bke::pbvh::sculpt_debug_log(line);
+      }
+      pbvh.tag_positions_changed(restored_mask);
       break;
     }
   }
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT: set while a stroke step puts its vertices back before the step's own dab (see the
+ * normals note in #restore_from_undo_step); main thread. */
+static bool g_sharit_restore_before_dab = false;
+/** SHARiT: the step's restore left the normals of the tiles it put back to the next update. */
+static bool g_sharit_restore_normals_left = false;
+#endif
+
 static void restore_from_undo_step(const Depsgraph &depsgraph, const Sculpt &sd, Object &object)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  gpu_sculpt::grids_queue_drain(true);
+  gpu_sculpt::mesh_queue_drain(true);
+  /* -=S=-: the positions are put back in place, in arrays the last frame may still be drawn from
+   * (the draw cache's direct buffers): that frame first, or it shows some tiles put back and some
+   * not (the tearing while a Grab moved a dense Multires mesh, 12-07). */
+  bke::pbvh::direct_draw_wait();
+#endif
   SculptSession &ss = *object.runtime->sculpt_session;
   const Brush *brush = BKE_paint_brush_for_read(&sd.paint);
 
@@ -1331,6 +1443,28 @@ static void restore_from_undo_step(const Depsgraph &depsgraph, const Sculpt &sd,
       break;
     default:
       restore_position_from_undo_step(depsgraph, object);
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT (section A, multires): the brushes that put the stroke's vertices back before
+       * every dab (Grab, Thumb, Twist, Elastic Deform) measure their dab at the original
+       * positions and normals (the nodes' undo copies) and never read the current normals, so
+       * the normals of the tiles just put back aren't made here: the tiles stay recorded and
+       * dirty, and the next update (the redraw's) makes them once, together with the tiles the
+       * dab moves, which are mostly the same ones. Only for the restore before a
+       * step's dab (a cancel's restore makes them), and not with auto-masking (some modes read
+       * the current normals). The dev switch `gpu_restore_normals_` (a control) makes them here. */
+      if (bke::object::pbvh_get(object)->type() == bke::pbvh::Type::Grids &&
+          ELEM(brush->sculpt_brush_type,
+               SCULPT_BRUSH_TYPE_GRAB,
+               SCULPT_BRUSH_TYPE_THUMB,
+               SCULPT_BRUSH_TYPE_ROTATE,
+               SCULPT_BRUSH_TYPE_ELASTIC_DEFORM) &&
+          g_sharit_restore_before_dab && ss.cache != nullptr && !ss.cache->automasking &&
+          !SHARIT_DEV_SWITCH("gpu_restore_normals_"))
+      {
+        g_sharit_restore_normals_left = true;
+        break;
+      }
+#endif
       bke::pbvh::update_normals(depsgraph, object, *bke::object::pbvh_get(object));
       break;
   }
@@ -1446,6 +1580,8 @@ static void accumulate_area_normal(const float3 &normal,
 struct SampleLocalData {
   Vector<float3> positions;
   Vector<float> distances;
+  /** Grids: the node's vertices the sample can reach (#sparse_grid_verts_in_sphere). */
+  Vector<int> node_verts;
 };
 
 enum class AverageDataFlags : uint8_t {
@@ -1545,12 +1681,12 @@ static void calc_area_normal_and_center_node_mesh(const Object &object,
   }
 }
 
-static void calc_area_normal_and_center_node_grids(const Object &object,
-                                                   const Brush &brush,
-                                                   const AverageDataFlags flag,
-                                                   const bke::pbvh::GridsNode &node,
-                                                   SampleLocalData &tls,
-                                                   AreaNormalCenterData &anctd)
+static void calc_area_normal_and_center_node_grids_dense(const Object &object,
+                                                         const Brush &brush,
+                                                         const AverageDataFlags flag,
+                                                         const bke::pbvh::GridsNode &node,
+                                                         SampleLocalData &tls,
+                                                         AreaNormalCenterData &anctd)
 {
   PRF_scope(ProfileCategory::Editor);
   const SculptSession &ss = *object.runtime->sculpt_session;
@@ -1652,6 +1788,248 @@ static void calc_area_normal_and_center_node_grids(const Object &object,
         accumulate_area_normal(normal, distance, normal_radius_inv, flip_index, anctd);
       }
     }
+  }
+}
+
+/**
+ * Tile bounds (#bke::pbvh::GridsNode::tile_bounds_ layout) of nodes' original positions, made the
+ * first time a stroke samples a node against them. A stroke's original positions don't change, so
+ * they are kept until the stroke ends (#clear_orig_tile_bounds).
+ */
+struct OrigTileBounds {
+  std::mutex mutex;
+  Map<const bke::pbvh::GridsNode *, std::unique_ptr<Array<Bounds<float3>>>> nodes;
+};
+static OrigTileBounds &orig_tile_bounds()
+{
+  static OrigTileBounds cache;
+  return cache;
+}
+
+static void clear_orig_tile_bounds()
+{
+  OrigTileBounds &cache = orig_tile_bounds();
+  std::lock_guard lock(cache.mutex);
+  cache.nodes.clear();
+}
+
+void orig_tile_bounds_seed(const CCGKey &key, const bke::pbvh::GridsNode &node)
+{
+  /* The node's original positions are its current ones (it is pushed now, before it moves), so
+   * its kept tile bounds are the original tile bounds, when they are complete and none waits
+   * for its bounds (a tile put back by a restore). */
+  const int tiles = bke::pbvh::grid_tiles(key.grid_size);
+  const int64_t tile_count = int64_t(node.grids().size()) * tiles * tiles;
+  if (node.tile_bounds_.size() != tile_count ||
+      bke::pbvh::peek_grid_moved_tiles(node.grids(), tile_count))
+  {
+    return;
+  }
+  OrigTileBounds &cache = orig_tile_bounds();
+  std::lock_guard lock(cache.mutex);
+  if (!cache.nodes.contains(&node)) {
+    cache.nodes.add(&node, std::make_unique<Array<Bounds<float3>>>(node.tile_bounds_.as_span()));
+  }
+}
+
+Span<Bounds<float3>> orig_tile_bounds_get(const CCGKey &key,
+                                                 const bke::pbvh::GridsNode &node,
+                                                 const Span<float3> orig_positions)
+{
+  OrigTileBounds &cache = orig_tile_bounds();
+  {
+    std::lock_guard lock(cache.mutex);
+    if (const std::unique_ptr<Array<Bounds<float3>>> *found = cache.nodes.lookup_ptr(&node)) {
+      return **found;
+    }
+  }
+  const int grid_size = key.grid_size;
+  const int tiles = bke::pbvh::grid_tiles(grid_size);
+  const int64_t tiles_per_grid = int64_t(tiles) * tiles;
+  const int quads = grid_size - 1;
+  auto bounds = std::make_unique<Array<Bounds<float3>>>(node.grids().size() * tiles_per_grid);
+  MutableSpan<Bounds<float3>> r_bounds = *bounds;
+  threading::parallel_for(r_bounds.index_range(), 64, [&](const IndexRange range) {
+    for (const int64_t t : range) {
+      const int64_t grid_i = t / tiles_per_grid;
+      const int tile = int(t % tiles_per_grid);
+      const Span<float3> grid_positions = orig_positions.slice(grid_i * key.grid_area,
+                                                               key.grid_area);
+      /* As #tile_bounds_calc: the tile's quads, so the vertices on its far edges too. */
+      const int x0 = (tile % tiles) * bke::pbvh::GRID_TILE;
+      const int y0 = (tile / tiles) * bke::pbvh::GRID_TILE;
+      const int x1 = std::min(x0 + bke::pbvh::GRID_TILE, quads);
+      const int y1 = std::min(y0 + bke::pbvh::GRID_TILE, quads);
+      Bounds<float3> b(grid_positions[y0 * grid_size + x0]);
+      for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++) {
+          math::min_max(grid_positions[y * grid_size + x], b.min, b.max);
+        }
+      }
+      r_bounds[t] = b;
+    }
+  });
+  std::lock_guard lock(cache.mutex);
+  return *cache.nodes.lookup_or_add(&node, std::move(bounds));
+}
+
+bool sparse_grid_verts_orig(const SculptSession &ss,
+                            const Brush &brush,
+                            const bke::pbvh::GridsNode &node,
+                            const Span<float3> orig_positions,
+                            Vector<int> &r_node_verts)
+{
+  r_node_verts.clear();
+  if (eBrushFalloffShape(brush.falloff_shape) != PAINT_FALLOFF_SHAPE_SPHERE ||
+      (brush.flag & BRUSH_FRONTFACE) || ss.cache->automasking)
+  {
+    return false;
+  }
+  const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  if (orig_positions.size() != int64_t(node.grids().size()) * key.grid_area) {
+    return false;
+  }
+  const Span<Bounds<float3>> tile_bounds = orig_tile_bounds_get(key, node, orig_positions);
+  sparse_grid_verts_in_sphere(
+      subdiv_ccg, node, tile_bounds, ss.cache->location_symm, ss.cache->radius, r_node_verts);
+  return true;
+}
+
+/**
+ * #calc_area_normal_and_center_node_grids_dense for the vertices in tiles that meet the sample
+ * sphere only. The vertices are visited in node order and the ones out of reach add nothing, so the
+ * sums are the same, bit for bit. False when the sample can't be restricted.
+ */
+static bool calc_area_normal_and_center_node_grids_sparse(const Object &object,
+                                                          const Brush &brush,
+                                                          const AverageDataFlags flag,
+                                                          const bke::pbvh::GridsNode &node,
+                                                          SampleLocalData &tls,
+                                                          AreaNormalCenterData &anctd)
+{
+  const SculptSession &ss = *object.runtime->sculpt_session;
+  /* #calc_brush_distances_squared measures in a sphere unless it's a tube with a view normal. */
+  if (eBrushFalloffShape(brush.falloff_shape) == PAINT_FALLOFF_SHAPE_TUBE &&
+      (ss.cache || ss.filter_cache))
+  {
+    return false;
+  }
+  const float3 &location = ss.cache ? ss.cache->location_symm : ss.cursor_location;
+  const float3 &view_normal = ss.cache ? ss.cache->view_normal_symm : ss.cursor_view_normal;
+  const float position_radius = area_normal_and_center_get_position_radius(ss, brush);
+  const float position_radius_sq = position_radius * position_radius;
+  const float position_radius_inv = math::rcp(position_radius);
+  const float normal_radius = area_normal_and_center_get_normal_radius(ss, brush);
+  const float normal_radius_sq = normal_radius * normal_radius;
+  const float normal_radius_inv = math::rcp(normal_radius);
+  float reach = 0.0f;
+  if (flag_is_set(flag, AverageDataFlags::Normal)) {
+    reach = std::max(reach, normal_radius);
+  }
+  if (flag_is_set(flag, AverageDataFlags::Position)) {
+    reach = std::max(reach, position_radius);
+  }
+
+  const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  const BitGroupVector<> &grid_hidden = subdiv_ccg.grid_hidden;
+  const Span<int> grids = node.grids();
+  const int64_t tile_count = int64_t(grids.size()) * bke::pbvh::grid_tiles(key.grid_size) *
+                             bke::pbvh::grid_tiles(key.grid_size);
+
+  /* The original positions and normals in node order, or the current ones by vertex. */
+  std::optional<OrigPositionData> orig_data;
+  if (ss.cache && !ss.cache->accum) {
+    orig_data = orig_position_data_lookup_grids(object, node);
+  }
+  Span<Bounds<float3>> tile_bounds;
+  if (orig_data) {
+    tile_bounds = orig_tile_bounds_get(key, node, orig_data->positions);
+  }
+  else {
+    bke::pbvh::ensure_grid_tile_bounds(key.grid_area, subdiv_ccg.positions, node);
+    tile_bounds = node.tile_bounds_;
+  }
+  if (tile_bounds.size() != tile_count) {
+    return false;
+  }
+  sparse_grid_verts_in_sphere(subdiv_ccg, node, tile_bounds, location, reach, tls.node_verts);
+
+  const Span<float3> positions = orig_data ? orig_data->positions : subdiv_ccg.positions.as_span();
+  const Span<float3> normals = orig_data ? orig_data->normals : subdiv_ccg.normals.as_span();
+  for (const int node_vert : tls.node_verts) {
+    const int grid = grids[node_vert / key.grid_area];
+    const int offset = node_vert % key.grid_area;
+    if (!grid_hidden.is_empty() && grid_hidden[grid][offset]) {
+      continue;
+    }
+    const int index = orig_data ? node_vert : grid * key.grid_area + offset;
+    const float distance_sq = math::distance_squared(location, positions[index]);
+    const bool needs_normal = flag_is_set(flag, AverageDataFlags::Normal) &&
+                              distance_sq <= normal_radius_sq;
+    const bool needs_center = flag_is_set(flag, AverageDataFlags::Position) &&
+                              distance_sq <= position_radius_sq;
+    if (!needs_normal && !needs_center) {
+      continue;
+    }
+    const float3 &normal = normals[index];
+    const float distance = std::sqrt(distance_sq);
+    const int flip_index = math::dot(view_normal, normal) <= 0.0f;
+    if (needs_center) {
+      accumulate_area_center(
+          location, positions[index], distance, position_radius_inv, flip_index, anctd);
+    }
+    if (needs_normal) {
+      accumulate_area_normal(normal, distance, normal_radius_inv, flip_index, anctd);
+    }
+  }
+  return true;
+}
+
+static void calc_area_normal_and_center_node_grids(const Object &object,
+                                                   const Brush &brush,
+                                                   const AverageDataFlags flag,
+                                                   const bke::pbvh::GridsNode &node,
+                                                   SampleLocalData &tls,
+                                                   AreaNormalCenterData &anctd)
+{
+  PRF_scope(ProfileCategory::Editor);
+  if (!bke::pbvh::sculpt_debug_verify()) {
+    if (!calc_area_normal_and_center_node_grids_sparse(object, brush, flag, node, tls, anctd)) {
+      calc_area_normal_and_center_node_grids_dense(object, brush, flag, node, tls, anctd);
+    }
+    return;
+  }
+  /* Self-check: both ways from zero, compared, and the sparse sums added. */
+  AreaNormalCenterData sparse{};
+  if (!calc_area_normal_and_center_node_grids_sparse(object, brush, flag, node, tls, sparse)) {
+    calc_area_normal_and_center_node_grids_dense(object, brush, flag, node, tls, anctd);
+    return;
+  }
+  const int64_t sparse_count = tls.node_verts.size();
+  AreaNormalCenterData dense{};
+  calc_area_normal_and_center_node_grids_dense(object, brush, flag, node, tls, dense);
+  const bool same = sparse.area_cos == dense.area_cos && sparse.area_nos == dense.area_nos &&
+                    sparse.count_co == dense.count_co && sparse.count_no == dense.count_no;
+  const SculptSession &ss = *object.runtime->sculpt_session;
+  char line[256];
+  SNPRINTF(line,
+           "plane node: %lld verts, sparse %lld, counts co %d/%d no %d/%d, %s%s",
+           (long long)(int64_t(node.grids().size()) * ss.subdiv_ccg->grid_area),
+           (long long)sparse_count,
+           sparse.count_co[0] + sparse.count_co[1],
+           dense.count_co[0] + dense.count_co[1],
+           sparse.count_no[0] + sparse.count_no[1],
+           dense.count_no[0] + dense.count_no[1],
+           same ? "same" : "DIFFER",
+           ss.cache && !ss.cache->accum ? " (orig)" : "");
+  bke::pbvh::sculpt_debug_log(line);
+  for (const int i : IndexRange(2)) {
+    anctd.area_cos[i] += sparse.area_cos[i];
+    anctd.area_nos[i] += sparse.area_nos[i];
+    anctd.count_co[i] += sparse.count_co[i];
+    anctd.count_no[i] += sparse.count_no[i];
   }
 }
 
@@ -1822,12 +2200,163 @@ static AreaNormalCenterData calc_area_normal_and_center_reduce(const AreaNormalC
   return joined;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+
+/**
+ * SHARiT: the multires area sample on the GPU (the sums of
+ * #calc_area_normal_and_center_node_grids_sparse, for all nodes). False: sample on the CPU.
+ */
+static bool grids_area_setup(const Object &object,
+                             const Brush &brush,
+                             const AverageDataFlags flag,
+                             const IndexMask &node_mask,
+                             Array<gpu_sculpt::GridsAreaSource> &sources,
+                             gpu_sculpt::GridsAreaParams &params)
+{
+  const SculptSession &ss = *object.runtime->sculpt_session;
+  if (eBrushFalloffShape(brush.falloff_shape) == PAINT_FALLOFF_SHAPE_TUBE &&
+      (ss.cache || ss.filter_cache))
+  {
+    return false;
+  }
+  const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
+  if (!subdiv_ccg.grid_hidden.is_empty() || subdiv_ccg.normals.is_empty()) {
+    return false;
+  }
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  const int64_t tiles_per_grid = int64_t(bke::pbvh::grid_tiles(key.grid_size)) *
+                                 bke::pbvh::grid_tiles(key.grid_size);
+  const Span<bke::pbvh::GridsNode> nodes = bke::object::pbvh_get(object)->nodes<bke::pbvh::GridsNode>();
+  Array<int> node_indices(node_mask.size());
+  node_mask.to_indices(node_indices.as_mutable_span());
+  sources.reinitialize(node_indices.size());
+  const bool use_orig = ss.cache && !ss.cache->accum;
+  std::atomic<bool> usable = true;
+  threading::parallel_for(node_indices.index_range(), 1, [&](const IndexRange range) {
+    for (const int k : range) {
+      const bke::pbvh::GridsNode &node = nodes[node_indices[k]];
+      gpu_sculpt::GridsAreaSource &source = sources[k];
+      source.grids = node.grids();
+      std::optional<OrigPositionData> orig_data;
+      if (use_orig) {
+        orig_data = orig_position_data_lookup_grids(object, node);
+      }
+      if (orig_data) {
+        source.positions = orig_data->positions;
+        source.normals = orig_data->normals;
+        source.node_local = true;
+        if (source.positions.size() != int64_t(source.grids.size()) * key.grid_area ||
+            source.normals.size() != source.positions.size())
+        {
+          usable = false;
+          continue;
+        }
+        source.tile_bounds = orig_tile_bounds_get(key, node, source.positions);
+        /* (Kept at the stroke's start, before anything moved: the original positions' bounds.) */
+        source.node_bounds = node.bounds_orig();
+      }
+      else {
+        source.positions = subdiv_ccg.positions;
+        source.normals = subdiv_ccg.normals;
+        bke::pbvh::ensure_grid_tile_bounds(key.grid_area, subdiv_ccg.positions, node);
+        source.tile_bounds = node.tile_bounds_;
+        source.node_bounds = node.bounds();
+      }
+      if (source.tile_bounds.size() != int64_t(source.grids.size()) * tiles_per_grid) {
+        usable = false;
+      }
+    }
+  });
+  if (!usable) {
+    return false;
+  }
+  params.location = ss.cache ? ss.cache->location_symm : ss.cursor_location;
+  params.view_normal = ss.cache ? ss.cache->view_normal_symm : ss.cursor_view_normal;
+  params.position_radius = area_normal_and_center_get_position_radius(ss, brush);
+  params.normal_radius = area_normal_and_center_get_normal_radius(ss, brush);
+  params.use_center = flag_is_set(flag, AverageDataFlags::Position);
+  params.use_normal = flag_is_set(flag, AverageDataFlags::Normal);
+  return true;
+}
+
+static bool calc_area_normal_and_center_grids_gpu(const Object &object,
+                                                  const Brush &brush,
+                                                  const AverageDataFlags flag,
+                                                  const IndexMask &node_mask,
+                                                  AreaNormalCenterData &r_anctd)
+{
+  /* (The dev switch `gpu_area_cpu_`: the CPU's sample, a control for benchmarks.) */
+  if (SHARIT_DEV_SWITCH("gpu_area_cpu_")) {
+    return false;
+  }
+  Array<gpu_sculpt::GridsAreaSource> sources;
+  gpu_sculpt::GridsAreaParams params;
+  {
+    bke::sculpt_timing::Scope setup_timing(bke::sculpt_timing::AreaSetup);
+    if (!grids_area_setup(object, brush, flag, node_mask, sources, params)) {
+      return false;
+    }
+  }
+  gpu_sculpt::GridsAreaSums sums;
+  if (!gpu_sculpt::grids_area_sums(object, sources, params, sums)) {
+    return false;
+  }
+  for (const int i : {0, 1}) {
+    r_anctd.area_cos[i] = sums.area_cos[i];
+    r_anctd.count_co[i] = sums.count_co[i];
+    r_anctd.area_nos[i] = sums.area_nos[i];
+    r_anctd.count_no[i] = sums.count_no[i];
+  }
+  return true;
+}
+#endif
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: the area sample of a dense mesh on the GPU (#calc_area_normal_and_center_node_mesh, for
+ * all nodes). False: sample on the CPU.
+ */
+static bool calc_area_normal_and_center_mesh_gpu(const Depsgraph &depsgraph,
+                                                 const Object &object,
+                                                 const Brush &brush,
+                                                 const AverageDataFlags flag,
+                                                 const IndexMask &node_mask,
+                                                 AreaNormalCenterData &r_anctd)
+{
+  const SculptSession &ss = *object.runtime->sculpt_session;
+  if (eBrushFalloffShape(brush.falloff_shape) == PAINT_FALLOFF_SHAPE_TUBE &&
+      (ss.cache || ss.filter_cache))
+  {
+    return false;
+  }
+  gpu_sculpt::MeshAreaParams params;
+  params.location = ss.cache ? ss.cache->location_symm : ss.cursor_location;
+  params.view_normal = ss.cache ? ss.cache->view_normal_symm : ss.cursor_view_normal;
+  params.position_radius = area_normal_and_center_get_position_radius(ss, brush);
+  params.normal_radius = area_normal_and_center_get_normal_radius(ss, brush);
+  params.use_center = flag_is_set(flag, AverageDataFlags::Position);
+  params.use_normal = flag_is_set(flag, AverageDataFlags::Normal);
+  gpu_sculpt::MeshAreaSums sums;
+  if (!gpu_sculpt::mesh_area_sums(depsgraph, object, node_mask, params, sums)) {
+    return false;
+  }
+  for (const int i : {0, 1}) {
+    r_anctd.area_cos[i] = sums.area_cos[i];
+    r_anctd.count_co[i] = sums.count_co[i];
+    r_anctd.area_nos[i] = sums.area_nos[i];
+    r_anctd.count_no[i] = sums.count_no[i];
+  }
+  return true;
+}
+#endif
+
 void calc_area_center(const Depsgraph &depsgraph,
                       const Brush &brush,
                       const Object &ob,
                       const IndexMask &node_mask,
                       float r_area_co[3])
 {
+  bke::sculpt_timing::Scope area_timing(bke::sculpt_timing::AreaNormalCenter);
   PRF_scope(ProfileCategory::Editor);
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(ob);
   const SculptSession &ss = *ob.runtime->sculpt_session;
@@ -1837,6 +2366,13 @@ void calc_area_center(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<SampleLocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (calc_area_normal_and_center_mesh_gpu(
+              depsgraph, ob, brush, AverageDataFlags::Position, node_mask, anctd))
+      {
+        break;
+      }
+#endif
       const Mesh &mesh = *id_cast<const Mesh *>(ob.data);
       const Span<float3> vert_positions = bke::pbvh::vert_positions_eval(depsgraph, ob);
       const Span<float3> vert_normals = bke::pbvh::vert_normals_eval(depsgraph, ob);
@@ -1884,6 +2420,12 @@ void calc_area_center(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (calc_area_normal_and_center_grids_gpu(ob, brush, AverageDataFlags::Position, node_mask, anctd))
+      {
+        break;
+      }
+#endif
       const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
       anctd = threading::parallel_reduce(
           node_mask.index_range(),
@@ -1928,14 +2470,30 @@ std::optional<float3> calc_area_normal(const Depsgraph &depsgraph,
                                        const Object &ob,
                                        const IndexMask &node_mask)
 {
+  bke::sculpt_timing::Scope area_timing(bke::sculpt_timing::AreaNormalCenter);
   PRF_scope(ProfileCategory::Editor);
   SculptSession &ss = *ob.runtime->sculpt_session;
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(ob);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* (The dev switch `gpu_area_fresh_normals_`: the vertex normals made current first, a
+   * control.) */
+  if (SHARIT_DEV_SWITCH("gpu_area_fresh_normals_")) {
+    bke::pbvh::update_normals(
+        depsgraph, const_cast<Object &>(ob), const_cast<bke::pbvh::Tree &>(pbvh));
+  }
+#endif
 
   AreaNormalCenterData anctd;
   threading::EnumerableThreadSpecific<SampleLocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (calc_area_normal_and_center_mesh_gpu(
+              depsgraph, ob, brush, AverageDataFlags::Normal, node_mask, anctd))
+      {
+        break;
+      }
+#endif
       const Mesh &mesh = *id_cast<const Mesh *>(ob.data);
       const Span<float3> vert_positions = bke::pbvh::vert_positions_eval(depsgraph, ob);
       const Span<float3> vert_normals = bke::pbvh::vert_normals_eval(depsgraph, ob);
@@ -1989,6 +2547,14 @@ std::optional<float3> calc_area_normal(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* (Development: what the area normal reads, as hashes in the log.) */
+      gpu_sculpt::dev_log_grids(*ss.subdiv_ccg, "area normal");
+      if (calc_area_normal_and_center_grids_gpu(ob, brush, AverageDataFlags::Normal, node_mask, anctd))
+      {
+        break;
+      }
+#endif
       const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
       anctd = threading::parallel_reduce(
           node_mask.index_range(),
@@ -2124,6 +2690,7 @@ void calc_area_normal_and_center(const Depsgraph &depsgraph,
                                  float r_area_no[3],
                                  float r_area_co[3])
 {
+  bke::sculpt_timing::Scope area_timing(bke::sculpt_timing::AreaNormalCenter);
   SculptSession &ss = *ob.runtime->sculpt_session;
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(ob);
   int n;
@@ -2132,6 +2699,13 @@ void calc_area_normal_and_center(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<SampleLocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (calc_area_normal_and_center_mesh_gpu(
+              depsgraph, ob, brush, AverageDataFlags::All, node_mask, anctd))
+      {
+        break;
+      }
+#endif
       const Mesh &mesh = *id_cast<const Mesh *>(ob.data);
       const Span<float3> vert_positions = bke::pbvh::vert_positions_eval(depsgraph, ob);
       const Span<float3> vert_normals = bke::pbvh::vert_normals_eval(depsgraph, ob);
@@ -2179,6 +2753,12 @@ void calc_area_normal_and_center(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (calc_area_normal_and_center_grids_gpu(ob, brush, AverageDataFlags::All, node_mask, anctd))
+      {
+        break;
+      }
+#endif
       const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
       anctd = threading::parallel_reduce(
           node_mask.index_range(),
@@ -2533,6 +3113,39 @@ bool node_in_cylinder(const DistRayAABB_Precalc &ray_dist_precalc,
   return dist_sq < radius_sq || true;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: whether a node may hold a vertex a tube (projected) falloff dab reaches or samples: one
+ * within twice the radius of the line through `location` along `direction` (unit), in either
+ * direction. Stock sculpting takes every node for tube dabs (#node_in_cylinder's TODO: its ray
+ * test only looks one way along the line), so each dab visited the whole mesh. Twice the radius:
+ * the brush moves vertices within the radius of the line, and the area sample reads within
+ * `normal_radius_factor` and `area_radius_factor` (at most 2) times it of the location, which lies
+ * on the line. The test is conservative (the box's bounding sphere): a node left out has no vertex
+ * any of those reach, so the dab is the same. Dev switch `sculpt_tube_all_nodes_`: every node, as
+ * stock.
+ */
+static bool node_in_tube(const float3 &location,
+                         const float3 &direction,
+                         const float radius,
+                         const bke::pbvh::Node &node,
+                         const bool original)
+{
+  const Bounds<float3> &bounds = original ? node.bounds_orig() : node.bounds();
+  const float3 center = (bounds.min + bounds.max) * 0.5f;
+  const float half_diagonal = math::length(bounds.max - bounds.min) * 0.5f;
+  const float3 offset = center - location;
+  const float3 across = offset - direction * math::dot(offset, direction);
+  const float reach = 2.0f * radius * (1.0f + 1e-4f) + half_diagonal + 1e-6f;
+  return math::length_squared(across) <= reach * reach;
+}
+
+static bool tube_all_nodes()
+{
+  return SHARIT_DEV_SWITCH("sculpt_tube_all_nodes_");
+}
+#endif
+
 bool node_in_box(const float4x4 &mat,
                  const Bounds<float3> &bounds,
                  const float3 &brush_center,
@@ -2642,6 +3255,18 @@ static IndexMask pbvh_gather_generic(Object &ob,
     }
 
     case PAINT_FALLOFF_SHAPE_TUBE: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (!tube_all_nodes()) {
+        const float3 direction = math::normalize(ss.cache->view_normal_symm);
+        const float radius = std::sqrt(radius_sq);
+        return bke::pbvh::search_nodes(pbvh, memory, [&](const bke::pbvh::Node &node) {
+          if (ignore_ineffective && node_fully_masked_or_hidden(node)) {
+            return false;
+          }
+          return node_in_tube(center, direction, radius, node, use_original);
+        });
+      }
+#endif
       const DistRayAABB_Precalc ray_dist_precalc = dist_squared_ray_to_aabb_v3_precalc(
           center, ss.cache->view_normal_symm);
       return bke::pbvh::search_nodes(pbvh, memory, [&](const bke::pbvh::Node &node) {
@@ -2714,6 +3339,18 @@ IndexMask gather_nodes(const bke::pbvh::Tree &pbvh,
 
     case PAINT_FALLOFF_SHAPE_TUBE: {
       BLI_assert(ray_direction);
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (ray_direction && !tube_all_nodes()) {
+        const float3 direction = math::normalize(*ray_direction);
+        const float radius = std::sqrt(radius_sq);
+        return bke::pbvh::search_nodes(pbvh, memory, [&](const bke::pbvh::Node &node) {
+          if (node_fully_masked_or_hidden(node)) {
+            return false;
+          }
+          return node_in_tube(location, direction, radius, node, use_original);
+        });
+      }
+#endif
       const DistRayAABB_Precalc ray_dist_precalc = dist_squared_ray_to_aabb_v3_precalc(
           location, ray_direction.value_or(float3(0.0f)));
       return bke::pbvh::search_nodes(pbvh, memory, [&](const bke::pbvh::Node &node) {
@@ -2752,7 +3389,190 @@ static float3 calc_sculpt_normal(const Depsgraph &depsgraph,
   return {};
 }
 
-static void update_sculpt_normal(const Depsgraph &depsgraph,
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: Draw on multires leaves its sculpt normal to the GPU, which samples the area in the
+ * same submission as the brush (#gpu_sculpt::grids_draw_deferred). False: compute it here.
+ */
+static bool defer_sculpt_normal_to_gpu(const Sculpt &sd,
+                                       Object &ob,
+                                       const Brush &brush,
+                                       const IndexMask &node_mask)
+{
+  const SculptSession &ss = *ob.runtime->sculpt_session;
+  if (brush.sculpt_brush_type != SCULPT_BRUSH_TYPE_DRAW ||
+      brush.sculpt_plane != SCULPT_DISP_DIR_AREA ||
+      eBrushFalloffShape(brush.falloff_shape) != PAINT_FALLOFF_SHAPE_SPHERE ||
+      brush.deform_target == BRUSH_DEFORM_TARGET_CLOTH_SIM || ss.subdiv_ccg == nullptr ||
+      ss.cache == nullptr || bke::object::pbvh_get(ob)->type() != bke::pbvh::Type::Grids)
+  {
+    return false;
+  }
+  bke::sculpt_timing::Scope setup_timing(bke::sculpt_timing::AreaSetup);
+  Array<gpu_sculpt::GridsAreaSource> sources;
+  gpu_sculpt::GridsAreaParams params;
+  if (!grids_area_setup(ob, brush, AverageDataFlags::Normal, node_mask, sources, params)) {
+    return false;
+  }
+  return gpu_sculpt::grids_defer_sculpt_normal(sd, ob, brush, node_mask, sources, params);
+}
+#endif
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * SHARiT: Clay Strips on multires leaves its plane to the GPU, made in the brush's submission
+ * (#gpu_sculpt::grids_clay_strips_deferred), when the plane is the area sample's, made afresh each
+ * step, and the sample and the brush can both go there. The node mask is then every node the strip
+ * could reach. Otherwise none (#brushes::clay_strips::calc_node_mask follows).
+ */
+static std::optional<brushes::CursorSampleResult> defer_clay_strips_plane_to_gpu(
+    const Sculpt &sd, Object &ob, const Brush &brush, IndexMaskMemory &memory)
+{
+  gpu_sculpt::grids_cancel_deferred_strips();
+  const SculptSession &ss = *ob.runtime->sculpt_session;
+  if (ss.cache == nullptr || ss.subdiv_ccg == nullptr) {
+    return std::nullopt;
+  }
+  const StrokeCache &cache = *ss.cache;
+  const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(ob);
+  if (brush.sculpt_plane != SCULPT_DISP_DIR_AREA ||
+      eBrushFalloffShape(brush.falloff_shape) != PAINT_FALLOFF_SHAPE_SPHERE ||
+      (brush.flag & (BRUSH_ORIGINAL_PLANE | BRUSH_ORIGINAL_NORMAL)) ||
+      pbvh.type() != bke::pbvh::Type::Grids || !stroke_is_main_symmetry_pass(cache) ||
+      stroke_is_first_brush_step_of_symmetry_pass(cache) || math::is_zero(cache.grab_delta_symm) ||
+      cache.automasking || auto_mask::is_enabled(sd.paint, ob, &brush) ||
+      brush.deform_target == BRUSH_DEFORM_TARGET_CLOTH_SIM ||
+      cache.vc == nullptr || cache.vc->rv3d == nullptr || cache.vc->obact == nullptr)
+  {
+    return std::nullopt;
+  }
+  /* (Auto-masking by its setting: the stroke's cache of it is only made after the node search,
+   * #do_brush_action.) */
+  if (const MTex *mtex = BKE_brush_mask_texture_get(&brush, PaintMode::Sculpt)) {
+    if (mtex->tex) {
+      return std::nullopt;
+    }
+  }
+  /* The dev switches: `gpu_strips_fused_off_` (the two submissions, a control), `gpu_area_cpu_`. */
+  if (SHARIT_DEV_SWITCH("gpu_strips_fused_off_") || SHARIT_DEV_SWITCH("gpu_area_cpu_")) {
+    return std::nullopt;
+  }
+  bke::sculpt_timing::Scope setup_timing(bke::sculpt_timing::AreaSetup);
+  /* (Development, `strips_setup_log_`: the setup's parts in ms, a line a dab in sculpt_verify.log.) */
+  const bool setup_log = SHARIT_DEV_SWITCH("strips_setup_log_");
+  double t_mark = setup_log ? BLI_time_now_seconds() : 0.0;
+  double t_parts[5] = {};
+  const auto mark = [&](const int part) {
+    if (setup_log) {
+      const double now = BLI_time_now_seconds();
+      t_parts[part] = (now - t_mark) * 1e3;
+      t_mark = now;
+    }
+  };
+  /* The area sample's nodes, as #brushes::clay_strips::calc_node_mask chooses them. */
+  const bool flip = cache.bstrength < 0.0f;
+  const float displace = cache.radius * brush_plane_offset_get(brush, ss) * (flip ? -1.0f : 1.0f);
+  const IndexMask sample_mask = gather_nodes(pbvh,
+                                             PAINT_FALLOFF_SHAPE_SPHERE,
+                                             !cache.accum,
+                                             cache.location_symm,
+                                             math::square(cache.radius * std::numbers::sqrt2),
+                                             cache.view_normal_symm,
+                                             memory);
+  mark(0);
+  if (sample_mask.is_empty()) {
+    return std::nullopt;
+  }
+  Array<gpu_sculpt::GridsAreaSource> sources;
+  gpu_sculpt::GridsAreaParams params;
+  if (!grids_area_setup(ob, brush, AverageDataFlags::All, sample_mask, sources, params)) {
+    return std::nullopt;
+  }
+  mark(1);
+  /* Every node the strip could reach: the plane's center is the sample's (an average of positions
+   * within its position radius of the location, or the location), moved by the displacement along
+   * the unit normal by the scale; the strip's box (-1..1 across, 0..1 up, in its scaled space)
+   * lies within its diagonal of that center. The exact mask (#node_in_box_positive_z) is within. */
+  const float3 &scale = cache.scale;
+  const float scale_max = std::max({std::abs(scale.x), std::abs(scale.y), std::abs(scale.z)});
+  const float reach = params.position_radius + std::abs(displace) * scale_max +
+                      cache.radius * std::sqrt(2.0f + brush.tip_scale_x * brush.tip_scale_x);
+  const float reach_sq = math::square(reach * (1.0f + 1e-4f)) + 1e-12f;
+  const IndexMask node_mask = bke::pbvh::search_nodes(
+      pbvh, memory, [&](const bke::pbvh::Node &node) {
+        if (node_fully_masked_or_hidden(node)) {
+          return false;
+        }
+        return node_in_sphere(node, cache.location_symm, reach_sq, false);
+      });
+  mark(2);
+  if (node_mask.is_empty()) {
+    return std::nullopt;
+  }
+  /* Undo only for the nodes the strip is likely to reach (each copy costs): where its box would
+   * be with the last dab's normal (the stroke's sculpt normal), and a margin for the normal's
+   * turn and the center's place. The GPU refuses a dab that reaches a tile outside them, and the
+   * dab is then done unfused. Every node when something after the brush uses the node mask
+   * (auto-smooth, gravity). */
+  IndexMask undo_mask = node_mask;
+  if (!(brush.autosmooth_factor > 0.0f) && !cache.supports_gravity &&
+      !math::is_zero(cache.sculpt_normal) && !SHARIT_DEV_SWITCH("gpu_strips_wide_undo_"))
+  {
+    const Span<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+    const float3 z_axis = cache.sculpt_normal * (flip ? 1.0f : -1.0f);
+    const float3 middle = cache.location_symm + cache.sculpt_normal * displace +
+                          z_axis * (cache.radius * 0.5f);
+    const float likely = cache.radius *
+                         (std::sqrt(1.25f + brush.tip_scale_x * brush.tip_scale_x) + 0.35f);
+    const float likely_sq = likely * likely;
+    undo_mask = IndexMask::from_predicate(
+        node_mask, memory, [&](const int i) {
+          return node_in_sphere(nodes[i], middle, likely_sq, false);
+        });
+    if (undo_mask.is_empty()) {
+      undo_mask = node_mask;
+    }
+  }
+  mark(3);
+  if (!gpu_sculpt::grids_defer_clay_strips_plane(
+          sd, ob, brush, node_mask, undo_mask, sources, params, displace))
+  {
+    return std::nullopt;
+  }
+  mark(4);
+  if (setup_log) {
+    char line[200];
+    SNPRINTF(line,
+             "strips setup ms: sample nodes %.3f (%lld), sources %.3f, reach nodes %.3f (%lld), "
+             "undo nodes %.3f (%lld), defer %.3f",
+             t_parts[0], (long long)sample_mask.size(), t_parts[1], t_parts[2],
+             (long long)node_mask.size(), t_parts[3], (long long)undo_mask.size(), t_parts[4]);
+    bke::pbvh::sculpt_debug_log(line);
+  }
+  brushes::CursorSampleResult result;
+  result.node_mask = undo_mask;
+  result.plane_deferred = true;
+  return result;
+}
+#endif
+
+void calc_deferred_sculpt_normal(const Depsgraph &depsgraph,
+                                 const Sculpt &sd,
+                                 Object &ob,
+                                 const IndexMask &node_mask)
+{
+#ifdef WITH_APPLE_CROSSPLATFORM
+  gpu_sculpt::grids_cancel_deferred_normal();
+  gpu_sculpt::grids_queue_normal_superseded();
+#endif
+  StrokeCache &cache = *ob.runtime->sculpt_session->cache;
+  /* As #update_sculpt_normal (the sphere falloff only: tube dabs are never deferred). */
+  cache.sculpt_normal = calc_sculpt_normal(depsgraph, sd, ob, node_mask);
+  copy_v3_v3(cache.sculpt_normal_symm, cache.sculpt_normal);
+}
+
+/** Returns true when the normal was left to the GPU (#defer_sculpt_normal_to_gpu). */
+static bool update_sculpt_normal(const Depsgraph &depsgraph,
                                  const Sculpt &sd,
                                  Object &ob,
                                  const brushes::CursorSampleResult &cursor_sample_result)
@@ -2773,10 +3593,26 @@ static void update_sculpt_normal(const Depsgraph &depsgraph,
   if (cache.mirror_symmetry_pass == 0 && cache.radial_symmetry_pass == 0 &&
       (stroke_is_first_brush_step_of_symmetry_pass(cache) || update_normal))
   {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    if (cursor_sample_result.plane_deferred) {
+      /* Clay Strips' plane, made with its brush pass, which sets the normal
+       * (#gpu_sculpt::grids_clay_strips_deferred). */
+      return true;
+    }
+#endif
     if (cursor_sample_result.plane_normal) {
       cache.sculpt_normal = *cursor_sample_result.plane_normal;
+#ifdef WITH_APPLE_CROSSPLATFORM
+      gpu_sculpt::grids_queue_normal_superseded();
+#endif
     }
     else {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (defer_sculpt_normal_to_gpu(sd, ob, brush, cursor_sample_result.node_mask)) {
+        return true;
+      }
+      gpu_sculpt::grids_queue_normal_superseded();
+#endif
       cache.sculpt_normal = calc_sculpt_normal(depsgraph, sd, ob, cursor_sample_result.node_mask);
       if (brush.falloff_shape == PAINT_FALLOFF_SHAPE_TUBE) {
         project_plane_v3_v3v3(cache.sculpt_normal, cache.sculpt_normal, cache.view_normal_symm);
@@ -2786,9 +3622,14 @@ static void update_sculpt_normal(const Depsgraph &depsgraph,
     copy_v3_v3(cache.sculpt_normal_symm, cache.sculpt_normal);
   }
   else {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* A queued Draw dab's normal, read back first. */
+    gpu_sculpt::grids_queue_drain_normal();
+#endif
     cache.sculpt_normal_symm = symmetry_flip(cache.sculpt_normal, cache.mirror_symmetry_pass);
     mul_m4_v3(cache.symm_rot_mat.ptr(), cache.sculpt_normal_symm);
   }
+  return false;
 }
 
 static void calc_local_from_screen(const ViewContext &vc,
@@ -3290,6 +4131,13 @@ static brushes::CursorSampleResult calc_brush_node_mask(const Depsgraph &depsgra
     return brushes::plane::calc_node_mask(depsgraph, ob, brush, memory);
   }
   if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY_STRIPS) {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    if (std::optional<brushes::CursorSampleResult> deferred = defer_clay_strips_plane_to_gpu(
+            sd, ob, brush, memory))
+    {
+      return *deferred;
+    }
+#endif
     return brushes::clay_strips::calc_node_mask(depsgraph, ob, brush, memory);
   }
   if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLOTH) {
@@ -3475,9 +4323,23 @@ static void do_brush_action(const Depsgraph &depsgraph,
   Sculpt &sd = *scene.toolsettings->sculpt;
   SculptSession &ss = *ob.runtime->sculpt_session;
   IndexMaskMemory memory;
+  bke::sculpt_timing::Scope timing(bke::sculpt_timing::Brush);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=-: the step writes positions in place; the frame still being drawn from them first (see
+   * #restore_from_undo_step; nothing in flight costs nothing). */
+  bke::pbvh::direct_draw_wait();
+  /* SHARiT: a dab that can't be queued finds the queued ones done (it may read or move what they
+   * write). */
+  if (!gpu_sculpt::grids_queue_wanted(ob, brush)) {
+    gpu_sculpt::grids_queue_drain(true);
+  }
+#endif
 
+  std::optional<bke::sculpt_timing::Scope> search_timing(
+      std::in_place, bke::sculpt_timing::NodeSearch);
   const brushes::CursorSampleResult cursor_sample_result = calc_brush_node_mask(
       depsgraph, sd, ob, brush, memory);
+  search_timing.reset();
   const IndexMask node_mask = cursor_sample_result.node_mask;
 
   /* Only act if some verts are inside the brush area. */
@@ -3492,7 +4354,33 @@ static void do_brush_action(const Depsgraph &depsgraph,
     }
   }
 
-  push_undo_nodes(depsgraph, ob, brush, node_mask);
+  if (bke::sculpt_timing::enabled()) {
+    bke::sculpt_timing::g_totals.dabs++;
+    bke::sculpt_timing::g_totals.nodes += node_mask.size();
+  }
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: a node pushed now stores its current normals as the stroke's original ones. If this
+   * step's restore left normals to the next update (#undo::restore_from_undo_step) and a node of
+   * this dab has no undo copy yet, the normals are made first: a node that never moved can still
+   * have normals along its edges that followed a neighbor's vertices. (Grab, Thumb, Twist and
+   * Elastic Deform reach the same nodes in every step, so this is for the exceptions.) */
+  if (undo::g_sharit_restore_normals_left && ss.subdiv_ccg != nullptr) {
+    const bke::pbvh::Tree &tree = *bke::object::pbvh_get(ob);
+    const Span<bke::pbvh::GridsNode> grid_nodes = tree.nodes<bke::pbvh::GridsNode>();
+    bool new_node = false;
+    node_mask.foreach_index([&](const int i) {
+      new_node |= !orig_position_data_lookup_grids(ob, grid_nodes[i]).has_value();
+    });
+    if (new_node) {
+      undo::g_sharit_restore_normals_left = false;
+      bke::pbvh::update_normals(depsgraph, ob, *bke::object::pbvh_get(ob));
+    }
+  }
+#endif
+  {
+    bke::sculpt_timing::Scope undo_timing(bke::sculpt_timing::Undo);
+    push_undo_nodes(depsgraph, ob, brush, node_mask);
+  }
 
   /* There are issues with the underlying normals cache / mesh data that can cause the data to
    * become out of date.
@@ -3507,8 +4395,9 @@ static void do_brush_action(const Depsgraph &depsgraph,
     bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(ob);
     bke::pbvh::update_normals(depsgraph, ob, pbvh);
   }
+  bool normal_deferred = false;
   if (sculpt_brush_needs_normal(ss, brush)) {
-    update_sculpt_normal(depsgraph, sd, ob, cursor_sample_result);
+    normal_deferred = update_sculpt_normal(depsgraph, sd, ob, cursor_sample_result);
   }
 
   update_brush_local_mat(sd, ob);
@@ -3599,6 +4488,12 @@ static void do_brush_action(const Depsgraph &depsgraph,
       brushes::do_clay_brush(depsgraph, sd, ob, node_mask);
       break;
     case SCULPT_BRUSH_TYPE_CLAY_STRIPS:
+#ifdef WITH_APPLE_CROSSPLATFORM
+      if (cursor_sample_result.plane_deferred) {
+        brushes::do_clay_strips_brush_deferred(depsgraph, sd, ob, node_mask);
+        break;
+      }
+#endif
       BLI_assert(cursor_sample_result.plane_normal && cursor_sample_result.plane_center);
       brushes::do_clay_strips_brush(depsgraph,
                                     sd,
@@ -3684,6 +4579,20 @@ static void do_brush_action(const Depsgraph &depsgraph,
     case SCULPT_BRUSH_TYPE_SIMPLIFY:
       break;
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (normal_deferred) {
+    /* The brush pass set the sculpt normal (#gpu_sculpt::grids_draw_deferred) or computed it on
+     * the CPU before moving anything; a deferral no brush took is resolved here. Then what the
+     * normal feeds after this step (the brush's local matrix) is made again from the real one. */
+    if (gpu_sculpt::grids_sculpt_normal_deferred(ob)) {
+      calc_deferred_sculpt_normal(depsgraph, sd, ob, node_mask);
+    }
+    update_brush_local_mat(sd, ob);
+  }
+#else
+  UNUSED_VARS(normal_deferred);
+#endif
 
   if (!ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_SMOOTH, SCULPT_BRUSH_TYPE_MASK) &&
       brush.autosmooth_factor > 0)
@@ -4376,6 +5285,14 @@ static void sculpt_raycast_cb(bke::pbvh::Node &node, RaycastData &rd, float *dis
     }
     case bke::pbvh::Type::Grids: {
       SubdivCCGCoord grids_active_vert;
+      const bke::pbvh::GridsNode &grids_node = static_cast<bke::pbvh::GridsNode &>(node);
+      /* SHARiT: against original positions, the stroke's kept tile bounds of them (seeded at the
+       * undo push), not each tile's made again from its vertices on every ray. */
+      const Span<Bounds<float3>> orig_bounds =
+          origco.is_empty() ?
+              Span<Bounds<float3>>() :
+              orig_tile_bounds_get(
+                  BKE_subdiv_ccg_key_top_level(*rd.subdiv_ccg), grids_node, origco);
       hit = bke::pbvh::node_raycast_grids(*rd.subdiv_ccg,
                                           static_cast<bke::pbvh::GridsNode &>(node),
                                           origco,
@@ -4385,7 +5302,8 @@ static void sculpt_raycast_cb(bke::pbvh::Node &node, RaycastData &rd, float *dis
                                           &rd.depth,
                                           grids_active_vert,
                                           rd.active_face_grid_index,
-                                          rd.face_normal);
+                                          rd.face_normal,
+                                          orig_bounds);
       if (hit) {
         rd.active_vertex = grids_active_vert.to_index(
             BKE_subdiv_ccg_key_top_level(*rd.subdiv_ccg));
@@ -4741,6 +5659,7 @@ static std::optional<float3> stroke_get_location_bvh_ex(Depsgraph &depsgraph,
                                                         const bool check_closest,
                                                         const bool limit_closest_radius)
 {
+  bke::sculpt_timing::Scope raycast_timing(bke::sculpt_timing::Raycast);
   Object &ob = *vc.obact;
 
   SculptSession &ss = *ob.runtime->sculpt_session;
@@ -4787,12 +5706,28 @@ static std::optional<float3> stroke_get_location_bvh_ex(Depsgraph &depsgraph,
     rd.use_original = original;
     isect_ray_tri_watertight_v3_precalc(&rd.isect_precalc, ray_normal);
 
-    bke::pbvh::raycast(
-        pbvh,
-        [&](bke::pbvh::Node &node, float *tmin) { sculpt_raycast_cb(node, rd, tmin); },
-        ray_start,
-        ray_normal,
-        rd.use_original);
+    bool gpu_done = false;
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT stage 1: a stroke's raycast of the current multires surface, on the GPU. */
+    if (cache && !original && pbvh.type() == bke::pbvh::Type::Grids) {
+      float gpu_depth = depth;
+      if (gpu_sculpt::grids_raycast(ob, ray_start, ray_normal, rd.isect_precalc, gpu_depth)) {
+        gpu_done = true;
+        if (gpu_depth < depth) {
+          rd.hit = true;
+          rd.depth = gpu_depth;
+        }
+      }
+    }
+#endif
+    if (!gpu_done) {
+      bke::pbvh::raycast(
+          pbvh,
+          [&](bke::pbvh::Node &node, float *tmin) { sculpt_raycast_cb(node, rd, tmin); },
+          ray_start,
+          ray_normal,
+          rd.use_original);
+    }
     if (rd.hit) {
       hit_location = ray_start + ray_normal * rd.depth;
     }
@@ -4977,6 +5912,12 @@ static void brush_stroke_init(bContext *C, const wmOperator *op)
   if (!ss.cache) {
     ss.cache = MEM_new<StrokeCache>(__func__);
     ss.cache->toggle_settings = create_toggle_settings(*op, *CTX_data_main(C), sd.paint);
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT: the dense GPU module's per-stroke state starts over (a new stroke cache may sit
+     * where the last one was). */
+    gpu_sculpt::mesh_stroke_begin();
+    gpu_sculpt::debug_limit_bench(ob);
+#endif
   }
 
   Brush *brush = BKE_paint_brush(&sd.paint);
@@ -5017,7 +5958,14 @@ static void restore_from_undo_step_if_necessary(const Depsgraph &depsgraph,
            SCULPT_BRUSH_TYPE_THUMB,
            SCULPT_BRUSH_TYPE_ROTATE))
   {
+#ifdef WITH_APPLE_CROSSPLATFORM
+    undo::g_sharit_restore_before_dab = true;
+    undo::g_sharit_restore_normals_left = false;
+#endif
     undo::restore_from_undo_step(depsgraph, sd, ob);
+#ifdef WITH_APPLE_CROSSPLATFORM
+    undo::g_sharit_restore_before_dab = false;
+#endif
     return;
   }
 
@@ -5143,6 +6091,29 @@ void flush_update_done(ViewContext &vc,
   /* After we are done drawing the stroke, check if we need to do a more
    * expensive depsgraph tag to update geometry. */
   const Mesh &mesh = *id_cast<Mesh *>(ob.data);
+
+  /* SHARiT (F3, development: `sculpt_verify_`): what the stroke added to the object's damage. */
+  if (bke::pbvh::sculpt_debug_verify()) {
+    const bke::sharit_damage::Damage damage = bke::sharit_damage::debug_take(ob);
+    char line[256];
+    if (damage.bounds) {
+      const Bounds<float3> &b = *damage.bounds;
+      snprintf(line,
+               sizeof(line),
+               "damage: full %d box %.6g %.6g %.6g %.6g %.6g %.6g",
+               int(damage.full),
+               b.min.x,
+               b.min.y,
+               b.min.z,
+               b.max.x,
+               b.max.y,
+               b.max.z);
+    }
+    else {
+      snprintf(line, sizeof(line), "damage: full %d none", int(damage.full));
+    }
+    bke::pbvh::sculpt_debug_log(line);
+  }
 
   /* Always needed for linked duplicates. */
   bool need_tag = ID_REAL_USERS(&mesh.id) > 1;
@@ -5518,6 +6489,8 @@ static void stroke_cache_init(
 
 bool SculptPaintStroke::test_start(wmOperator *op, const float2 mouse)
 {
+  bke::pbvh::clear_grid_moved_tiles();
+  clear_orig_tile_bounds();
   /* Don't start the stroke until `mouse` goes over the mesh. */
   if (over_mesh(*this->depsgraph, this->vc, *sculpt_, this->brush, op, mouse)) {
     Brush &brush = *this->brush;
@@ -5677,8 +6650,16 @@ void SculptPaintStroke::update_step(wmOperator * /*op*/, const StrokeStep &strok
   SculptSession &ss = *ob.runtime->sculpt_session;
   Brush &brush = *this->brush;
   StrokeCache *cache = ss.cache;
+  /* SHARiT (F3): the brushes' node bounds updates in this step add what moved to the damage. */
+  bke::sharit_damage::Scope damage_scope(ob);
   cache->stroke_distance = this->stroke_distance();
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the GPU module notes each step's stroke (its checks of wrapped arrays). */
+  if (ss.subdiv_ccg) {
+    gpu_sculpt::grids_stroke_step(ob);
+  }
+#endif
   stroke_modifiers_check(depsgraph, ob, &brush);
   stroke_cache_update(this->vc, depsgraph, sd.paint, brush, ob, stroke_step);
   restore_from_undo_step_if_necessary(depsgraph, sd, ob);
@@ -5723,9 +6704,25 @@ static void brush_exit_tex(Sculpt &sd)
 
 void SculptPaintStroke::done(bool is_cancel, bool stroke_started)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* The stroke's queued dabs, done before anything reads the result. */
+  gpu_sculpt::grids_queue_drain(false);
+  gpu_sculpt::mesh_queue_drain(false);
+#endif
   Object &ob = *this->object;
   SculptSession &ss = *ob.runtime->sculpt_session;
   Sculpt &sd = *this->sculpt_;
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT dev check (switch `gpu_undo_check_`, the checker's "|undo"): the stroke's undo step
+   * restores the positions it stored, as undoing the stroke would (before the stroke's records of
+   * moved tiles go), so a check sees whether the undo nodes hold the original positions (queued
+   * dabs mustn't have moved a node before its push). */
+  if (!is_cancel && stroke_started && ss.cache && gpu_sculpt::grids_undo_check()) {
+    undo::restore_from_undo_step(*this->depsgraph, sd, ob);
+  }
+#endif
+  bke::pbvh::clear_grid_moved_tiles();
+  clear_orig_tile_bounds();
 
   /* Finished. */
   if (!ss.cache) {
@@ -5882,6 +6879,26 @@ static wmOperatorStatus sculpt_brush_stroke_exec(bContext *C, wmOperator *op)
 {
   brush_stroke_init(C, op);
 
+  /* As #sculpt_brush_stroke_invoke: color brushes can't work on multires or dynamic topology
+   * (the undo push for colors there is unreachable, and a script's stroke would abort). */
+  {
+    const Scene &scene = *CTX_data_scene(C);
+    Object &ob = *CTX_data_active_object(C);
+    const Brush &brush = *BKE_paint_brush_for_read(&CTX_data_tool_settings(C)->sculpt->paint);
+    if (brush_type_is_paint(brush.sculpt_brush_type) &&
+        !color_supported_check(scene, ob, op->reports))
+    {
+      return OPERATOR_CANCELLED;
+    }
+    /* As #sculpt_brush_stroke_invoke: mask brushes need the mask layers. On multires without
+     * them the grids' mask array is empty, and the brush's scatter wrote whole grids past it
+     * (heap corruption: every scripted Mask stroke on a new multires object). */
+    if (brush_type_is_mask(brush.sculpt_brush_type)) {
+      MultiresModifierData *mmd = BKE_sculpt_multires_active(&scene, &ob);
+      BKE_sculpt_mask_layers_ensure(CTX_data_depsgraph_pointer(C), CTX_data_main(C), &ob, mmd);
+    }
+  }
+
   SculptPaintStroke *stroke = MEM_new<SculptPaintStroke>(__func__, C, op, nullptr);
   op->customdata = stroke;
 
@@ -5904,6 +6921,10 @@ static void sculpt_brush_stroke_cancel(bContext *C, wmOperator *op)
   BLI_assert(!dyntopo::stroke_is_dyntopo(ob, brush));
   UNUSED_VARS_NDEBUG(brush);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+  gpu_sculpt::grids_queue_drain(true);
+  gpu_sculpt::mesh_queue_drain(true);
+#endif
   undo::restore_from_undo_step(depsgraph, sd, ob);
   stroke->cancel(C);
 }
@@ -7603,6 +8624,60 @@ void apply_translations(const Span<float3> translations,
   }
 }
 
+/**
+ * #apply_translations for one grid of at most 64 tiles a row: adds the translations a vertex row at
+ * a time and marks the tiles any vertex moved in (a vertex on a tile's edge is in its neighbor
+ * too), with one test per tile instead of per vertex. Whole-mesh filters move every vertex.
+ */
+static void apply_grid_translations_tiles(const Span<float3> translations,
+                                          MutableSpan<float3> positions,
+                                          const int grid_size,
+                                          MutableBitSpan moved)
+{
+  const int tile = bke::pbvh::GRID_TILE;
+  const int tiles = bke::pbvh::grid_tiles(grid_size);
+  const int last_tile = tiles - 1;
+  const int quads = grid_size - 1;
+  const auto is_moved = [](const float3 &t) {
+    return (t.x != 0.0f) | (t.y != 0.0f) | (t.z != 0.0f);
+  };
+  std::array<uint64_t, 64> tile_rows{};
+  for (int y = 0; y < grid_size; y++) {
+    const float3 *row_translations = translations.data() + int64_t(y) * grid_size;
+    float3 *row_positions = positions.data() + int64_t(y) * grid_size;
+    uint64_t row = 0;
+    for (int tx = 0; tx < tiles; tx++) {
+      /* Tile `tx` has vertices `x0` to `x0 + tile` (the last one up to `quads`). Each vertex is
+       * added once; the first vertex of a tile also marks the tile before it. */
+      const int x0 = tx * tile;
+      const int x1 = tx == last_tile ? quads + 1 : x0 + tile;
+      bool any = false;
+      for (int x = x0; x < x1; x++) {
+        row_positions[x] += row_translations[x];
+        any |= is_moved(row_translations[x]);
+      }
+      if (any) {
+        row |= uint64_t(1) << tx;
+        if (tx > 0 && is_moved(row_translations[x0])) {
+          row |= uint64_t(1) << (tx - 1);
+        }
+      }
+    }
+    if (row == 0) {
+      continue;
+    }
+    const int ty1 = std::min(y / tile, last_tile);
+    const int ty0 = y > 0 ? std::min((y - 1) / tile, last_tile) : ty1;
+    tile_rows[ty0] |= row;
+    tile_rows[ty1] |= row;
+  }
+  for (int ty = 0; ty < tiles; ty++) {
+    for (uint64_t bits = tile_rows[ty]; bits != 0; bits &= bits - 1) {
+      moved[ty * tiles + std::countr_zero(bits)].set();
+    }
+  }
+}
+
 void apply_translations(const Span<float3> translations,
                         const Span<int> grids,
                         SubdivCCG &subdiv_ccg)
@@ -7613,13 +8688,324 @@ void apply_translations(const Span<float3> translations,
   BLI_assert(grids.size() * key.grid_area == translations.size());
   BLI_assert(!contains_nan(translations.cast<float>()));
 
-  for (const int i : grids.index_range()) {
-    const Span<float3> grid_translations = translations.slice(bke::ccg::grid_range(key, i));
-    MutableSpan<float3> grid_positions = positions.slice(bke::ccg::grid_range(key, grids[i]));
-    for (const int offset : grid_positions.index_range()) {
-      grid_positions[offset] += grid_translations[offset];
+  /* The tiles any vertex moved in (a vertex on a tile's edge is in its neighbor too): the node's
+   * next bounds update makes only those again (#bke::pbvh::record_grid_moved_tiles). */
+  const int grid_size = key.grid_size;
+  const int tiles = bke::pbvh::grid_tiles(grid_size);
+  const int last_tile = tiles - 1;
+  BitVector<> moved(grids.size() * tiles * tiles, false);
+  /* Threads take whole 64-bit words of #moved: a grid's tiles fill whole words, or 64 grids do. */
+  const int64_t chunk = (int64_t(tiles) * tiles) % 64 == 0 ? 1 : 64;
+  const int64_t chunks = (grids.size() + chunk - 1) / chunk;
+  threading::parallel_for(IndexRange(chunks), 1, [&](const IndexRange chunk_range) {
+    const IndexRange range = IndexRange::from_begin_end(
+        chunk_range.first() * chunk, std::min<int64_t>(chunk_range.one_after_last() * chunk,
+                                                       grids.size()));
+    for (const int i : range) {
+      const Span<float3> grid_translations = translations.slice(bke::ccg::grid_range(key, i));
+      MutableSpan<float3> grid_positions = positions.slice(bke::ccg::grid_range(key, grids[i]));
+      MutableBitSpan grid_moved = MutableBitSpan(moved).slice(
+          IndexRange(int64_t(i) * tiles * tiles, int64_t(tiles) * tiles));
+      if (tiles >= 1 && tiles <= 64) {
+        apply_grid_translations_tiles(grid_translations, grid_positions, grid_size, grid_moved);
+        continue;
+      }
+      for (const int offset : grid_positions.index_range()) {
+        const float3 &translation = grid_translations[offset];
+        if (translation.x == 0.0f && translation.y == 0.0f && translation.z == 0.0f) {
+          continue;
+        }
+        grid_positions[offset] += translation;
+        const int x = offset % grid_size, y = offset / grid_size;
+        const int tx1 = std::min(x / bke::pbvh::GRID_TILE, last_tile);
+        const int ty1 = std::min(y / bke::pbvh::GRID_TILE, last_tile);
+        const int tx0 = x > 0 ? std::min((x - 1) / bke::pbvh::GRID_TILE, last_tile) : tx1;
+        const int ty0 = y > 0 ? std::min((y - 1) / bke::pbvh::GRID_TILE, last_tile) : ty1;
+        grid_moved[ty0 * tiles + tx0].set();
+        grid_moved[ty0 * tiles + tx1].set();
+        grid_moved[ty1 * tiles + tx0].set();
+        grid_moved[ty1 * tiles + tx1].set();
+      }
+    }
+  });
+  bke::pbvh::record_grid_moved_tiles(grids, std::move(moved));
+}
+
+static void sparse_tile_verts(const CCGKey &key,
+                              const int grids_num,
+                              const Span<Bounds<float3>> tile_bounds,
+                              const float3 &center,
+                              const float radius,
+                              Vector<int> &r_node_verts)
+{
+  /* Each vertex is taken from one tile, its own (the tile its quads start in; the last row and
+   * column of a grid go to the last tiles). A vertex in the sphere is in a tile whose bounds meet
+   * it, so none is missed. Rows are walked in grid order, so the vertices come in node order. */
+  r_node_verts.clear();
+  const int grid_size = key.grid_size;
+  const int tiles = bke::pbvh::grid_tiles(grid_size);
+  const int tiles_per_grid = tiles * tiles;
+  const float radius_sq = radius * radius * (1.0f + 1e-5f) + 1e-12f;
+  Array<bool, 64> hit(tiles);
+  for (const int i : IndexRange(grids_num)) {
+    for (const int ty : IndexRange(tiles)) {
+      bool any = false;
+      for (const int tx : IndexRange(tiles)) {
+        const Bounds<float3> &bounds = tile_bounds[i * tiles_per_grid + ty * tiles + tx];
+        const float3 nearest = math::clamp(center, bounds.min, bounds.max);
+        hit[tx] = math::distance_squared(nearest, center) <= radius_sq;
+        any |= hit[tx];
+      }
+      if (!any) {
+        continue;
+      }
+      const int y0 = ty * bke::pbvh::GRID_TILE;
+      const int y1 = ty == tiles - 1 ? grid_size : y0 + bke::pbvh::GRID_TILE;
+      for (int y = y0; y < y1; y++) {
+        for (const int tx : IndexRange(tiles)) {
+          if (!hit[tx]) {
+            continue;
+          }
+          const int x0 = tx * bke::pbvh::GRID_TILE;
+          const int x1 = tx == tiles - 1 ? grid_size : x0 + bke::pbvh::GRID_TILE;
+          const int row = i * key.grid_area + y * grid_size;
+          for (int x = x0; x < x1; x++) {
+            r_node_verts.append(row + x);
+          }
+        }
+      }
     }
   }
+}
+
+void sparse_grid_verts_in_sphere(const SubdivCCG &subdiv_ccg,
+                                 const bke::pbvh::GridsNode &node,
+                                 const Span<Bounds<float3>> tile_bounds,
+                                 const float3 &center,
+                                 const float radius,
+                                 Vector<int> &r_node_verts)
+{
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  sparse_tile_verts(key, node.grids().size(), tile_bounds, center, radius, r_node_verts);
+}
+
+bool sparse_grid_verts(const SculptSession &ss,
+                       const Brush &brush,
+                       const bke::pbvh::GridsNode &node,
+                       Vector<int> &r_node_verts)
+{
+  r_node_verts.clear();
+  if (eBrushFalloffShape(brush.falloff_shape) != PAINT_FALLOFF_SHAPE_SPHERE ||
+      (brush.flag & BRUSH_FRONTFACE) || ss.cache->automasking)
+  {
+    return false;
+  }
+  const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  const int tiles = bke::pbvh::grid_tiles(key.grid_size);
+  /* The first dab to reach the node makes its tiles; the bounds updates keep them after. */
+  bke::pbvh::ensure_grid_tile_bounds(key.grid_area, subdiv_ccg.positions, node);
+  if (node.tile_bounds_.size() != int64_t(node.grids().size()) * tiles * tiles) {
+    return false;
+  }
+  sparse_tile_verts(key,
+                    node.grids().size(),
+                    node.tile_bounds_,
+                    ss.cache->location_symm,
+                    ss.cache->radius,
+                    r_node_verts);
+  return true;
+}
+
+bool sparse_grid_verts_in_local_box(const SculptSession &ss,
+                                    const Brush &brush,
+                                    const bke::pbvh::GridsNode &node,
+                                    const float4x4 &world_to_local,
+                                    const float3 &local_min,
+                                    const float3 &local_max,
+                                    Vector<int> &r_node_verts)
+{
+  r_node_verts.clear();
+  if ((brush.flag & BRUSH_FRONTFACE) || ss.cache->automasking) {
+    return false;
+  }
+  /* The box in world space is a parallelepiped: its farthest points from its center are corners.
+   * The brushes use the matrix as #math::transform_point does (its top three rows: these matrices
+   * can have a bottom row other than 0 0 0 1, from #math::normalize), so that map is inverted. */
+  float4x4 affine = world_to_local;
+  for (const int col : IndexRange(3)) {
+    affine[col][3] = 0.0f;
+  }
+  affine[3][3] = 1.0f;
+  const float4x4 local_to_world = math::invert(affine);
+  const float3 center = math::transform_point(local_to_world, (local_min + local_max) * 0.5f);
+  float radius = 0.0f;
+  for (const int corner : IndexRange(8)) {
+    const float3 local(corner & 1 ? local_max.x : local_min.x,
+                       corner & 2 ? local_max.y : local_min.y,
+                       corner & 4 ? local_max.z : local_min.z);
+    radius = std::max(radius,
+                      math::distance(center, math::transform_point(local_to_world, local)));
+  }
+  if (!std::isfinite(radius + center.x + center.y + center.z)) {
+    return false;
+  }
+  const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  const int tiles = bke::pbvh::grid_tiles(key.grid_size);
+  bke::pbvh::ensure_grid_tile_bounds(key.grid_area, subdiv_ccg.positions, node);
+  if (node.tile_bounds_.size() != int64_t(node.grids().size()) * tiles * tiles) {
+    return false;
+  }
+  sparse_tile_verts(key, node.grids().size(), node.tile_bounds_, center, radius, r_node_verts);
+  return true;
+}
+
+void fill_factor_from_hide_and_mask_sparse(const SubdivCCG &subdiv_ccg,
+                                           const Span<int> grids,
+                                           const Span<int> node_verts,
+                                           const MutableSpan<float> r_factors)
+{
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  for (const int64_t k : node_verts.index_range()) {
+    const int grid = grids[node_verts[k] / key.grid_area];
+    const int offset = node_verts[k] % key.grid_area;
+    r_factors[k] = subdiv_ccg.masks.is_empty() ?
+                       1.0f :
+                       1.0f - subdiv_ccg.masks[grid * key.grid_area + offset];
+    if (!subdiv_ccg.grid_hidden.is_empty() && subdiv_ccg.grid_hidden[grid][offset]) {
+      r_factors[k] = 0.0f;
+    }
+  }
+}
+
+static int sparse_vert_index(const CCGKey &key, const Span<int> grids, const int node_vert)
+{
+  return grids[node_vert / key.grid_area] * key.grid_area + node_vert % key.grid_area;
+}
+
+MutableSpan<float3> gather_grids_positions_sparse(const SubdivCCG &subdiv_ccg,
+                                                  const Span<int> grids,
+                                                  const Span<int> node_verts,
+                                                  Vector<float3> &r_positions)
+{
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  r_positions.resize(node_verts.size());
+  const Span<float3> positions = subdiv_ccg.positions;
+  for (const int64_t k : node_verts.index_range()) {
+    r_positions[k] = positions[sparse_vert_index(key, grids, node_verts[k])];
+  }
+  return r_positions;
+}
+
+void gather_grids_normals_sparse(const SubdivCCG &subdiv_ccg,
+                                 const Span<int> grids,
+                                 const Span<int> node_verts,
+                                 const MutableSpan<float3> r_normals)
+{
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  const Span<float3> normals = subdiv_ccg.normals;
+  for (const int64_t k : node_verts.index_range()) {
+    r_normals[k] = normals[sparse_vert_index(key, grids, node_verts[k])];
+  }
+}
+
+void calc_factors_common_grids_sparse(const Brush &brush,
+                                      const Object &object,
+                                      const Span<float3> positions,
+                                      const Span<int> grids,
+                                      const Span<int> node_verts,
+                                      Vector<float> &r_factors,
+                                      Vector<float> &r_distances)
+{
+  const SculptSession &ss = *object.runtime->sculpt_session;
+  const StrokeCache &cache = *ss.cache;
+  const SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
+
+  r_factors.resize(positions.size());
+  const MutableSpan<float> factors = r_factors;
+  fill_factor_from_hide_and_mask_sparse(subdiv_ccg, grids, node_verts, factors);
+  filter_region_clip_factors(ss, positions, factors);
+
+  r_distances.resize(positions.size());
+  const MutableSpan<float> distances = r_distances;
+  calc_brush_distances(ss, positions, eBrushFalloffShape(brush.falloff_shape), distances);
+  filter_distances_with_radius(cache.radius, distances, factors);
+  apply_hardness_to_distances(cache, distances);
+  calc_brush_strength_factors(cache, brush, distances, factors);
+
+  calc_brush_texture_factors(PaintMode::Sculpt, ss, brush, positions, factors);
+}
+
+void apply_translations_sparse(const Span<float3> translations,
+                               const Span<int> grids,
+                               const Span<int> node_verts,
+                               SubdivCCG &subdiv_ccg)
+{
+  PRF_scope(ProfileCategory::Editor);
+  BLI_assert(!contains_nan(translations.cast<float>()));
+  const CCGKey key = BKE_subdiv_ccg_key_top_level(subdiv_ccg);
+  MutableSpan<float3> positions = subdiv_ccg.positions;
+  const int grid_size = key.grid_size;
+  const int tiles = bke::pbvh::grid_tiles(grid_size);
+  const int last_tile = tiles - 1;
+  BitVector<> moved(grids.size() * tiles * tiles, false);
+  for (const int64_t k : node_verts.index_range()) {
+    const float3 &translation = translations[k];
+    if (translation.x == 0.0f && translation.y == 0.0f && translation.z == 0.0f) {
+      continue;
+    }
+    const int grid_i = node_verts[k] / key.grid_area;
+    const int offset = node_verts[k] % key.grid_area;
+    positions[grids[grid_i] * key.grid_area + offset] += translation;
+    const int x = offset % grid_size, y = offset / grid_size;
+    const int tx1 = std::min(x / bke::pbvh::GRID_TILE, last_tile);
+    const int ty1 = std::min(y / bke::pbvh::GRID_TILE, last_tile);
+    const int tx0 = x > 0 ? std::min((x - 1) / bke::pbvh::GRID_TILE, last_tile) : tx1;
+    const int ty0 = y > 0 ? std::min((y - 1) / bke::pbvh::GRID_TILE, last_tile) : ty1;
+    const int64_t base = int64_t(grid_i) * tiles * tiles;
+    moved[base + ty0 * tiles + tx0].set();
+    moved[base + ty0 * tiles + tx1].set();
+    moved[base + ty1 * tiles + tx0].set();
+    moved[base + ty1 * tiles + tx1].set();
+  }
+  bke::pbvh::record_grid_moved_tiles(grids, std::move(moved));
+}
+
+void verify_sparse_translations(const char *brush_name,
+                                const Span<float3> dense_translations,
+                                const Span<int> node_verts,
+                                const Span<float3> sparse_translations)
+{
+  BitVector<> in_sparse(dense_translations.size(), false);
+  int64_t differ = 0, missed = 0, moved = 0;
+  float worst = 0.0f;
+  for (const int64_t k : node_verts.index_range()) {
+    const int v = node_verts[k];
+    in_sparse[v].set();
+    const float d = math::distance(dense_translations[v], sparse_translations[k]);
+    worst = std::max(worst, d);
+    differ += d > 1e-6f ? 1 : 0;
+    moved += math::length_squared(dense_translations[v]) > 0.0f ? 1 : 0;
+  }
+  for (const int64_t v : dense_translations.index_range()) {
+    if (!in_sparse[v] && math::length_squared(dense_translations[v]) > 0.0f) {
+      missed++;
+    }
+  }
+  char line[256];
+  SNPRINTF(line,
+           "%s node: %lld verts, sparse %lld (%.1f%%), moved %lld, differ %lld (worst %g), "
+           "missed %lld",
+           brush_name,
+           (long long)dense_translations.size(),
+           (long long)node_verts.size(),
+           100.0 * node_verts.size() / std::max<int64_t>(1, dense_translations.size()),
+           (long long)moved,
+           (long long)differ,
+           worst,
+           (long long)missed);
+  bke::pbvh::sculpt_debug_log(line);
 }
 
 void apply_translations(const Span<float3> translations, const Set<BMVert *, 0> &verts)

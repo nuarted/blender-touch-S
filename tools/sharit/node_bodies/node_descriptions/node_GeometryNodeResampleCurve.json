@@ -1,0 +1,17 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_curve_resample.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeResampleCurve_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "keep_last_segment"
+        }
+      ]
+    }
+  ]
+}

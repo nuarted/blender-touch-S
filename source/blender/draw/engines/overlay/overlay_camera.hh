@@ -254,6 +254,12 @@ class Cameras : Overlay {
     manager.submit_only(foreground_scene_ps_, view);
   }
 
+  /** Something to draw by #draw_background_images. */
+  bool has_background_images() const
+  {
+    return images_enabled_ && !background_ps_.is_empty();
+  }
+
   void draw_background_images(Framebuffer &framebuffer, Manager &manager, View &view)
   {
     if (!images_enabled_) {

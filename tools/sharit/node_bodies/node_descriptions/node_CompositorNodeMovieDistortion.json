@@ -1,0 +1,21 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_movie_distortion.cc",
+  "sections": [
+    {
+      "id": "CompositorNodeMovieDistortion_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "clip",
+          "text": "-"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "clip template_ID has Open only (clip.open), no New"
+  ]
+}

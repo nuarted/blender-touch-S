@@ -1,0 +1,19 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_mask.cc (a layout item of the declaration)",
+  "sections": [
+    {
+      "id": "CompositorNodeMask_layout_0",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "mask",
+          "text": "-",
+          "new": "mask.new"
+        }
+      ]
+    }
+  ]
+}

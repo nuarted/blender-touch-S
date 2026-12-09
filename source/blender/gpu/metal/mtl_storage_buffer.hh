@@ -88,6 +88,11 @@ class MTLStorageBuf : public StorageBuf {
   void init();
 
   id<MTLBuffer> get_metal_buffer();
+  /**
+   * Where the data starts in #get_metal_buffer: not zero for a vertex buffer wrapping host memory
+   * (#MTLVertBuf::wrap_host_memory wraps whole pages; the array starts somewhere in the first).
+   */
+  size_t get_metal_buffer_offset();
   size_t get_size();
   const char *get_name()
   {

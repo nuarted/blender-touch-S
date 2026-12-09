@@ -1,0 +1,53 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_menu_switch.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeMenuSwitch_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        }
+      ]
+    },
+    {
+      "id": "GeometryNodeMenuSwitch_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        }
+      ],
+      "children": [
+        {
+          "id": "menu_switch_items",
+          "title": "Menu Items",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "list": "enum_items",
+              "text": "-",
+              "active": "active_index",
+              "add": "node.enum_definition_item_add",
+              "remove": "node.enum_definition_item_remove",
+              "move": "node.enum_definition_item_move",
+              "move_prop": "direction"
+            },
+            {
+              "prop": "active_item.description",
+              "when": "active_item"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

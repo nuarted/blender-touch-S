@@ -74,6 +74,7 @@
 #include "GPU_shader_shared.hh"
 #include "GPU_state.hh"
 #include "GPU_uniform_buffer.hh"
+#include "GPU_sharit_free_check.hh"
 #include "GPU_viewport.hh"
 
 #include "UI_resources.hh"
@@ -93,6 +94,7 @@
 #include "draw_subdivision.hh"
 #include "draw_view_c.hh"
 #include "draw_view_data.hh"
+#include "sharit_view_motion.hh"
 
 /* only for callbacks */
 #include "draw_cache_impl.hh"
@@ -104,6 +106,7 @@
 #include "engines/image/image_engine.h"
 #include "engines/overlay/overlay_engine.h"
 #include "engines/select/select_engine.hh"
+#include "engines/sharit_sculpt/sharit_frame.hh"
 #include "engines/workbench/workbench_engine.h"
 
 #include "GPU_context.hh"
@@ -1478,7 +1481,17 @@ void DRWContext::enable_engines(bool gpencil_engine_needed, RenderEngineType *re
     switch (drawtype) {
       case OB_WIRE:
       case OB_SOLID:
-        view_data.workbench.set_used(true);
+        /* SHARiT: Sculpt Mode's matcap renderer where it draws everything; Workbench otherwise. */
+        if (drawtype == OB_SOLID && draw::sharit_sculpt::engine_wanted(*this)) {
+          view_data.sharit_sculpt.set_used(true);
+          if (draw::sharit_frame::target_get()) {
+            /* SHARiT's own frame (F2): the sculpt renderer alone, into the drawable. */
+            return;
+          }
+        }
+        else {
+          view_data.workbench.set_used(true);
+        }
         break;
       case OB_MATERIAL:
       case OB_RENDER:
@@ -1817,6 +1830,8 @@ DRWTextStore *DRW_text_cache_ensure()
 static void drw_draw_render_loop_3d(DRWContext &draw_ctx, RenderEngineType *engine_type)
 {
   using namespace blender::draw;
+  /* SHARiT crash hunt diagnostic (off unless launched with SHARIT_FREE_CHECK=1). */
+  const GPUSharitFreeCheckFrame free_check_frame;
   Depsgraph *depsgraph = draw_ctx.depsgraph;
   View3D *v3d = draw_ctx.v3d;
 
@@ -1842,6 +1857,14 @@ static void drw_draw_render_loop_3d(DRWContext &draw_ctx, RenderEngineType *engi
       });
     }
   });
+
+  /* SHARiT's own frame (F2): the sculpt renderer draws into the drawable by itself, with no
+   * viewport images to clear and no callbacks around it. */
+  const DrawEngine *sharit = draw_ctx.view_data_active->sharit_sculpt.instance;
+  if (draw::sharit_frame::target_get() && sharit && sharit->used) {
+    draw_ctx.engines_draw_scene();
+    return;
+  }
 
   /* No frame-buffer allowed before drawing. */
   BLI_assert(GPU_framebuffer_active_get() == GPU_framebuffer_back_get());
@@ -1915,6 +1938,14 @@ void DRW_draw_view(const bContext *C)
 
   DRWContext draw_ctx(DRWContext::VIEWPORT, depsgraph, viewport, C);
   draw_ctx.acquire_data();
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (F4): a frame whose view moved is drawn as moving; the next one, if still, at full
+   * quality again (it needs a redraw to happen). */
+  if (draw_ctx.rv3d && blender::draw::sharit_view_motion_frame_begin(draw_ctx.rv3d)) {
+    DRW_viewport_request_redraw();
+  }
+#endif
 
   if (draw_ctx.v3d) {
     Scene *scene = DEG_get_evaluated_scene(depsgraph);
@@ -2485,13 +2516,31 @@ bool DRWContext::is_playback() const
   return false;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* Development: `Documents/force_navigating_<n>` "on" draws as if navigating (benchmarks). */
+#include "BLI_sharit_dev_switch.hh"
+#endif
+
 bool DRWContext::is_navigating() const
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (rv3d && (SHARIT_DEV_SWITCH("force_navigating_") || SHARIT_DEV_SWITCH("force_painting_")))
+  {
+    return true;
+  }
+#endif
   return (rv3d) && (rv3d->rflag & (RV3D_NAVIGATING | RV3D_PAINTING));
 }
 
 bool DRWContext::is_painting() const
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Development: `Documents/force_painting_<n>` "on" draws as if a stroke were in progress
+   * (scripted strokes clear #RV3D_PAINTING before the redraw). */
+  if (rv3d && SHARIT_DEV_SWITCH("force_painting_")) {
+    return true;
+  }
+#endif
   return (rv3d) && (rv3d->rflag & (RV3D_PAINTING));
 }
 
@@ -2526,6 +2575,7 @@ void DRW_engines_free()
 {
   eevee::Engine::free_static();
   workbench::Engine::free_static();
+  draw::sharit_sculpt::Engine::free_static();
   draw::gpencil::Engine::free_static();
   image_engine::Engine::free_static();
   draw::overlay::Engine::free_static();

@@ -20,6 +20,7 @@
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
 #include "BKE_paint_bvh.hh"
+#include "BKE_sharit_damage.hh"
 #include "BKE_subdiv_ccg.hh"
 
 #include "WM_api.hh"
@@ -280,6 +281,8 @@ static wmOperatorStatus sculpt_mask_init_exec(bContext *C, wmOperator *op)
   undo::push_end(ob);
 
   tag_update_overlays(C);
+  /* SHARiT (F3): Mask Init changes the whole object. */
+  bke::sharit_damage::add_full(ob);
   return OPERATOR_FINISHED;
 }
 

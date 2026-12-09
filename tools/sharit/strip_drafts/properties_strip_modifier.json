@@ -1,0 +1,97 @@
+{
+  "root": "workspace",
+  "needs": "workspace.sequencer_scene.sequence_editor.active_strip",
+  "sections": [
+    {
+      "id": "STRIP_PT_modifiers",
+      "title": "",
+      "hide_header": true,
+      "data": "workspace.sequencer_scene.sequence_editor.active_strip",
+      "rows": [
+        {"operator": "wm.call_menu", "text": "Add Modifier", "icon": "ADD", "props": {"name": "SEQUENCER_MT_modifier_add"}}
+      ]
+    },
+    {
+      "id": "STRIP_PT_modifier",
+      "title": "Modifier",
+      "data": "workspace.sequencer_scene.sequence_editor.active_strip",
+      "each": "modifiers",
+      "each_context": "modifier",
+      "header": "strip_modifier",
+      "rows": [
+        {"prop": "bright", "when": "type == 'BRIGHT_CONTRAST'"},
+        {"prop": "contrast", "when": "type == 'BRIGHT_CONTRAST'"},
+        {"prop": "color_multiply", "when": "type == 'COLOR_BALANCE'"},
+        {"prop": "color_balance.correction_method", "when": "type == 'COLOR_BALANCE'"},
+        {"label": "Lift", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'LIFT_GAMMA_GAIN'"},
+        {"prop": "color_balance.lift", "text": "-", "wheel": true, "cubic": true, "lock_luminosity": false, "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'LIFT_GAMMA_GAIN'"},
+        {"prop": "color_balance.invert_lift", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'LIFT_GAMMA_GAIN'"},
+        {"label": "Gamma", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'LIFT_GAMMA_GAIN'"},
+        {"prop": "color_balance.gamma", "text": "-", "wheel": true, "cubic": true, "lock_luminosity": true, "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'LIFT_GAMMA_GAIN'"},
+        {"prop": "color_balance.invert_gamma", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'LIFT_GAMMA_GAIN'"},
+        {"label": "Gain", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'LIFT_GAMMA_GAIN'"},
+        {"prop": "color_balance.gain", "text": "-", "wheel": true, "cubic": true, "lock_luminosity": true, "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'LIFT_GAMMA_GAIN'"},
+        {"prop": "color_balance.invert_gain", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'LIFT_GAMMA_GAIN'"},
+        {"label": "Offset", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'OFFSET_POWER_SLOPE'"},
+        {"prop": "color_balance.offset", "text": "-", "wheel": true, "cubic": true, "lock_luminosity": false, "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'OFFSET_POWER_SLOPE'"},
+        {"prop": "color_balance.invert_offset", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'OFFSET_POWER_SLOPE'"},
+        {"label": "Power", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'OFFSET_POWER_SLOPE'"},
+        {"prop": "color_balance.power", "text": "-", "wheel": true, "cubic": true, "lock_luminosity": false, "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'OFFSET_POWER_SLOPE'"},
+        {"prop": "color_balance.invert_power", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'OFFSET_POWER_SLOPE'"},
+        {"label": "Slope", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'OFFSET_POWER_SLOPE'"},
+        {"prop": "color_balance.slope", "text": "-", "wheel": true, "cubic": true, "lock_luminosity": false, "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'OFFSET_POWER_SLOPE'"},
+        {"prop": "color_balance.invert_slope", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "type == 'COLOR_BALANCE' and color_balance.correction_method == 'OFFSET_POWER_SLOPE'"},
+        {"id_picker": "node_group", "new": "node.new_compositor_sequencer_node_group", "when": "type == 'COMPOSITOR' and (show_group_selector and not node_group)"},
+        {"id_picker": "node_group", "new": "node.duplicate_compositing_modifier_node_group", "when": "type == 'COMPOSITOR' and (show_group_selector and node_group)"},
+        {"auto": "compositor_inputs", "when": "type == 'COMPOSITOR'"},
+        {"curve": "curve_mapping", "when": "type in {'CURVES', 'HUE_CORRECT'}"},
+        {"prop": "input_mask_type", "expand": true, "when": "type == 'MASK'"},
+        {"prop": "input_mask_strip", "text": "Mask", "search": "workspace.sequencer_scene.sequence_editor.strips_all", "when": "type == 'MASK' and (input_mask_type == 'STRIP')"},
+        {"prop": "input_mask_id", "when": "type == 'MASK' and (input_mask_type != 'STRIP')"},
+        {"prop": "mask_time", "expand": true, "when": "type == 'MASK' and (input_mask_type != 'STRIP')"},
+        {"prop": "tonemap_type", "when": "type == 'TONEMAP'"},
+        {"prop": "intensity", "when": "type == 'TONEMAP' and (tonemap_type == 'RD_PHOTORECEPTOR')"},
+        {"prop": "contrast", "when": "type == 'TONEMAP' and (tonemap_type == 'RD_PHOTORECEPTOR')"},
+        {"prop": "adaptation", "when": "type == 'TONEMAP' and (tonemap_type == 'RD_PHOTORECEPTOR')"},
+        {"prop": "correction", "when": "type == 'TONEMAP' and (tonemap_type == 'RD_PHOTORECEPTOR')"},
+        {"prop": "key", "when": "type == 'TONEMAP' and (tonemap_type == 'RH_SIMPLE')"},
+        {"prop": "offset", "when": "type == 'TONEMAP' and (tonemap_type == 'RH_SIMPLE')"},
+        {"prop": "gamma", "when": "type == 'TONEMAP' and (tonemap_type == 'RH_SIMPLE')"},
+        {"prop": "white_value", "when": "type == 'WHITE_BALANCE'"},
+        {"prop": "mode", "when": "type == 'PITCH'"},
+        {"prop": "semitones", "when": "type == 'PITCH' and (mode == 'SEMITONES')"},
+        {"prop": "cents", "when": "type == 'PITCH' and (mode == 'SEMITONES')"},
+        {"prop": "ratio", "when": "type == 'PITCH' and (mode == 'RATIO')"},
+        {"prop": "preserve_formant", "when": "type == 'PITCH'"},
+        {"prop": "quality", "when": "type == 'PITCH'"},
+        {"prop": "delay", "when": "type == 'ECHO'"},
+        {"prop": "feedback", "when": "type == 'ECHO'"},
+        {"prop": "mix", "when": "type == 'ECHO'"}
+      ],
+      "children": [
+        {
+          "id": "STRIP_PT_modifier_equalizer",
+          "title": "",
+          "hide_header": true,
+          "each": "graphics",
+          "rows": [
+            {"curve": "curve_mapping"},
+            {"label": "dB"}
+          ]
+        },
+        {
+          "id": "STRIP_PT_modifier_mask_input",
+          "title": "Mask Input",
+          "closed": true,
+          "when": "type in {'BRIGHT_CONTRAST', 'COLOR_BALANCE', 'COMPOSITOR', 'CURVES', 'HUE_CORRECT', 'TONEMAP', 'WHITE_BALANCE'}",
+          "rows": [
+            {"prop": "input_mask_type", "expand": true},
+            {"prop": "input_mask_strip", "text": "Mask", "search": "workspace.sequencer_scene.sequence_editor.strips_all", "when": "input_mask_type == 'STRIP'"},
+            {"prop": "input_mask_id", "when": "input_mask_type != 'STRIP'"},
+            {"prop": "mask_time", "expand": true, "when": "input_mask_type != 'STRIP'"}
+          ]
+        }
+      ]
+    }
+  ]
+}

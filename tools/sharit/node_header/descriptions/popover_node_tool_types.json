@@ -1,0 +1,38 @@
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "NODE_PT_geometry_node_tool_object_types",
+      "title": "Object Types",
+      "closed": false,
+      "hide_header": true,
+      "data": "node_tree",
+      "rows": [
+        {
+          "prop": "is_type_mesh",
+          "text": "Mesh",
+          "icon": "MESH_DATA",
+          "active": "is_tool"
+        },
+        {
+          "prop": "is_type_curve",
+          "text": "Hair Curves",
+          "icon": "CURVES_DATA",
+          "active": "is_tool"
+        },
+        {
+          "prop": "is_type_grease_pencil",
+          "text": "Grease Pencil",
+          "icon": "OUTLINER_OB_GREASEPENCIL",
+          "active": "is_tool"
+        },
+        {
+          "prop": "is_type_pointcloud",
+          "text": "Point Cloud",
+          "icon": "POINTCLOUD_DATA",
+          "active": "is_tool"
+        }
+      ]
+    }
+  ]
+}

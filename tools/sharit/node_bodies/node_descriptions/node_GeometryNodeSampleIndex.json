@@ -1,0 +1,25 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_sample_index.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeSampleIndex_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        },
+        {
+          "prop": "domain",
+          "text": "-"
+        },
+        {
+          "prop": "clamp"
+        }
+      ]
+    }
+  ]
+}

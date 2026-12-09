@@ -1,0 +1,18 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_subsurface_scattering.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeSubsurfaceScattering_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "falloff",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

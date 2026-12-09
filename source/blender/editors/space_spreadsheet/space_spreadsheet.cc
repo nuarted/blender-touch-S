@@ -40,6 +40,9 @@
 #include "BLF_api.hh"
 
 #include "spreadsheet_column.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_spreadsheet.hh"
+#endif
 #include "spreadsheet_data_source_geometry.hh"
 #include "spreadsheet_intern.hh"
 #include "spreadsheet_layout.hh"
@@ -504,7 +507,15 @@ static void spreadsheet_main_region_draw(const bContext *C, ARegion *region)
   sspreadsheet->runtime->visible_rows = spreadsheet_layout.row_indices.size();
 
   std::unique_ptr<SpreadsheetDrawer> drawer = spreadsheet_drawer_from_layout(spreadsheet_layout);
-  draw_spreadsheet_in_region(C, region, *drawer);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's native table, when on: the cells' text is Blender's own (the drawer's buttons, read
+   * from a block that is never drawn nor kept); if it refuses the region, Blender draws it. */
+  if (!(ed::sharit::spreadsheet_region_native(C, region) &&
+        ed::sharit::spreadsheet_region_draw(C, region, *drawer)))
+#endif
+  {
+    draw_spreadsheet_in_region(C, region, *drawer);
+  }
 
   sspreadsheet->runtime->top_row_height = drawer->top_row_height;
   sspreadsheet->runtime->left_column_width = drawer->left_column_width;
@@ -706,6 +717,10 @@ static void spreadsheet_dataset_region_draw(const bContext *C, ARegion *region)
 {
   spreadsheet_update_context(C);
   ED_region_panels(C, region);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT's native list of the data sets, when on: read from the tree views just built. */
+  ed::sharit::spreadsheet_dataset_native(C, region);
+#endif
 }
 
 static void spreadsheet_sidebar_init(wmWindowManager *wm, ARegion *region)

@@ -1,0 +1,14 @@
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "SEQUENCER_PT_gizmo_display", "title": "Gizmos", "closed": false, "hide_header": true, "data": "space",
+      "rows": [
+        {"label": "Viewport Gizmos", "active": "show_gizmo"},
+        {"separator": true},
+        {"prop": "show_gizmo_navigate", "text": "Navigate", "active": "show_gizmo"},
+        {"prop": "show_gizmo_tool", "text": "Active Tools", "active": "show_gizmo"}
+      ]
+    }
+  ]
+}

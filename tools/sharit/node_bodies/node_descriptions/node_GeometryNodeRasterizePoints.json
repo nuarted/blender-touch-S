@@ -1,0 +1,36 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_rasterize_points.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeRasterizePoints_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [],
+      "children": [
+        {
+          "id": "rasterize_items",
+          "title": "Items",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "list": "rasterize_items",
+              "text": "-",
+              "active": "active_index",
+              "add": "node.rasterize_points_item_add",
+              "remove": "node.rasterize_points_item_remove",
+              "move": "node.rasterize_points_item_move",
+              "move_prop": "direction"
+            },
+            {
+              "prop": "active_item.type",
+              "when": "active_item"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -15,6 +15,12 @@
 #include "mtl_context.hh"
 #include "mtl_debug.hh"
 #include "mtl_memory.hh"
+#include <vector>
+#include <algorithm>
+#include <map>
+#include "mtl_texture.hh"
+
+#include <atomic>
 #include "mtl_storage_buffer.hh"
 
 using namespace blender::gpu;
@@ -135,8 +141,12 @@ gpu::MTLBuffer *MTLBufferPool::allocate_aligned(uint64_t size,
   /* Allocate new MTL Buffer */
   MTLResourceOptions options;
   if (cpu_visible) {
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
     options = ([device_ hasUnifiedMemory]) ? MTLResourceStorageModeShared :
                                              MTLResourceStorageModeManaged;
+#else
+    options = MTLResourceStorageModeShared;
+#endif
   }
   else {
     options = MTLResourceStorageModePrivate;
@@ -268,8 +278,74 @@ bool MTLBufferPool::free_buffer(gpu::MTLBuffer *buffer)
   return false;
 }
 
+/* iOS memory warning (#GPU_ios_memory_pressure): the next pool update frees every spare buffer. */
+static std::atomic<bool> g_memory_pressure = false;
+
+extern "C" void GPU_ios_memory_pressure()
+{
+  g_memory_pressure = true;
+}
+
+int64_t MTLBufferPool::total_bytes()
+{
+  std::lock_guard lock(buffer_pool_lock_);
+  int64_t total = 0;
+  for (gpu::MTLBuffer *buffer = allocations_list_base_; buffer; buffer = buffer->next) {
+    total += int64_t(buffer->get_size());
+  }
+  return total;
+}
+
+/** Development memory report: the pool's buffers by size, largest groups first. */
+extern "C" void GPU_ios_memory_buffer_sizes(char *r_text, const int size)
+{
+  MTLBufferPool *pool = MTLContext::get_global_memory_manager();
+  r_text[0] = '\0';
+  if (!pool) {
+    return;
+  }
+  std::map<uint64_t, int> counts;
+  pool->foreach_buffer_size([&](const uint64_t bytes) { counts[bytes]++; });
+  std::vector<std::pair<uint64_t, int>> groups(counts.begin(), counts.end());
+  std::sort(groups.begin(), groups.end(), [](const auto &a, const auto &b) {
+    return a.first * a.second > b.first * b.second;
+  });
+  int len = 0;
+  for (size_t i = 0; i < groups.size() && i < 8 && len < size - 40; i++) {
+    len += snprintf(r_text + len,
+                    size_t(size - len),
+                    "%s%.1f MB x%d",
+                    i ? ", " : "",
+                    double(groups[i].first) / (1024.0 * 1024.0),
+                    groups[i].second);
+  }
+}
+
+/** Development memory report: the pool's buffers (all, in use or spare) and textures. */
+extern "C" void GPU_ios_memory_stats_ex(int64_t *r_pool_total, int64_t *r_textures)
+{
+  MTLBufferPool *pool = MTLContext::get_global_memory_manager();
+  *r_pool_total = pool ? pool->total_bytes() : 0;
+  *r_textures = mtl_texture_memory_bytes();
+}
+
+/** Development memory report: what Metal holds, and the spare part of the buffer pool. */
+extern "C" void GPU_ios_memory_stats(int64_t *r_metal_allocated, int64_t *r_pool_spare)
+{
+  *r_metal_allocated = 0;
+  *r_pool_spare = 0;
+  if (id<MTLDevice> device = MTLCreateSystemDefaultDevice()) {
+    *r_metal_allocated = int64_t(device.currentAllocatedSize);
+    [device release];
+  }
+  if (MTLBufferPool *pool = MTLContext::get_global_memory_manager()) {
+    *r_pool_spare = pool->spare_bytes();
+  }
+}
+
 void MTLBufferPool::update_memory_pools()
 {
+  const bool memory_pressure = g_memory_pressure.exchange(false);
   /* Ensure thread-safe access to `completed_safelist_queue_`, which contains
    * the list of MTLSafeFreeList's whose buffers are ready to be
    * re-inserted into the Memory Manager pools.
@@ -362,6 +438,10 @@ void MTLBufferPool::update_memory_pools()
         else if (allocations_in_pool_ >= MEMORY_SIZE_256MB) {
           deletion_time_threshold_s = 60;
         }
+
+      if (memory_pressure) {
+        deletion_time_threshold_s = -1;
+      }
 
       if (time_passed > deletion_time_threshold_s) {
 
@@ -800,7 +880,11 @@ uint64_t gpu::MTLBuffer::get_size_used() const
 bool gpu::MTLBuffer::requires_flush()
 {
   /* We do not need to flush shared memory, as addressable buffer is shared. */
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   return options_ & MTLResourceStorageModeManaged;
+#else
+  return false;
+#endif
 }
 
 void gpu::MTLBuffer::set_label(NSString *str)
@@ -820,18 +904,25 @@ void gpu::MTLBuffer::debug_ensure_used()
 void gpu::MTLBuffer::flush()
 {
   this->debug_ensure_used();
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   if (this->requires_flush()) {
     [metal_buffer_ didModifyRange:NSMakeRange(0, size_)];
   }
+#endif
 }
 
 void gpu::MTLBuffer::flush_range(uint64_t offset, uint64_t length)
 {
   this->debug_ensure_used();
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   if (this->requires_flush()) {
     BLI_assert((offset + length) <= size_);
     [metal_buffer_ didModifyRange:NSMakeRange(offset, length)];
   }
+#else
+  UNUSED_VARS(offset);
+  UNUSED_VARS(length);
+#endif
 }
 
 void gpu::MTLBuffer::flag_in_use(bool used)
@@ -862,12 +953,17 @@ uint64_t gpu::MTLBuffer::get_alignment()
 
 bool MTLBufferRange::requires_flush()
 {
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   /* We do not need to flush shared memory. */
   return this->options & MTLResourceStorageModeManaged;
+#else
+  return false;
+#endif
 }
 
 void MTLBufferRange::flush()
 {
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   if (this->requires_flush()) {
     BLI_assert(this->metal_buffer);
     BLI_assert((this->buffer_offset + this->size) <= [this->metal_buffer length]);
@@ -875,6 +971,7 @@ void MTLBufferRange::flush()
     [this->metal_buffer
         didModifyRange:NSMakeRange(this->buffer_offset, this->size - this->buffer_offset)];
   }
+#endif
 }
 
 /** \} */
@@ -990,6 +1087,7 @@ MTLCircularBuffer::MTLCircularBuffer(MTLContext &ctx, uint64_t initial_size, boo
     : own_context_(ctx)
 {
   BLI_assert(this);
+
   ssbo_source_ = new gpu::MTLStorageBuf(initial_size);
   cbuffer_ = ssbo_source_->metal_buffer_;
   current_offset_ = 0;

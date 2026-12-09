@@ -15,9 +15,25 @@
 
 #include "draw_common_c.hh"
 #include "draw_debug.hh"
+#include "draw_view_data.hh"
 #include "overlay_instance.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* Development switches (`mtl_ios_shader_stats.mm`). */
+#include "BLI_sharit_dev_switch.hh"
+#endif
+
 namespace blender::draw::overlay {
+
+bool phase8_off()
+{
+#ifdef WITH_APPLE_CROSSPLATFORM
+  return SHARIT_DEV_SWITCH("p8_off_");
+#else
+  return true;
+#endif
+}
+
 
 void Instance::init()
 {
@@ -133,6 +149,17 @@ void Instance::init()
     ED_space_image_get_size(space_image, &state.image_size.x, &state.image_size.y);
     ED_space_image_get_aspect(space_image, &state.image_aspect.x, &state.image_aspect.y);
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: the sculpt renderer drew this frame (it only draws regular 3D View frames). */
+  if (state.v3d != nullptr && !state.is_depth_only_drawing && !resources.is_selection() &&
+      ctx->view_data_active != nullptr)
+  {
+    const DrawEngine *sculpt_engine = ctx->view_data_active->sharit_sculpt.instance;
+    state.sharit_grid_direct = sculpt_engine != nullptr && sculpt_engine->used &&
+                               !SHARIT_DEV_SWITCH("sharit_grid_direct_off_");
+  }
+#endif
 
   resources.update_theme_settings(ctx, state);
   resources.update_clip_planes(state);
@@ -915,6 +942,8 @@ void Instance::draw_v3d(Manager &manager, View &view)
     regular.sculpts.draw_on_render(resources.render_fb, manager, view);
     infront.sculpts.draw_on_render(resources.render_in_front_fb, manager, view);
   }
+  /* SHARiT: passes with commands submitted into the line and overlay buffers (until the output). */
+  const uint64_t submitted_before_lines = manager.submitted_passes;
   {
     /* Overlay Line prepass. */
     GPU_framebuffer_bind(resources.overlay_line_fb);
@@ -972,8 +1001,9 @@ void Instance::draw_v3d(Manager &manager, View &view)
     draw(regular, resources.overlay_fb);
     draw_line(regular, resources.overlay_line_fb);
 
-    /* Here as it does depth+blending, and should draw after most overlay line passes.. */
-    if (!state.is_depth_only_drawing) {
+    /* Here as it does depth+blending, and should draw after most overlay line passes..
+     * SHARiT sculpt renderer frames: drawn straight into the output instead (below). */
+    if (!state.is_depth_only_drawing && !state.sharit_grid_direct) {
       grid.draw_line(resources.overlay_line_fb, manager, view);
     }
 
@@ -1006,23 +1036,53 @@ void Instance::draw_v3d(Manager &manager, View &view)
   }
 
   if (state.is_depth_only_drawing == false) {
+    /* SHARiT sculpt renderer frames: the whole output pass with the scene depth attached, so the
+     * grid can draw into it (depth-tested, as in the line buffer) without another pass. */
+    const bool lines_drawn = manager.submitted_passes != submitted_before_lines;
+    Framebuffer &output_fb = state.sharit_grid_direct ? resources.overlay_output_fb :
+                                                        resources.overlay_output_color_only_fb;
     /* Output pass. */
-    GPU_framebuffer_bind(resources.overlay_output_color_only_fb);
-    GPU_framebuffer_clear_color(resources.overlay_output_color_only_fb, clear_color);
+    GPU_framebuffer_bind(output_fb);
+    GPU_framebuffer_clear_color(output_fb, clear_color);
 
     /* TODO(fclem): Split overlay and rename draw functions. */
-    regular.cameras.draw_background_images(resources.overlay_output_color_only_fb, manager, view);
-    infront.cameras.draw_background_images(resources.overlay_output_color_only_fb, manager, view);
-    regular.empties.draw_background_images(resources.overlay_output_color_only_fb, manager, view);
+    regular.cameras.draw_background_images(output_fb, manager, view);
+    infront.cameras.draw_background_images(output_fb, manager, view);
+    regular.empties.draw_background_images(output_fb, manager, view);
 
-    background.draw_output(resources.overlay_output_color_only_fb, manager, view);
-    anti_aliasing.draw_output(resources.overlay_output_color_only_fb, manager, view);
-    cursor.draw_output(resources.overlay_output_color_only_fb, manager, view);
+    /* iPad: with the overlays hidden (and not in wireframe shading) nothing draws into the
+     * overlay and line buffers, so their full-screen resolve would composite nothing. */
+    const bool overlay_buffers_empty = state.hide_overlays && !state.is_wireframe_mode &&
+                                       !phase8_off();
+    /* iPad: on the freshly cleared output (nothing drawn before), the fill without blending. */
+    int bg_type;
+    float4 bg_color_override;
+    const bool merge_background = !phase8_off() &&
+                                  background.mergeable(bg_type, bg_color_override) &&
+                                  !regular.cameras.has_background_images() &&
+                                  !infront.cameras.has_background_images() &&
+                                  !regular.empties.has_background_images();
+    UNUSED_VARS(bg_type, bg_color_override);
+    if (merge_background) {
+      background.draw_output_cleared(output_fb, manager, view);
+    }
+    else {
+      background.draw_output(output_fb, manager, view);
+    }
+    if (state.sharit_grid_direct && !state.hide_overlays) {
+      grid.draw_line(output_fb, manager, view);
+    }
+    /* SHARiT sculpt renderer frames: with nothing drawn into the line and overlay buffers (the
+     * grid went straight to the output) their resolve would composite nothing. */
+    if (!overlay_buffers_empty && !(state.sharit_grid_direct && !lines_drawn)) {
+      anti_aliasing.draw_output(output_fb, manager, view);
+    }
+    cursor.draw_output(output_fb, manager, view);
 
-    draw_text(resources.overlay_output_color_only_fb);
+    draw_text(output_fb);
 
     if (state.vignette_enabled) {
-      background.draw_vignette(resources.overlay_output_color_only_fb, manager, view);
+      background.draw_vignette(output_fb, manager, view);
     }
   }
 }

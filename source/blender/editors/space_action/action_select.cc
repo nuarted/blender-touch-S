@@ -2230,4 +2230,21 @@ void ACTION_OT_select_by_type(wmOperatorType *ot)
 
 /** \} */
 
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+namespace ed::sharit {
+/* SHARiT (declared in `ED_sharit_action.hh`), read only: is a key under this place of the main
+ * region, by the pick and the reach of the box select's "tweak" test above
+ * (#actkeys_box_select_invoke). */
+bool action_key_at(bContext *C, const int mval[2])
+{
+  bAnimContext ac;
+  if (ANIM_animdata_get_context(C, &ac) == 0) {
+    return false;
+  }
+  return actkeys_is_key_at_position(&ac, mval[0], mval[1]);
+}
+}  // namespace ed::sharit
+#endif
+
 }  // namespace blender

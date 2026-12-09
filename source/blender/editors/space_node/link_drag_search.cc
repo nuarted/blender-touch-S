@@ -44,6 +44,10 @@
 
 #include "node_intern.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_node.hh"
+#endif
+
 namespace blender {
 
 using nodes::SocketLinkOperation;
@@ -429,6 +433,14 @@ static void link_drag_search_exec_fn(bContext *C, void *arg1, void *arg2)
   /* Ideally it would be possible to tag the node tree in some way so it updates only after the
    * translate operation is finished, but normally moving nodes around doesn't cause updates. */
   BKE_main_ensure_invariants(bmain, node_tree.id);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (editors, 11-30): in a native node editor (Touch) the node stays where the link was
+   * dropped, no hold on the pointer (`ED_sharit_node.hh`). */
+  if (ed::sharit::node_place_added(*C, *new_nodes[0])) {
+    return;
+  }
+#endif
 
   /* Start translation operator with the new node. */
   wmOperatorType *ot = WM_operatortype_find("NODE_OT_translate_attach_remove_on_cancel", true);

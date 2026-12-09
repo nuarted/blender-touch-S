@@ -244,6 +244,21 @@ bool read_remote_listing(const StringRefNull root_dirpath,
                          const RemoteListingWaitForPagesFn wait_fn,
                          const std::optional<Timestamp> ignore_before_timestamp)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: a remote library (Online Essentials) that was never downloaded has no listing yet.
+   * That's not an error to show in the status bar on every launch: there is just nothing to
+   * list. A listing that exists but can't be read still reports. */
+  {
+    char meta_filepath[FILE_MAX];
+    BLI_path_join(meta_filepath,
+                  sizeof(meta_filepath),
+                  root_dirpath.c_str(),
+                  asset_system::REMOTE_LIBRARY_TOP_META_FILE_NAME.c_str());
+    if (!BLI_exists(meta_filepath)) {
+      return false;
+    }
+  }
+#endif
   /* This actually does the work, and returns a ReadingResult. It's implemented as a lambda
    * function, to be able to use early returns on error. */
   auto get_result = [&]() {

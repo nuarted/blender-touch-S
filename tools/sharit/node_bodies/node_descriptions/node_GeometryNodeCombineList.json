@@ -1,0 +1,43 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_combine_list.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeCombineList_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        }
+      ]
+    },
+    {
+      "id": "GeometryNodeCombineList_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [],
+      "children": [
+        {
+          "id": "combine_list_items",
+          "title": "Items",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "operator": "node.combine_list_item_add",
+              "text": "Add Item",
+              "icon": "ADD"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "Items: one row per input (the socket name and a Remove button with that index) generated from the inputs"
+  ]
+}

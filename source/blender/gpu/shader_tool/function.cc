@@ -324,6 +324,30 @@ void SourceProcessor::lower_entry_points(Parser &parser)
           replace_word(srt_var, "gl_FrontFacing");
         }
       }
+      else if (srt_attr == "bary_coord" && is_entry_point) {
+        if (!is_fragment_func) {
+          report_error(attributes[1], "[[bary_coord]] is only supported in fragment functions.");
+        }
+        else if (!is_const || srt_type != "float3") {
+          report_error(type, "[[bary_coord]] must be declared as `const float3`.");
+        }
+        else {
+          create_info_decl += "BUILTINS(BuiltinBits::BARYCENTRIC_COORD)\n";
+          replace_word(srt_var, "gpu_BaryCoord");
+        }
+      }
+      else if (srt_attr == "primitive_id" && is_entry_point) {
+        if (!is_fragment_func) {
+          report_error(attributes[1], "[[primitive_id]] is only supported in fragment functions.");
+        }
+        else if (!is_const || srt_type != "int") {
+          report_error(type, "[[primitive_id]] must be declared as `const int`.");
+        }
+        else {
+          create_info_decl += "BUILTINS(BuiltinBits::PRIMITIVE_ID)\n";
+          replace_word(srt_var, "gl_PrimitiveID");
+        }
+      }
       else if (srt_attr == "global_invocation_id" && is_entry_point) {
         if (!is_compute_func) {
           report_error(attributes[1],

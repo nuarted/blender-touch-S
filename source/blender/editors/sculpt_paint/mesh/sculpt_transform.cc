@@ -20,6 +20,7 @@
 #include "BKE_attribute.hh"
 #include "BKE_brush.hh"
 #include "BKE_context.hh"
+#include "BKE_sharit_damage.hh"
 #include "BKE_kelvinlet.h"
 #include "BKE_layer.hh"
 #include "BKE_mesh.hh"
@@ -572,6 +573,13 @@ void update_modal_transform(bContext *C, Object &ob)
   Sculpt &sd = *(ts.sculpt);
   SculptSession &ss = *ob.runtime->sculpt_session;
   Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);
+  /* SHARiT (F3): the node bounds updates below add what moved to the damage. */
+  bke::sharit_damage::Scope damage_scope(ob);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=-: every vertex is moved in place: the frame still being drawn from the positions first
+   * (#bke::pbvh::direct_draw_wait; the Move tool tore a dense mesh while it moved, 12-07). */
+  bke::pbvh::direct_draw_wait();
+#endif
 
   if ((ts.transform_flag & SCE_XFORM_SCULPT_PIVOT) == 0) {
     vert_random_access_ensure(ob);

@@ -1,0 +1,322 @@
+{
+  "root": "scene",
+  "sections": [
+    {
+      "id": "TEXTURE_PT_context", "hide_header": true, "when": "engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"auto": "texture_user", "when": "not (space.use_pin_id and space.pin_id.id_type == 'TEXTURE')"},
+        {"id_picker": "space.pin_id", "text": "-", "when": "space.use_pin_id and space.pin_id.id_type == 'TEXTURE'"},
+        {"id_picker": "texture_user.texture", "text": "-", "new": "texture.new", "when": "not (space.use_pin_id and space.pin_id.id_type == 'TEXTURE') and texture_user and texture_user.type not in {'VERTEX_WEIGHT_EDIT', 'VERTEX_WEIGHT_MIX', 'VERTEX_WEIGHT_PROXIMITY'} and not texture_user.flow_type and not texture_user.node"},
+        {"id_picker": "texture_user.mask_texture", "text": "-", "new": "texture.new", "when": "not (space.use_pin_id and space.pin_id.id_type == 'TEXTURE') and texture_user.type in {'VERTEX_WEIGHT_EDIT', 'VERTEX_WEIGHT_MIX', 'VERTEX_WEIGHT_PROXIMITY'}"},
+        {"id_picker": "texture_user.noise_texture", "text": "-", "new": "texture.new", "when": "not (space.use_pin_id and space.pin_id.id_type == 'TEXTURE') and texture_user.flow_type"},
+        {"id_picker": "texture_user.default_value", "text": "-", "new": "texture.new", "when": "not (space.use_pin_id and space.pin_id.id_type == 'TEXTURE') and texture_user.node"},
+        {"prop": "texture.type", "text": "Type", "when": "texture and (texture_user or (space.use_pin_id and space.pin_id.id_type == 'TEXTURE'))"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_preview", "title": "Preview", "data": "texture", "when": "texture_user.map_mode and (type != 'NONE' or use_nodes) and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "use_preview_alpha"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_clouds", "title": "Clouds", "data": "texture", "when": "type == 'CLOUDS' and not use_nodes and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "noise_basis", "text": "Noise Basis"},
+        {"separator": true},
+        {"prop": "noise_type", "text": "Type"},
+        {"separator": true},
+        {"prop": "cloud_type"},
+        {"separator": true},
+        {"prop": "noise_scale", "text": "Size"},
+        {"prop": "noise_depth", "text": "Depth"},
+        {"prop": "nabla", "text": "Nabla"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_wood", "title": "Wood", "data": "texture", "when": "type == 'WOOD' and not use_nodes and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "noise_basis", "text": "Noise Basis"},
+        {"separator": true},
+        {"prop": "wood_type"},
+        {"separator": true},
+        {"prop": "noise_basis_2", "text": "Second Basis"},
+        {"prop": "noise_type", "text": "Type", "active": "wood_type in {'RINGNOISE', 'BANDNOISE'}"},
+        {"separator": true},
+        {"prop": "noise_scale", "text": "Size", "active": "wood_type in {'RINGNOISE', 'BANDNOISE'}"},
+        {"prop": "turbulence", "active": "wood_type in {'RINGNOISE', 'BANDNOISE'}"},
+        {"prop": "nabla", "active": "wood_type in {'RINGNOISE', 'BANDNOISE'}"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_marble", "title": "Marble", "data": "texture", "when": "type == 'MARBLE' and not use_nodes and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "noise_basis", "text": "Noise Basis"},
+        {"separator": true},
+        {"prop": "marble_type"},
+        {"separator": true},
+        {"prop": "noise_basis_2", "text": "Second Basis"},
+        {"prop": "noise_type", "text": "Type"},
+        {"separator": true},
+        {"prop": "noise_scale", "text": "Size"},
+        {"prop": "noise_depth", "text": "Depth"},
+        {"prop": "turbulence"},
+        {"prop": "nabla"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_magic", "title": "Magic", "data": "texture", "when": "type == 'MAGIC' and not use_nodes and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "noise_depth", "text": "Depth"},
+        {"prop": "turbulence"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_blend", "title": "Blend", "data": "texture", "when": "type == 'BLEND' and not use_nodes and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "progression"},
+        {"separator": true},
+        {"prop": "use_flip_axis", "text": "Orientation", "active": "progression in {'LINEAR', 'QUADRATIC', 'EASING', 'RADIAL'}"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_stucci", "title": "Stucci", "data": "texture", "when": "type == 'STUCCI' and not use_nodes and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "noise_basis", "text": "Noise Basis"},
+        {"separator": true},
+        {"prop": "stucci_type"},
+        {"separator": true},
+        {"prop": "noise_type", "text": "Type"},
+        {"separator": true},
+        {"prop": "noise_scale", "text": "Size"},
+        {"prop": "turbulence"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_image", "title": "Image", "data": "texture", "when": "type == 'IMAGE' and not use_nodes and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [],
+      "children": [
+        {
+          "id": "TEXTURE_PT_image_settings", "title": "Settings",
+          "rows": [
+            {"id_picker": "image", "text": "-", "new": "image.new", "open": "image.open"},
+            {"operator": "image.save", "text": "Save", "op_context": "edit_image=image", "when": "image and image.is_dirty"},
+            {"operator": "image.reload", "text": "Discard", "op_context": "edit_image=image", "when": "image and image.is_dirty"},
+            {"prop": "image.source", "when": "image", "enabled": "not image.is_dirty"},
+            {"operator": "image.unpack", "text": "Unpack", "icon": "PACKAGE", "op_context": "edit_image=image", "when": "image and not image.source == 'GENERATED' and not (image.packed_file and not image.filepath) and image.packed_file", "enabled": "not image.is_dirty"},
+            {"operator": "image.pack", "text": "Pack", "icon": "UGLYPACKAGE", "op_context": "edit_image=image", "when": "image and not image.source == 'GENERATED' and not (image.packed_file and not image.filepath) and not image.packed_file", "enabled": "not image.is_dirty"},
+            {"prop": "image.filepath", "text": "-", "when": "image and not image.source == 'GENERATED' and not (image.packed_file and not image.filepath)", "enabled": "not image.is_dirty and not image.packed_file"},
+            {"operator": "image.reload", "text": "Reload", "icon": "FILE_REFRESH", "op_context": "edit_image=image", "when": "image and not image.source == 'GENERATED' and not (image.packed_file and not image.filepath)", "enabled": "not image.is_dirty and not image.packed_file"},
+            {"prop": "image.generated_width", "text": "X", "when": "image and image.source == 'GENERATED'", "enabled": "not image.is_dirty"},
+            {"prop": "image.generated_height", "text": "Y", "when": "image and image.source == 'GENERATED'", "enabled": "not image.is_dirty"},
+            {"prop": "image.use_generated_float", "when": "image and image.source == 'GENERATED'", "enabled": "not image.is_dirty"},
+            {"prop": "image.generated_type", "text": "Type", "expand": true, "when": "image and image.source == 'GENERATED'", "enabled": "not image.is_dirty"},
+            {"prop": "image.generated_color", "when": "image and image.source == 'GENERATED' and image.generated_type == 'BLANK'", "enabled": "not image.is_dirty"},
+            {"prop": "image_user.frame_duration", "text": "Frames", "when": "image and image.source in {'MOVIE', 'SEQUENCE'}", "enabled": "not image.is_dirty"},
+            {"prop": "image_user.frame_start", "text": "Start", "when": "image and image.source in {'MOVIE', 'SEQUENCE'}", "enabled": "not image.is_dirty"},
+            {"prop": "image_user.frame_offset", "when": "image and image.source in {'MOVIE', 'SEQUENCE'}", "enabled": "not image.is_dirty"},
+            {"prop": "image_user.use_cyclic", "when": "image and image.source in {'MOVIE', 'SEQUENCE'}", "enabled": "not image.is_dirty"},
+            {"prop": "image_user.use_auto_refresh", "when": "image and image.source in {'MOVIE', 'SEQUENCE'}", "enabled": "not image.is_dirty"},
+            {"prop": "image.use_deinterlace", "text": "Deinterlace", "when": "image and image.source == 'MOVIE'", "enabled": "not image.is_dirty"},
+            {"prop": "image.colorspace_settings.name", "text": "Color Space", "when": "image", "enabled": "not image.is_dirty"},
+            {"prop": "image.alpha_mode", "text": "Alpha", "when": "image and not image.source == 'GENERATED'", "enabled": "not image.is_dirty", "active": "not image.colorspace_settings.is_data"},
+            {"prop": "image.use_half_precision", "when": "image and not image.source == 'GENERATED' and image.is_float", "enabled": "not image.is_dirty"},
+            {"prop": "image.use_view_as_render", "when": "image", "enabled": "not image.is_dirty"},
+            {"prop": "image.seam_margin", "when": "image", "enabled": "not image.is_dirty"}
+          ]
+        },
+        {
+          "id": "TEXTURE_PT_image_alpha", "title": "Alpha", "closed": true, "header_prop": "use_alpha",
+          "rows": [
+            {"prop": "use_calculate_alpha", "text": "Calculate", "active": "image and image.alpha_mode != 'NONE'"},
+            {"prop": "invert_alpha", "text": "Invert", "active": "image and image.alpha_mode != 'NONE'"}
+          ]
+        },
+        {
+          "id": "TEXTURE_PT_image_mapping", "title": "Mapping", "closed": true,
+          "rows": [
+            {"prop": "use_flip_axis", "text": "Flip Axes"},
+            {"separator": true},
+            {"prop": "extension"},
+            {"prop": "repeat_x", "text": "Repeat X", "when": "extension == 'REPEAT'"},
+            {"prop": "repeat_y", "text": "Y", "when": "extension == 'REPEAT'"},
+            {"prop": "use_mirror_x", "text": "X", "heading": "Mirror", "when": "extension == 'REPEAT'", "active": "repeat_x > 1"},
+            {"prop": "use_mirror_y", "text": "Y", "when": "extension == 'REPEAT'", "active": "repeat_y > 1"},
+            {"separator": true, "when": "extension == 'CHECKER'"},
+            {"prop": "checker_distance", "text": "Distance", "when": "extension == 'CHECKER'"},
+            {"prop": "use_checker_even", "text": "Even", "heading": "Tiles", "when": "extension == 'CHECKER'"},
+            {"prop": "use_checker_odd", "text": "Odd", "when": "extension == 'CHECKER'"}
+          ],
+          "children": [
+            {
+              "id": "TEXTURE_PT_image_mapping_crop", "title": "Crop", "closed": true,
+              "rows": [
+                {"prop": "crop_min_x", "text": "Minimum X"},
+                {"prop": "crop_min_y", "text": "Y"},
+                {"prop": "crop_max_x", "text": "Maximum X"},
+                {"prop": "crop_max_y", "text": "Y"}
+              ]
+            }
+          ]
+        },
+        {
+          "id": "TEXTURE_PT_image_sampling", "title": "Sampling", "closed": true,
+          "rows": [
+            {"prop": "use_interpolation"},
+            {"prop": "filter_size", "text": "Size"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_musgrave", "title": "Musgrave", "data": "texture", "when": "type == 'MUSGRAVE' and not use_nodes and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "noise_basis", "text": "Noise Basis"},
+        {"separator": true},
+        {"prop": "musgrave_type"},
+        {"separator": true},
+        {"prop": "noise_scale", "text": "Size"},
+        {"prop": "nabla"},
+        {"separator": true},
+        {"prop": "dimension_max", "text": "Dimension"},
+        {"prop": "lacunarity"},
+        {"prop": "octaves"},
+        {"separator": true},
+        {"prop": "offset", "when": "musgrave_type in {'HETERO_TERRAIN', 'RIDGED_MULTIFRACTAL', 'HYBRID_MULTIFRACTAL'}"},
+        {"prop": "noise_intensity", "text": "Intensity"},
+        {"prop": "gain", "when": "musgrave_type in {'RIDGED_MULTIFRACTAL', 'HYBRID_MULTIFRACTAL'}"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_voronoi", "title": "Voronoi", "data": "texture", "when": "type == 'VORONOI' and not use_nodes and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "distance_metric"},
+        {"prop": "minkovsky_exponent", "text": "Exponent", "active": "distance_metric == 'MINKOVSKY'"},
+        {"separator": true},
+        {"prop": "color_mode"},
+        {"prop": "noise_intensity", "text": "Intensity"},
+        {"separator": true},
+        {"prop": "noise_scale", "text": "Size"},
+        {"prop": "nabla"}
+      ],
+      "children": [
+        {
+          "id": "TEXTURE_PT_voronoi_feature_weights", "title": "Feature Weights",
+          "rows": [
+            {"prop": "weight_1", "text": "First", "slider": true},
+            {"prop": "weight_2", "text": "Second", "slider": true},
+            {"prop": "weight_3", "text": "Third", "slider": true},
+            {"prop": "weight_4", "text": "Fourth", "slider": true}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_distortednoise", "title": "Distorted Noise", "data": "texture", "when": "type == 'DISTORTED_NOISE' and not use_nodes and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "noise_basis", "text": "Noise Basis"},
+        {"separator": true},
+        {"prop": "noise_distortion", "text": "Distortion"},
+        {"separator": true},
+        {"prop": "distortion", "text": "Amount"},
+        {"prop": "noise_scale", "text": "Size"},
+        {"prop": "nabla"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_influence", "title": "Influence", "data": "texture_slot", "closed": true, "when": "engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "time_factor", "text": "General Time", "slider": true, "leading": "use_map_time"},
+        {"prop": "life_factor", "text": "Lifetime", "slider": true, "leading": "use_map_life"},
+        {"prop": "density_factor", "text": "Density", "slider": true, "leading": "use_map_density"},
+        {"prop": "size_factor", "text": "Size", "slider": true, "leading": "use_map_size"},
+        {"separator": true},
+        {"prop": "velocity_factor", "text": "Physics Velocity", "slider": true, "leading": "use_map_velocity"},
+        {"prop": "damp_factor", "text": "Damp", "slider": true, "leading": "use_map_damp"},
+        {"prop": "gravity_factor", "text": "Gravity", "slider": true, "leading": "use_map_gravity"},
+        {"prop": "field_factor", "text": "Force Fields", "slider": true, "leading": "use_map_field"},
+        {"separator": true},
+        {"prop": "length_factor", "text": "Hair Length", "slider": true, "leading": "use_map_length"},
+        {"prop": "clump_factor", "text": "Clump", "slider": true, "leading": "use_map_clump"},
+        {"prop": "twist_factor", "text": "Twist", "slider": true, "leading": "use_map_twist"},
+        {"prop": "kink_amp_factor", "text": "Kink Amplitude", "slider": true, "leading": "use_map_kink_amp"},
+        {"prop": "kink_freq_factor", "text": "Kink Frequency", "slider": true, "leading": "use_map_kink_freq"},
+        {"prop": "rough_factor", "text": "Rough", "slider": true, "leading": "use_map_rough"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_mapping", "title": "Mapping", "data": "texture_slot", "when": "engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "texture_coords", "text": "Coordinates"},
+        {"prop": "uv_layer", "text": "Map", "search": "object.data.uv_layers", "when": "texture_coords == 'UV' and object.type == 'MESH'"},
+        {"prop": "uv_layer", "text": "Map", "when": "texture_coords == 'UV' and object.type != 'MESH'"},
+        {"prop": "object", "text": "Object", "when": "texture_coords == 'OBJECT'"},
+        {"separator": true},
+        {"prop": "offset"},
+        {"prop": "scale"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_colors", "title": "Colors", "data": "texture", "closed": true, "when": "(type != 'NONE' or use_nodes) and engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"prop": "use_clamp", "text": "Clamp"},
+        {"prop": "factor_red", "text": "Multiply R"},
+        {"prop": "factor_green", "text": "G"},
+        {"prop": "factor_blue", "text": "B"},
+        {"separator": true},
+        {"prop": "intensity"},
+        {"prop": "contrast"},
+        {"prop": "saturation"}
+      ],
+      "children": [
+        {
+          "id": "TEXTURE_PT_colors_ramp", "title": "Color Ramp", "closed": true, "header_prop": "use_color_ramp",
+          "rows": [
+            {"ramp": "color_ramp", "when": "use_color_ramp"},
+            {"label": "Enable the Color Ramp first", "when": "not use_color_ramp"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_animation", "title": "Animation", "data": "texture_user", "closed": true, "when": "texture.name",
+      "rows": [
+        {"label": "Object", "when": "id_data.id_type == 'OBJECT'"},
+        {"label": "Particle Settings", "when": "id_data.id_type == 'PARTICLE'"},
+        {"label": "Freestyle Line Style", "when": "id_data.id_type == 'LINESTYLE'"},
+        {"label": "Geometry Node Tree", "when": "id_data.id_type == 'NODETREE'"},
+        {"prop": "id_data.animation_data.action", "text": "Action", "when": "id_data.id_type in {'OBJECT', 'PARTICLE', 'LINESTYLE', 'NODETREE'} and id_data.animation_data"},
+        {"prop": "id_data.animation_data.action_slot", "text": "Slot", "when": "id_data.id_type in {'OBJECT', 'PARTICLE', 'LINESTYLE', 'NODETREE'} and id_data.animation_data and id_data.animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "id_data.id_type in {'OBJECT', 'PARTICLE', 'LINESTYLE', 'NODETREE'} and not id_data.animation_data"},
+        {"label": "Texture"},
+        {"prop": "texture.animation_data.action", "text": "Action", "when": "texture.animation_data"},
+        {"prop": "texture.animation_data.action_slot", "text": "Slot", "when": "texture.animation_data and texture.animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "not texture.animation_data"},
+        {"label": "Shader Node Tree", "when": "texture.node_tree"},
+        {"prop": "texture.node_tree.animation_data.action", "text": "Action", "when": "texture.node_tree and texture.node_tree.animation_data"},
+        {"prop": "texture.node_tree.animation_data.action_slot", "text": "Slot", "when": "texture.node_tree and texture.node_tree.animation_data and texture.node_tree.animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "texture.node_tree and not texture.node_tree.animation_data"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_animation", "title": "Animation", "data": "texture", "closed": true, "when": "not texture_user",
+      "rows": [
+        {"label": "Texture"},
+        {"prop": "animation_data.action", "text": "Action", "when": "animation_data"},
+        {"prop": "animation_data.action_slot", "text": "Slot", "when": "animation_data and animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "not animation_data"},
+        {"label": "Shader Node Tree", "when": "node_tree"},
+        {"prop": "node_tree.animation_data.action", "text": "Action", "when": "node_tree and node_tree.animation_data"},
+        {"prop": "node_tree.animation_data.action_slot", "text": "Slot", "when": "node_tree and node_tree.animation_data and node_tree.animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "node_tree and not node_tree.animation_data"}
+      ]
+    },
+    {
+      "id": "TEXTURE_PT_custom_props", "title": "Custom Properties", "data": "texture", "closed": true, "when": "engine in {'BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'}",
+      "rows": [
+        {"operator": "wm.properties_add", "text": "New", "icon": "ADD", "props": {"data_path": "texture"}},
+        {"auto": "custom"}
+      ]
+    }
+  ]
+}

@@ -13,6 +13,7 @@
 #include "gpu_backend.hh"
 #include "gpu_vertex_format_private.hh"
 
+#include "GPU_sharit_free_check.hh"
 #include "GPU_vertex_buffer.hh"
 
 #include "gpu_context_private.hh" /* TODO: remove. */
@@ -153,6 +154,7 @@ void GPU_vertbuf_clear(VertBuf *verts)
 
 void GPU_vertbuf_discard(VertBuf *verts)
 {
+  GPU_sharit_free_check_freed(verts, "vertex buffer");
   verts->clear();
   verts->reference_remove();
 }
@@ -300,6 +302,36 @@ void GPU_vertbuf_use(VertBuf *verts)
 void GPU_vertbuf_wrap_handle(VertBuf *verts, uint64_t handle)
 {
   verts->wrap_handle(handle);
+}
+
+#ifdef WITH_METAL_BACKEND
+namespace gpu {
+double mtl_wait_for_work_reading_host_memory();
+}
+#endif
+
+double GPU_vertbuf_host_memory_write_wait()
+{
+#ifdef WITH_METAL_BACKEND
+  return gpu::mtl_wait_for_work_reading_host_memory();
+#else
+  return -1.0;
+#endif
+}
+
+bool GPU_vertbuf_wrap_host_memory(VertBuf &verts, const void *data, const uint vertex_len)
+{
+  BLI_assert(verts.format.packed);
+  if (!verts.wrap_host_memory(data, size_t(vertex_len) * verts.format.stride)) {
+    return false;
+  }
+  verts.vertex_len = verts.vertex_alloc = vertex_len;
+  return true;
+}
+
+bool GPU_vertbuf_host_memory_freed(const VertBuf &verts)
+{
+  return verts.host_memory_freed();
 }
 
 void GPU_vertbuf_bind_as_ssbo(VertBuf *verts, int binding)

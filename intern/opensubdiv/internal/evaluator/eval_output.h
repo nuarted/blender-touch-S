@@ -8,8 +8,11 @@
 #define OPENSUBDIV_EVAL_OUTPUT_H_
 
 #include <opensubdiv/osd/cpuPatchTable.h>
+#include <opensubdiv/osd/cpuVertexBuffer.h>
 #include <opensubdiv/osd/mesh.h>
 #include <opensubdiv/osd/types.h>
+
+#include <type_traits>
 
 #include "opensubdiv_evaluator.hh"
 #include "opensubdiv_evaluator_capi.hh"
@@ -43,6 +46,13 @@ class EvalOutputAPI::EvalOutput {
                                      int num_vertices) = 0;
 
   virtual void refine() = 0;
+
+  // The refined source (control point) positions, 3 floats a vertex, when they are in CPU
+  // memory (the CPU evaluator); nullptr otherwise.
+  virtual const float *cpuSourceData(int * /*r_num_vertices*/)
+  {
+    return nullptr;
+  }
 
   // NOTE: P must point to a memory of at least float[3]*num_patch_coords.
   virtual void evalPatches(const PatchCoord *patch_coord,
@@ -500,6 +510,17 @@ class VolatileEvalOutput : public EvalOutputAPI::EvalOutput {
       for (FaceVaryingEval *face_varying_evaluator : face_varying_evaluators_) {
         face_varying_evaluator->refine();
       }
+    }
+  }
+
+  const float *cpuSourceData(int *r_num_vertices) override
+  {
+    if constexpr (std::is_same_v<SRC_VERTEX_BUFFER, OpenSubdiv::Osd::CpuVertexBuffer>) {
+      *r_num_vertices = src_data_->GetNumVertices();
+      return src_data_->BindCpuBuffer();
+    }
+    else {
+      return nullptr;
     }
   }
 

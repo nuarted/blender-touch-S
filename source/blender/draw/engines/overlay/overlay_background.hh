@@ -22,6 +22,8 @@ namespace blender::draw::overlay {
 class Background : Overlay {
  private:
   PassSimple bg_ps_ = {"Background"};
+  /** iPad: the same fill for the freshly cleared output, written without blending. */
+  PassSimple bg_cleared_ps_ = {"Background on cleared output"};
   PassSimple bg_vignette_ps_ = {"Background Vignette"};
 
   gpu::FrameBuffer *framebuffer_ref_ = nullptr;
@@ -29,7 +31,23 @@ class Background : Overlay {
   /* Padded bbox vertices. */
   UniformArrayBuffer<float4, 8> bbox_;
 
+  /** iPad: the fill can be done by the resolve pass (`AntiAliasing::draw_output_bg`). */
+  bool mergeable_ = false;
+  int merge_bg_type_ = 0;
+  float4 merge_color_override_ = float4(0.0f);
+
  public:
+  /**
+   * The fill is a plain solid, gradient or radial background on the cleared output (no clipping
+   * box, no vignette, not a node or image editor): the resolve pass can draw it too.
+   */
+  bool mergeable(int &r_bg_type, float4 &r_color_override) const
+  {
+    r_bg_type = merge_bg_type_;
+    r_color_override = merge_color_override_;
+    return mergeable_;
+  }
+
   void begin_sync(Resources &res, const State &state) final
   {
     DRWState pass_state = DRW_STATE_WRITE_COLOR | DRW_STATE_BLEND_BACKGROUND;
@@ -77,6 +95,29 @@ class Background : Overlay {
           background_type = BG_SOLID;
           break;
       }
+    }
+
+    mergeable_ = pass_state == (DRW_STATE_WRITE_COLOR | DRW_STATE_BLEND_BACKGROUND) &&
+                 ELEM(background_type, BG_SOLID, BG_GRADIENT, BG_RADIAL) &&
+                 !((state.clipping_plane_count != 0) && state.rv3d && state.rv3d->clipbb) &&
+                 !state.vignette_enabled && state.is_space_v3d();
+    merge_bg_type_ = background_type;
+    merge_color_override_ = color_override;
+    if (mergeable_) {
+      /* Blending onto the cleared output gives the fill's color with alpha 0: written directly
+       * instead (no read of the output, no depth read). */
+      bg_cleared_ps_.init();
+      bg_cleared_ps_.framebuffer_set(&framebuffer_ref_);
+      bg_cleared_ps_.state_set(DRW_STATE_WRITE_COLOR);
+      bg_cleared_ps_.shader_set(res.shaders->background_fill_cleared.get());
+      bg_cleared_ps_.bind_ubo(OVERLAY_GLOBALS_SLOT, &res.globals_buf);
+      bg_cleared_ps_.bind_ubo(DRW_CLIPPING_UBO_SLOT, &res.clip_planes_buf);
+      bg_cleared_ps_.bind_texture("color_buffer", &res.color_render_tx);
+      bg_cleared_ps_.bind_texture("depth_buffer", &res.depth_tx);
+      bg_cleared_ps_.push_constant("color_override", color_override);
+      bg_cleared_ps_.push_constant("bg_type", background_type);
+      bg_cleared_ps_.push_constant("vignette_enabled", false);
+      bg_cleared_ps_.draw_procedural(GPU_PRIM_TRIS, 1, 3);
     }
 
     bg_ps_.init();
@@ -130,6 +171,13 @@ class Background : Overlay {
   {
     framebuffer_ref_ = framebuffer;
     manager.submit(bg_ps_, view);
+  }
+
+  /** #draw_output on the freshly cleared output, when #mergeable. */
+  void draw_output_cleared(Framebuffer &framebuffer, Manager &manager, View &view)
+  {
+    framebuffer_ref_ = framebuffer;
+    manager.submit(bg_cleared_ps_, view);
   }
 
   void draw_vignette(Framebuffer &framebuffer, Manager &manager, View &view)

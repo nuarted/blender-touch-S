@@ -24,6 +24,9 @@ set(SRC
   intern/wm_cursors.cc
   intern/wm_dragdrop.cc
   intern/wm_draw.cc
+  intern/wm_sharit_frame.cc
+  intern/wm_sharit_dock_glass.cc
+  intern/wm_sharit_open_document.cc
   intern/wm_event_query.cc
   intern/wm_event_system.cc
   intern/wm_files.cc
@@ -55,6 +58,9 @@ set(SRC
   intern/wm_modifier_wheel.cc
   intern/wm_virtual_keyboard.cc
   intern/wm_window.cc
+  intern/wm_ios_native_ui.cc
+  intern/wm_ios_input_table.cc
+  intern/wm_ios_touch.cc
   intern/wm_window_ime_draw.cc
   gizmo/intern/wm_gizmo.cc
   gizmo/intern/wm_gizmo_group.cc
@@ -68,6 +74,8 @@ set(SRC
   message_bus/intern/wm_message_bus_static.cc
 
   WM_api.hh
+  WM_ios_input_table.hh
+  WM_sharit_frame.hh
   WM_keymap.hh
   WM_message.hh
   WM_toolsystem.hh
@@ -75,6 +83,8 @@ set(SRC
   wm.hh
   wm_cursors.hh
   wm_draw.hh
+  intern/wm_sharit_frame.hh
+  intern/wm_sharit_dock_glass.hh
   wm_event_system.hh
   wm_event_types.hh
   wm_files.hh
@@ -120,6 +130,22 @@ set(LIB
   PRIVATE bf::dependencies::optional::ffmpeg
   PRIVATE bf::dependencies::optional::audaspace
 )
+
+# SHARiT's control-kit gallery as a hidden developer screen (iOS only).
+if(WITH_APPLE_CROSSPLATFORM)
+  list(APPEND SRC
+    intern/wm_sharit_gallery.mm
+  )
+  list(APPEND INC
+    ../../../intern/sharit_kit
+    ../../../intern/sharit_kit/gallery
+  )
+  list(APPEND LIB
+    bf_intern_sharit_kit_gallery
+  )
+  set_source_files_properties(intern/wm_sharit_gallery.mm PROPERTIES COMPILE_FLAGS
+    "-fobjc-arc -Wno-unguarded-availability-new -Wno-unguarded-availability")
+endif()
 
 if(WITH_HEADLESS)
   add_definitions(-DWITH_HEADLESS)

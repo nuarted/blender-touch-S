@@ -1,0 +1,32 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/shader/nodes/node_shader_vertex_color.cc",
+  "sections": [
+    {
+      "id": "ShaderNodeVertexColor_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "layer_name",
+          "text": "-",
+          "icon": "GROUP_VCOL",
+          "search": "object.data.color_attributes",
+          "when": "object and object.type == 'MESH'"
+        },
+        {
+          "prop": "layer_name",
+          "text": "-",
+          "icon": "GROUP_VCOL",
+          "when": "not object or object.type != 'MESH'"
+        },
+        {
+          "label": "No mesh in active object",
+          "icon": "STATUS_ERROR",
+          "when": "not object or object.type != 'MESH'"
+        }
+      ]
+    }
+  ]
+}

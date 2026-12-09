@@ -31,6 +31,13 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "BLI_string.hh"
+
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 inline namespace draw_face_sets_cc {
 
@@ -127,6 +134,7 @@ static void calc_faces(const Depsgraph &depsgraph,
 }
 
 static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
+                                         const Sculpt &sd,
                                          Object &object,
                                          const Brush &brush,
                                          const IndexMask &node_mask)
@@ -139,6 +147,23 @@ static void do_draw_face_sets_brush_mesh(const Depsgraph &depsgraph,
 
   bke::SpanAttributeWriter<int> face_sets = face_set::ensure_face_sets_mesh(
       *id_cast<Mesh *>(object.data));
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: on the GPU when it can take the dab. */
+  if (gpu_sculpt::mesh_face_set_brush(depsgraph,
+                                      sd,
+                                      object,
+                                      brush,
+                                      ss.cache->bstrength,
+                                      ss.cache->paint_face_set,
+                                      face_sets.span,
+                                      node_mask))
+  {
+    pbvh.tag_face_sets_changed(node_mask);
+    face_sets.finish();
+    return;
+  }
+#endif
 
   threading::EnumerableThreadSpecific<MeshLocalData> all_tls;
   MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
@@ -213,6 +238,7 @@ static void calc_grids(const Depsgraph &depsgraph,
 }
 
 static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
+                                          const Sculpt &sd, /* SHARiT: for the GPU path. */
                                           Object &object,
                                           const Brush &brush,
                                           const IndexMask &node_mask)
@@ -227,6 +253,56 @@ static void do_draw_face_sets_brush_grids(const Depsgraph &depsgraph,
 
   threading::EnumerableThreadSpecific<GridLocalData> all_tls;
   MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (brushes): on the GPU when it can take the dab. With `sculpt_verify_` on, the CPU loop
+   * also runs from the same face sets and the two are compared (the CPU's kept). */
+  {
+    const bool verify = bke::pbvh::sculpt_debug_verify();
+    Array<int> before;
+    if (verify) {
+      before = Array<int>(face_sets.span.as_span());
+    }
+    if (gpu_sculpt::grids_face_set_brush(sd,
+                                         object,
+                                         brush,
+                                         ss.cache->bstrength,
+                                         ss.cache->paint_face_set,
+                                         face_sets.span,
+                                         node_mask))
+    {
+      if (verify) {
+        const Array<int> gpu_sets(face_sets.span.as_span());
+        MutableSpan<int>(face_sets.span).copy_from(before);
+        node_mask.foreach_index(
+            [&](const int i) {
+              GridLocalData &tls = all_tls.local();
+              calc_grids(depsgraph,
+                         object,
+                         brush,
+                         ss.cache->bstrength,
+                         ss.cache->paint_face_set,
+                         nodes[i],
+                         tls,
+                         face_sets.span);
+            },
+            exec_mode::grain_size(1));
+        int64_t differ = 0;
+        for (const int64_t f : gpu_sets.index_range()) {
+          differ += gpu_sets[f] != face_sets.span[f];
+        }
+        char line[128];
+        SNPRINTF(line,
+                 "face set brush gpu vs cpu: %lld of %lld faces differ",
+                 (long long)differ,
+                 (long long)gpu_sets.size());
+        bke::pbvh::sculpt_debug_log(line);
+      }
+      pbvh.tag_face_sets_changed(node_mask);
+      face_sets.finish();
+      return;
+    }
+  }
+#endif
   node_mask.foreach_index(
       [&](const int i) {
         GridLocalData &tls = all_tls.local();
@@ -354,10 +430,10 @@ void do_draw_face_sets_brush(const Depsgraph &depsgraph,
 
   switch (bke::object::pbvh_get(object)->type()) {
     case bke::pbvh::Type::Mesh:
-      do_draw_face_sets_brush_mesh(depsgraph, object, brush, node_mask);
+      do_draw_face_sets_brush_mesh(depsgraph, sd, object, brush, node_mask);
       break;
     case bke::pbvh::Type::Grids:
-      do_draw_face_sets_brush_grids(depsgraph, object, brush, node_mask);
+      do_draw_face_sets_brush_grids(depsgraph, sd, object, brush, node_mask);
       break;
     case bke::pbvh::Type::BMesh:
       do_draw_face_sets_brush_bmesh(depsgraph, object, brush, node_mask);

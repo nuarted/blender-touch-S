@@ -34,6 +34,12 @@ struct wmKeyConfig;
 struct wmOperator;
 
 void ED_paint_cursor_start(Paint *paint, bool (*poll)(bContext *C));
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT's native canvas: draws the brush's texture, mask and stencil overlays (what the paint
+ * cursor draws under its ring) for a pointer at \a region_px, with the GPU matrix in region
+ * pixels. Returns whether an overlay was drawn. */
+bool ED_paint_draw_alpha_overlay_region(bContext *C, const float region_px[2]);
+#endif
 
 /* `paint_ops.cc` */
 

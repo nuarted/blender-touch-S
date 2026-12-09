@@ -919,6 +919,12 @@ DEF_ICON(USER)
 /* OTHER */
 DEF_ICON(EXPERIMENTAL)
 DEF_ICON(MEMORY)
+/* -=S=-: the S mark in its own orange, untinted by the theme (the last SVG icon: only the vector
+ * icons after it are renumbered, and they are never saved). */
+DEF_ICON_COLOR(SHARIT_MARK)
+/* -=S=- (editors, 12-06): Touch's Tools button, the user's toolbox; tinted (white folded, blue
+ * open). After the S mark for the same reason. */
+DEF_ICON(SHARIT_TOOLBOX)
 
 /* The items above are initiated sequentially while the ones that
  * follow are initiated individually. Therefore this item marks

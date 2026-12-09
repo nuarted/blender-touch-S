@@ -29,6 +29,11 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 
 inline namespace pinch_cc {
@@ -38,6 +43,8 @@ struct LocalData {
   Vector<float> factors;
   Vector<float> distances;
   Vector<float3> translations;
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts). */
+  Vector<int> node_verts;
 };
 
 BLI_NOINLINE static void calc_translations(const Span<float3> positions,
@@ -115,9 +122,21 @@ static void calc_grids(const Depsgraph &depsgraph,
   SubdivCCG &subdiv_ccg = *ss.subdiv_ccg;
 
   const Span<int> grids = node.grids();
-  const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+  /* Only the vertices the dab can reach (#sparse_grid_verts), when nothing needs the whole
+   * node: those out of reach get nothing. */
+  const bool sparse = sparse_grid_verts(ss, brush, node, tls.node_verts);
+  const MutableSpan<float3> positions = sparse ? gather_grids_positions_sparse(
+                                                    subdiv_ccg, grids, tls.node_verts, tls.positions) :
+                                                gather_grids_positions(subdiv_ccg, grids, tls.positions);
 
-  calc_factors_common_grids(depsgraph, brush, object, positions, node, tls.factors, tls.distances);
+  if (sparse) {
+    calc_factors_common_grids_sparse(
+        brush, object, positions, grids, tls.node_verts, tls.factors, tls.distances);
+  }
+  else {
+    calc_factors_common_grids(
+        depsgraph, brush, object, positions, node, tls.factors, tls.distances);
+  }
 
   scale_factors(tls.factors, strength);
 
@@ -131,7 +150,12 @@ static void calc_grids(const Depsgraph &depsgraph,
   scale_translations(translations, tls.factors);
 
   clip_and_lock_translations(sd, ss, positions, translations);
-  apply_translations(translations, grids, subdiv_ccg);
+  if (sparse) {
+    apply_translations_sparse(translations, grids, tls.node_verts, subdiv_ccg);
+  }
+  else {
+    apply_translations(translations, grids, subdiv_ccg);
+  }
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,
@@ -206,6 +230,21 @@ void do_pinch_brush(const Depsgraph &depsgraph,
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
     case bke::pbvh::Type::Mesh: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab (not the tube shape's projection). */
+      if (eBrushFalloffShape(brush.falloff_shape) != PAINT_FALLOFF_SHAPE_TUBE &&
+          gpu_sculpt::mesh_pinch_brush(depsgraph,
+                                       sd,
+                                       object,
+                                       brush,
+                                       stroke_xz[0],
+                                       stroke_xz[1],
+                                       ss.cache->bstrength,
+                                       node_mask))
+      {
+        break;
+      }
+#endif
       const Mesh &mesh = *id_cast<Mesh *>(object.data);
       const MeshAttributeData attribute_data(mesh);
       const PositionDeformData position_data(depsgraph, object);
@@ -229,6 +268,14 @@ void do_pinch_brush(const Depsgraph &depsgraph,
       break;
     }
     case bke::pbvh::Type::Grids: {
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::grids_pinch_brush(
+              sd, object, brush, stroke_xz[0], stroke_xz[1], node_mask))
+      {
+        break;
+      }
+#endif
       SubdivCCG &subdiv_ccg = *object.runtime->sculpt_session->subdiv_ccg;
       MutableSpan<float3> positions = subdiv_ccg.positions;
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();

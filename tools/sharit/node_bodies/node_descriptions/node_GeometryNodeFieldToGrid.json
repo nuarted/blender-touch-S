@@ -1,0 +1,48 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_field_to_grid.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeFieldToGrid_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        }
+      ]
+    },
+    {
+      "id": "GeometryNodeFieldToGrid_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [],
+      "children": [
+        {
+          "id": "field_to_grid_items",
+          "title": "Fields",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "list": "grid_items",
+              "text": "-",
+              "active": "active_index",
+              "add": "node.field_to_grid_item_add",
+              "remove": "node.field_to_grid_item_remove",
+              "move": "node.field_to_grid_item_move",
+              "move_prop": "direction"
+            },
+            {
+              "prop": "active_item.data_type",
+              "when": "active_item"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

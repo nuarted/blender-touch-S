@@ -31,6 +31,9 @@ struct wmOperatorType;
 /* `view3d_header.cc` */
 
 void VIEW3D_OT_toggle_matcap_flip(wmOperatorType *ot);
+#ifdef WITH_APPLE_CROSSPLATFORM
+void VIEW3D_OT_sharit_depth_check(wmOperatorType *ot); /* SHARiT: view3d_sharit_depth.cc. */
+#endif
 
 /* `view3d_context.cc` */
 

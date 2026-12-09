@@ -1,0 +1,25 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_curve_sample.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeSampleCurve_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        },
+        {
+          "prop": "mode",
+          "expand": true
+        },
+        {
+          "prop": "use_all_curves"
+        }
+      ]
+    }
+  ]
+}

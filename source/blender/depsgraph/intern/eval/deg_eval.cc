@@ -19,6 +19,7 @@
 #include "BLI_time.hh"
 
 #include "BKE_global.hh"
+#include "BKE_paint_bvh.hh"
 
 #include "DNA_modifier_types.h"
 #include "DNA_object_types.h"
@@ -423,6 +424,10 @@ void deg_evaluate_on_refresh(Depsgraph *graph)
   if (graph->entry_tags.is_empty()) {
     return;
   }
+
+  /* SHARiT: queued GPU sculpt dabs still writing grid positions finish first (evaluation may read
+   * them, a multires object's mesh for one). */
+  bke::pbvh::gpu_work_wait();
 
   /* The update counts can be used to check if the Depsgraph was changed since the last time it was
    * cached by comparing its current update count with the one stored at the moment the Depsgraph

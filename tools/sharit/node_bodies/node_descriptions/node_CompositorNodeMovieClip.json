@@ -1,0 +1,34 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/composite/nodes/node_composite_movie_clip.cc",
+  "sections": [
+    {
+      "id": "CompositorNodeMovieClip_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "clip",
+          "text": "-"
+        }
+      ]
+    },
+    {
+      "id": "CompositorNodeMovieClip_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "id_picker": "clip",
+          "text": "-"
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "movie clip settings (uiTemplateMovieClip) in Properties",
+    "clip template_ID has Open only (clip.open), no New"
+  ]
+}

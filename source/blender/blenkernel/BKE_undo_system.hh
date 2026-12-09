@@ -98,6 +98,17 @@ struct UndoStack {
    * within which all but the last undo-step is marked for skipping.
    */
   int group_level;
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /**
+   * SHARiT (development): until this time (#BLI_time_now_seconds; 0: never)
+   * #BKE_undosys_stack_limit_steps_and_memory frees nothing, so a device test's undo steps can't
+   * push the user's oldest steps out before the test drops its own again
+   * (`ED_OT_sharit_undo_bracket`, which renews it while the test runs). A time, not a flag: a
+   * test that stops without closing its bracket can't leave the limits off for good.
+   */
+  double sharit_limits_held_until;
+#endif
 };
 
 struct UndoStep {

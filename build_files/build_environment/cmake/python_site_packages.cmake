@@ -32,6 +32,8 @@ ExternalProject_Add(external_python_site_packages
   PREFIX ${BUILD_DIR}/site_packages
 
   # We do not build numpy, cython, or zstandard here as the pip builds are not reproducible.
+  #
+  # XXX: It installs tothe host Python, not to the iOS one.
   INSTALL_COMMAND
     ${CMAKE_COMMAND} -E env
       PIP_CONSTRAINT=${PIP_CONSTRAINT_FILE}

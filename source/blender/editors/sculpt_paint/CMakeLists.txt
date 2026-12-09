@@ -28,6 +28,7 @@ set(SRC
   paint_sample_color.cc
   paint_stroke.cc
   paint_utils.cc
+  sharit_sculpt_actions.cc
   palette.cc
   sculpt_uv.cc
 
@@ -230,6 +231,29 @@ endif()
 # so we don't run into TBB errors when compiling with lib.
 if(WITH_TBB AND MSVC_CLANG)
   string(APPEND CMAKE_CXX_FLAGS " /D_LIBCPP_VERSION")
+endif()
+
+if(WITH_APPLE_CROSSPLATFORM)
+  # SHARiT: sculpting on the GPU (Metal compute).
+  list(APPEND SRC
+    mesh/sculpt_gpu.mm
+    mesh/sculpt_gpu.hh
+    mesh/sculpt_gpu_mesh.mm
+    mesh/sculpt_gpu_mesh.hh
+    mesh/sculpt_gpu_pose.cc
+    mesh/sculpt_gpu_pose.hh
+    mesh/sculpt_gpu_texture.cc
+    mesh/sculpt_gpu_texture.hh
+    mesh/sculpt_gpu_texture_msl.hh
+    mesh/sculpt_filter_mask_sharit.cc
+    mesh/sculpt_filter_mask_sharit.hh
+    mesh/sculpt_filter_mesh_sharit.cc
+    mesh/sculpt_filter_mesh_sharit.hh
+    mesh/sculpt_undo_bounds.cc
+    mesh/sculpt_undo_bounds.hh
+  )
+  set_source_files_properties(mesh/sculpt_gpu.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  set_source_files_properties(mesh/sculpt_gpu_mesh.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
 
 blender_add_lib(bf_editor_sculpt_paint "${SRC}" "${INC}" "${INC_SYS}" "${LIB}")

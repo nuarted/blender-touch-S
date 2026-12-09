@@ -1,0 +1,72 @@
+{
+ "source/blender/editors/sharit/console/sharit_console_canvas.mm": {
+  "context": 6,
+  "operator": 2,
+  "write": 4
+ },
+ "source/blender/editors/sharit/file_browser/sharit_file_browser.mm": {
+  "context": 6,
+  "operator": 5,
+  "write": 8
+ },
+ "source/blender/editors/sharit/file_browser/sharit_file_tools.mm": {
+  "context": 6,
+  "operator": 1,
+  "write": 2
+ },
+ "source/blender/editors/sharit/info/sharit_info_canvas.mm": {
+  "context": 6,
+  "operator": 1,
+  "write": 3
+ },
+ "source/blender/editors/sharit/node/sharit_node_canvas.mm": {
+  "undo": 1
+ },
+ "source/blender/editors/sharit/sequencer/sharit_seq_canvas.mm": {
+  "operator": 1,
+  "write": 1
+ },
+ "source/blender/editors/sharit/sequencer/sharit_seq_channels.mm": {
+  "context": 6,
+  "undo": 1,
+  "write": 2
+ },
+ "source/blender/editors/sharit/sequencer/sharit_seq_strips.cc": {
+  "operator": 1,
+  "write": 6
+ },
+ "source/blender/editors/sharit/sequencer/sharit_seq_tools.mm": {
+  "context": 6
+ },
+ "source/blender/editors/sharit/sharit_action_editor.mm": {
+  "operator": 1,
+  "write": 2
+ },
+ "source/blender/editors/sharit/sharit_clip_editor.mm": {
+  "operator": 1,
+  "undo": 1,
+  "write": 3
+ },
+ "source/blender/editors/sharit/sharit_image_editor.mm": {
+  "operator": 1,
+  "write": 2
+ },
+ "source/blender/editors/sharit/sharit_welcome.mm": {
+  "context": 6,
+  "operator": 1,
+  "write": 4
+ },
+ "source/blender/editors/sharit/spreadsheet/sharit_spreadsheet_canvas.mm": {
+  "context": 6
+ },
+ "source/blender/editors/sharit/text/sharit_text_canvas.mm": {
+  "context": 12
+ },
+ "source/blender/editors/sharit/text/sharit_text_model.cc": {
+  "operator": 2,
+  "undo": 2
+ },
+ "source/blender/windowmanager/intern/wm_sharit_frame.cc": {
+  "context": 10
+ }
+}

@@ -451,6 +451,16 @@ void BLF_size(int fontid, float size)
   }
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+void BLF_color_get(int fontid, uchar r_rgba[4])
+{
+  const FontBLF *font = blf_get(fontid);
+  for (int i = 0; i < 4; i++) {
+    r_rgba[i] = font ? font->color[i] : 255;
+  }
+}
+#endif
+
 void BLF_color4ubv(int fontid, const uchar rgba[4])
 {
   FontBLF *font = blf_get(fontid);

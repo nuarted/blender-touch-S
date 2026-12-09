@@ -1,0 +1,22 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/function/nodes/node_fn_align_rotation_to_vector.cc",
+  "sections": [
+    {
+      "id": "FunctionNodeAlignRotationToVector_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "axis",
+          "expand": true
+        },
+        {
+          "prop": "pivot_axis",
+          "text": "Pivot"
+        }
+      ]
+    }
+  ]
+}

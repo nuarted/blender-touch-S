@@ -1,0 +1,17 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (TEX_NODE_CURVE_RGB)",
+  "sections": [
+    {
+      "id": "TextureNodeCurveRGB_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "curve": "mapping"
+        }
+      ]
+    }
+  ]
+}

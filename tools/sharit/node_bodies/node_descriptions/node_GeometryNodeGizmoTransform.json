@@ -1,0 +1,50 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_gizmo_transform.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeGizmoTransform_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "use_translation_x",
+          "text": "X"
+        },
+        {
+          "prop": "use_translation_y",
+          "text": "Y"
+        },
+        {
+          "prop": "use_translation_z",
+          "text": "Z"
+        },
+        {
+          "prop": "use_rotation_x",
+          "text": "X"
+        },
+        {
+          "prop": "use_rotation_y",
+          "text": "Y"
+        },
+        {
+          "prop": "use_rotation_z",
+          "text": "Z"
+        },
+        {
+          "prop": "use_scale_x",
+          "text": "X"
+        },
+        {
+          "prop": "use_scale_y",
+          "text": "Y"
+        },
+        {
+          "prop": "use_scale_z",
+          "text": "Z"
+        }
+      ]
+    }
+  ]
+}

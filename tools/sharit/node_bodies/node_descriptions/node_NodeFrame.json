@@ -1,0 +1,25 @@
+{
+  "root": "node",
+  "source": "source/blender/editors/space_node/drawnode.cc (NODE_FRAME, node_buts_frame_ex)",
+  "sections": [
+    {
+      "id": "NodeFrame_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "label_size",
+          "text": "Label Size"
+        },
+        {
+          "prop": "shrink",
+          "text": "Shrink"
+        },
+        {
+          "id_picker": "text"
+        }
+      ]
+    }
+  ]
+}

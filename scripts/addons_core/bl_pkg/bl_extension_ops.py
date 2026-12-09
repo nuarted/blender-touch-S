@@ -1825,13 +1825,25 @@ class _ExtCmdMixIn:
         # the title should still be set.
         repo_status_text.title = cmd_batch.title
 
-        result = CommandHandle.op_exec_from_iter(self, context, cmd_batch, is_modal)
+        try:
+            result = CommandHandle.op_exec_from_iter(self, context, cmd_batch, is_modal)
+        except BaseException:
+            # -=S=-: a command that raised still finishes, so the repository's lock it took is
+            # released (left held, every later install, update or removal in the repository
+            # failed with "lock exists ... held by this session" until Force Unlock).
+            self.exec_command_finish(True)
+            raise
         if (canceled := operator_finished_result(result)) is not None:
             self.exec_command_finish(canceled)
         return result
 
     def modal(self, context, event):
-        result = self._runtime_handle.op_modal_impl(self, context, event)
+        try:
+            result = self._runtime_handle.op_modal_impl(self, context, event)
+        except BaseException:
+            # -=S=-: as in `execute`.
+            self.exec_command_finish(True)
+            raise
         if (canceled := operator_finished_result(result)) is not None:
             wm_wait_cursor(True)
             self.exec_command_finish(canceled)

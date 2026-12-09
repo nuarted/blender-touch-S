@@ -82,6 +82,9 @@
 #include "WM_types.hh"
 
 #include "wm.hh"
+#if (WITH_APPLE_CROSSPLATFORM)
+#  include "ED_sharit_frame.hh"
+#endif
 #include "wm_event_system.hh"
 #include "wm_event_types.hh"
 #include "wm_modifier_wheel.hh"
@@ -2894,6 +2897,14 @@ static eHandlerActionFlag wm_handler_fileselect_do(bContext *C,
 
   switch (val) {
     case EVT_FILESELECT_FULL_OPEN: {
+#if (WITH_APPLE_CROSSPLATFORM)
+      /* SHARiT, Touch: the system's document picker in place of the File Browser. Its answer
+       * comes back as #EVT_FILESELECT_EXEC or #EVT_FILESELECT_CANCEL for this operator. */
+      if (ed::sharit::fileselect_native(C, handler->op)) {
+        action = WM_HANDLER_BREAK;
+        break;
+      }
+#endif
       /* Maximized file browser does not work for file browsing from popups, as switching the
        * screen closes it. */
       const int display_type = handler->is_fileselect_keep_popup ? USER_TEMP_SPACE_DISPLAY_WINDOW :
@@ -2943,7 +2954,18 @@ static eHandlerActionFlag wm_handler_fileselect_do(bContext *C,
         ScrArea *ctx_area = CTX_wm_area(C);
 
         wmWindow *temp_win = nullptr;
+#if (WITH_APPLE_CROSSPLATFORM)
+        /* SHARiT: a selector shown natively (the system's document picker) opened no File
+         * Browser: nothing of this step applies, neither a temporary window's nor the context
+         * area's. */
+        const bool native_selector = ed::sharit::fileselect_native_take(handler->op);
+#endif
         for (wmWindow &win : wm->windows) {
+#if (WITH_APPLE_CROSSPLATFORM)
+          if (native_selector) {
+            break;
+          }
+#endif
           bScreen *screen = WM_window_get_active_screen(&win);
           ScrArea *file_area = screen->areabase.first();
 
@@ -2989,7 +3011,11 @@ static eHandlerActionFlag wm_handler_fileselect_do(bContext *C,
           break;
         }
 
+#if (WITH_APPLE_CROSSPLATFORM)
+        if (!temp_win && !native_selector && ctx_area && ctx_area->full) {
+#else
         if (!temp_win && ctx_area->full) {
+#endif
           ED_fileselect_params_to_userdef(ctx_area->spacedata.first_as<SpaceFile>());
           ED_screen_full_prevspace(C, ctx_area);
         }
@@ -3909,6 +3935,11 @@ static ScrArea *area_event_inside(bContext *C, const int xy[2])
 
   if (screen) {
     ED_screen_areas_iter (win, screen, area) {
+#if (WITH_APPLE_CROSSPLATFORM)
+      if (ed::sharit::frame_area_covered(area, xy)) {
+        continue; /* SHARiT Classic Touch: under the floating dock. */
+      }
+#endif
       if (BLI_rcti_isect_pt_v(&area->totrct, xy)) {
         return area;
       }
@@ -4450,6 +4481,13 @@ void wm_event_do_handlers(bContext *C)
             ED_area_azones_update(area, event->xy);
           }
 
+#if (WITH_APPLE_CROSSPLATFORM)
+          /* SHARiT Classic Touch: the dock floats over the 3D view; an event over the dock is the
+           * dock's alone. */
+          if (!wm_event_always_pass(event) && ed::sharit::frame_area_covered(area, event->xy)) {
+            continue;
+          }
+#endif
           if (wm_event_inside_rect(event, &area->totrct)) {
             CTX_wm_area_set(C, area);
 
@@ -4509,6 +4547,15 @@ void wm_event_do_handlers(bContext *C)
         }
       }
 
+#if (WITH_APPLE_CROSSPLATFORM)
+      /* SHARiT: Esc nothing used in a temporary window (Preferences, shown as a panel) closes
+       * it, as its Done button does; text editing and popups in it still take Esc first. */
+      if (event->type == EVT_ESCKEY && event->val == KM_PRESS && wm_action_not_handled(action) &&
+          WM_window_is_temp_screen(&win))
+      {
+        WM_ios_window_close_soon(&win);
+      }
+#endif
       /* If press was handled, we don't want to do click. This way
        * press in tool key-map can override click in editor key-map. */
       if (ISMOUSE_BUTTON(event->type) && event->val == KM_PRESS && !wm_action_not_handled(action))
@@ -5050,7 +5097,22 @@ static void wm_event_get_keymap_from_toolsystem_ex(wmWindowManager *wm,
   }
 
   if (is_gizmo_visible && !is_gizmo_highlight) {
-    if (keymap_id_list_len == 2) {
+    /* -=S=- (editors, 12-07, the user: "if I'm in extrude tool and in tweak mode, I could
+     * basically just click on a face and just move and it's extruding it ... If I have a regular
+     * translate tool, then I want that to work like it's working now"): Edit Mode's Extrude tools
+     * with Tweak as their drag keep their own key-map first. Their own key-map has only the drag
+     * (`mesh.extrude_context_move` and its siblings, `km_3d_view_tool_edit_mesh_extrude_*`), so
+     * the press still goes to Tweak's select (the element under the pointer, as a tweak selects
+     * it) and the drag that follows extrudes it, as one operator and one undo step, instead of
+     * Tweak's translate. Any other drag action (Select Box ...) and any other tool: as Blender. */
+    const bToolRef *tool = area->runtime.tool;
+    const bool extrude_tweak = tool && STREQ(tool->idname_fallback, "builtin.select") &&
+                               STR_ELEM(tool->idname,
+                                        "builtin.extrude_region",
+                                        "builtin.extrude_manifold",
+                                        "builtin.extrude_along_normals",
+                                        "builtin.extrude_individual");
+    if (keymap_id_list_len == 2 && !extrude_tweak) {
       std::swap(keymap_id_list[0], keymap_id_list[1]);
     }
   }
@@ -5643,6 +5705,15 @@ static wmEventType wm_event_type_from_ghost_key(GHOST_TKey key)
     case GHOST_kKeyUnknown:
       return EVT_UNKNOWNKEY;
 
+#if (WITH_APPLE_CROSSPLATFORM)
+      /* IOS_FIXME - Event to get multi text edit events from iOS into Blender */
+    case GHOST_kKeyTextEdit:
+      return EVT_TEXTEDIT;
+
+#else
+    case GHOST_kKeyF24:
+#endif
+
 #if defined(__GNUC__) || defined(__clang__)
       /* Ensure all members of this enum are handled, otherwise generate a compiler warning.
        * Note that these members have been handled, these ranges are to satisfy the compiler. */
@@ -5815,6 +5886,10 @@ void wm_tablet_data_from_ghost(const GHOST_TabletData *tablet_data, wmTabletData
     *wmtab = wm_event_tablet_data_default();
     // printf("%s: not using tablet\n", __func__);
   }
+#if (WITH_APPLE_CROSSPLATFORM)
+  wmtab->ios_touch = tablet_data ? tablet_data->IOSTouch : 0;
+  WM_ios_touch_note_event(wmtab->ios_touch);
+#endif
 }
 
 #ifdef WITH_INPUT_NDOF
@@ -6255,6 +6330,20 @@ void wm_event_add_ghostevent(wmWindowManager *wm,
         event.flag |= WM_EVENT_SCROLL_INVERT;
       }
 
+      /* Distinguish between single finger and multi-finger events for iOS.*/
+      if (pd->numFingers == 2) {
+        event.flag |= WM_EVENT_MULTITOUCH_TWO_FINGERS;
+      }
+      else if (pd->numFingers == 3) {
+        event.flag |= WM_EVENT_MULTITOUCH_THREE_FINGERS;
+      }
+#if (WITH_APPLE_CROSSPLATFORM)
+      /* SHARiT: this one event is read with Alt held (two fingers while a transform runs: its
+       * navigation, `WM_ios_input_action`); the window's held modifiers stay as they are. */
+      if (pd->holdAlt) {
+        event.modifier = wmEventModifierFlag(uint8_t(event.modifier) | KM_ALT);
+      }
+#endif
 #if !defined(WIN32) && !defined(__APPLE__)
       /* Ensure "auto" is used when supported. */
       char trackpad_scroll_direction = U.trackpad_scroll_direction;
@@ -6275,6 +6364,45 @@ void wm_event_add_ghostevent(wmWindowManager *wm,
       wm_event_add_trackpad(win, &event, delta[0], delta[1]);
       break;
     }
+    /* Multi-touch. */
+    case GHOST_kEventTouch: {
+      const GHOST_TEventTouchData *td = static_cast<const GHOST_TEventTouchData *>(customdata);
+      switch (td->subtype) {
+        case GHOST_kTouchEventEdgeSwipeInLeft:
+          event.type = TOUCH_EDGE_SWIPE_IN_LEFT;
+          event.val = KM_PRESS;
+          wm_event_add_intern(win, &event);
+          break;
+        case GHOST_kTouchEventEdgeSwipeInRight:
+          event.type = TOUCH_EDGE_SWIPE_IN_RIGHT;
+          event.val = KM_PRESS;
+          wm_event_add_intern(win, &event);
+          break;
+        case GHOST_kTouchEventDoubleTap:
+          event.type = TOUCH_DOUBLE_TAP;
+          event.val = KM_PRESS;
+          wm_event_add_intern(win, &event);
+          break;
+        default:
+          break;
+      }
+      break;
+    }
+    case GHOST_kEventTwoFingerTap:
+      event.type = TOUCH_TWO_FINGER_TAP;
+      event.val = KM_PRESS;
+      wm_event_add_intern(win, &event);
+      break;
+    case GHOST_kEventThreeFingerTap:
+      event.type = TOUCH_THREE_FINGER_TAP;
+      event.val = KM_PRESS;
+      wm_event_add_intern(win, &event);
+      break;
+    case GHOST_kEventFourFingerTap:
+      event.type = TOUCH_FOUR_FINGER_TAP;
+      event.val = KM_PRESS;
+      wm_event_add_intern(win, &event);
+      break;
     /* Mouse button. */
     case GHOST_kEventButtonDown:
     case GHOST_kEventButtonUp: {
@@ -6289,6 +6417,9 @@ void wm_event_add_ghostevent(wmWindowManager *wm,
 
       /* Get tablet data. */
       wm_tablet_data_from_ghost(&bd->tablet, &event.tablet);
+#if (WITH_APPLE_CROSSPLATFORM)
+      WM_ios_touch_note_button(event.tablet.ios_touch, event.val == KM_PRESS);
+#endif
 
 #ifdef __ANDROID__
       /* A finger cannot hit the few pixels that resize an editor, so a press that lands close to a

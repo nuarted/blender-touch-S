@@ -13,13 +13,25 @@
 
 #include "mtl_context.hh"
 
-#include <Cocoa/Cocoa.h>
 #include <Metal/Metal.h>
-#include <QuartzCore/QuartzCore.h>
+
+#include <atomic>
 
 namespace blender::gpu {
 
 MTLVertexFormat gpu_vertex_format_to_metal(VertAttrType vert_format);
+
+/**
+ * Waits until every command buffer committed so far has completed (callable from any thread).
+ * Returns the milliseconds waited, or -1 if nothing was in flight.
+ */
+double mtl_wait_for_committed_work();
+/**
+ * -=S=-: the same, only while some buffer wraps host memory (#MTLVertBuf::wrap_host_memory): for
+ * a caller about to write that memory in place, so no frame still being drawn reads a mix of the
+ * old and the new (-1: nothing wrapped, or nothing in flight).
+ */
+double mtl_wait_for_work_reading_host_memory();
 MTLVertexFormat gpu_type_to_metal_vertex_format(shader::Type type);
 
 class MTLVertBuf : public VertBuf {
@@ -47,6 +59,15 @@ class MTLVertBuf : public VertBuf {
   bool contents_in_flight_ = false;
   /* SSBO wrapper for bind_as_ssbo support. */
   MTLStorageBuf *ssbo_wrapper_ = nullptr;
+  /**
+   * #wrap_host_memory: `vbo_` is a no-copy buffer around the pages holding host memory owned
+   * elsewhere, and the data starts `vbo_offset_` bytes into it. Bound as vertex buffer of a batch
+   * or as SSBO (#MTLStorageBuf::get_metal_buffer_offset); not as texture or copy source.
+   */
+  bool is_host_wrapper_ = false;
+  uint64_t vbo_offset_ = 0;
+  /** The wrapped host memory was freed (the GPU was waited for first): wrap again before use. */
+  std::atomic<bool> host_freed_ = false;
 
   /* Fetch Metal buffer and offset into allocation if necessary.
    * Access limited to friend classes. */
@@ -73,6 +94,16 @@ class MTLVertBuf : public VertBuf {
   void read(void *data) const override;
 
   void wrap_handle(uint64_t handle) override;
+  bool wrap_host_memory(const void *data, size_t size) override;
+  bool host_memory_freed() const override
+  {
+    return host_freed_.load(std::memory_order_relaxed);
+  }
+  /** Called (any thread) when the wrapped memory is about to be freed. */
+  void flag_host_memory_freed()
+  {
+    host_freed_.store(true, std::memory_order_relaxed);
+  }
 
  protected:
   void acquire_data() override;

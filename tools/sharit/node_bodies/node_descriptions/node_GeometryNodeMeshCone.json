@@ -1,0 +1,17 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_mesh_primitive_cone.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeMeshCone_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "fill_type"
+        }
+      ]
+    }
+  ]
+}

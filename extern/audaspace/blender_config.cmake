@@ -39,6 +39,16 @@ set(LIBPULSE_FOUND ${WITH_PULSEAUDIO})
 set(PYTHONLIBS_FOUND TRUE)
 set(NUMPY_FOUND ${WITH_PYTHON_NUMPY})
 set(NUMPY_INCLUDE_DIRS ${PYTHON_NUMPY_INCLUDE_DIRS})
+# -=S=-: the iOS library pack's NumPy has its generated headers (_numpyconfig.h,
+# __multiarray_api.h) in numpy/_core rather than numpy/_core/include/numpy; numpy's own headers
+# include them with quotes, so that folder on the include path finds them.
+if(WITH_APPLE_CROSSPLATFORM AND PYTHON_NUMPY_INCLUDE_DIRS AND
+   NOT EXISTS "${PYTHON_NUMPY_INCLUDE_DIRS}/numpy/_numpyconfig.h" AND
+   EXISTS "${PYTHON_NUMPY_INCLUDE_DIRS}/../_numpyconfig.h")
+  get_filename_component(_numpy_core_dir "${PYTHON_NUMPY_INCLUDE_DIRS}/.." ABSOLUTE)
+  list(APPEND NUMPY_INCLUDE_DIRS ${_numpy_core_dir})
+  unset(_numpy_core_dir)
+endif()
 
 set(WITH_SDL ${WITH_SDL_AUDIO})  # "Enable SDL Audio support"
 set(SDL_FOUND ${WITH_SDL_AUDIO})

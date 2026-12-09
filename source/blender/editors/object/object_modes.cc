@@ -601,6 +601,10 @@ static wmOperatorStatus object_transfer_mode_invoke(bContext *C,
   WM_toolsystem_update_from_context_view3d(C);
   if (mode_src & OB_MODE_ALL_PAINT_MESH) {
     Paint *paint = BKE_paint_get_active_from_context(C);
+#ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT: after SHARiT's frame (memoryless depth) the depth texture is drawn first. */
+    ED_view3d_depth_ensure(CTX_data_ensure_evaluated_depsgraph(C), region, CTX_wm_view3d(C));
+#endif
     object_transfer_mode_reposition_view_pivot(region, paint, event->mval);
   }
 

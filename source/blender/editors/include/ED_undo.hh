@@ -54,6 +54,10 @@ void ED_OT_undo_push(wmOperatorType *ot);
 void ED_OT_redo(wmOperatorType *ot);
 void ED_OT_undo_redo(wmOperatorType *ot);
 void ED_OT_undo_history(wmOperatorType *ot);
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** SHARiT (development): `sharit_undo_bracket.cc`. */
+void ED_OT_sharit_undo_bracket(wmOperatorType *ot);
+#endif
 
 /**
  * UI callbacks should call this rather than calling WM_operator_repeat() themselves.

@@ -42,6 +42,10 @@ class Outline : Overlay {
 
   Vector<FlatObjectRef> flat_objects_;
 
+  /** Whether any object was added this redraw. Without one, the full-screen passes are skipped
+   * (objects in edit and paint modes, like the active one in Sculpt Mode, get no outline). */
+  bool has_objects_ = false;
+
   PassMain outline_prepass_flat_ps_ = {"PrepassFlat"};
 
  public:
@@ -51,6 +55,7 @@ class Outline : Overlay {
     enabled_ &= state.v3d && (state.v3d_flag & V3D_SELECT_OUTLINE);
 
     flat_objects_.clear();
+    has_objects_ = false;
 
     if (!enabled_) {
       return;
@@ -145,6 +150,7 @@ class Outline : Overlay {
     if (ob_ref.object->dt == OB_BOUNDBOX) {
       return;
     }
+    has_objects_ = true;
 
     gpu::Batch *geom;
     switch (ob_ref.object->type) {
@@ -233,7 +239,7 @@ class Outline : Overlay {
 
   void pre_draw(Manager &manager, View &view) final
   {
-    if (!enabled_) {
+    if (!enabled_ || !has_objects_) {
       return;
     }
 
@@ -244,7 +250,7 @@ class Outline : Overlay {
   /* TODO(fclem): Remove dependency on Resources. */
   void draw_line_only_ex(Framebuffer &framebuffer, Resources &res, Manager &manager, View &view)
   {
-    if (!enabled_) {
+    if (!enabled_ || !has_objects_) {
       return;
     }
 

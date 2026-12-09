@@ -22,6 +22,11 @@
 #include "editors/sculpt_paint/mesh/sculpt_boundary.hh"
 #include "editors/sculpt_paint/mesh/sculpt_face_set.hh"
 #include "editors/sculpt_paint/mesh/sculpt_intern.hh"
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
 #include "editors/sculpt_paint/mesh/sculpt_smooth.hh"
 
 #include "bmesh.hh"
@@ -301,6 +306,51 @@ static void do_relax_face_sets_brush_grids(const Depsgraph &depsgraph,
   const bke::AttributeAccessor attributes = mesh.attributes();
   const VArraySpan hide_poly = *attributes.lookup<bool>(".hide_poly", bke::AttrDomain::Face);
   const VArraySpan face_sets = *attributes.lookup<int>(".sculpt_face_set", bke::AttrDomain::Face);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT (brushes): on the GPU when it can take the dab (bounds and normals there too). The
+   * grid-edge vertices' boundary and face-set answers are kept while the face sets and the
+   * boundary info stay (the key). */
+  {
+    uint64_t flags_key = uint64_t(face_sets.size()) + 1469598103934665603ull;
+    for (const int face_set : face_sets) {
+      flags_key = (flags_key ^ uint32_t(face_set)) * 1099511628211ull;
+    }
+    flags_key = (flags_key ^ uint64_t(uintptr_t(ss.boundary_info_cache.get()))) *
+                1099511628211ull;
+    if (gpu_sculpt::grids_relax_face_sets_brush(
+            sd,
+            object,
+            brush,
+            strength,
+            relax_face_sets,
+            flags_key,
+            [&](const SubdivCCGCoord &coord) -> uint8_t {
+              uint8_t flags = 0;
+              if (boundary::vert_is_boundary(faces,
+                                             corner_verts,
+                                             ss.boundary_info_cache->verts,
+                                             ss.boundary_info_cache->edges,
+                                             subdiv_ccg,
+                                             coord))
+              {
+                flags |= 1;
+              }
+              if (face_set::vert_has_unique_face_set(
+                      faces, corner_verts, vert_to_face_map, face_sets, subdiv_ccg, coord))
+              {
+                flags |= 2;
+              }
+              return flags;
+            },
+            node_mask))
+    {
+      pbvh.tag_positions_changed(node_mask);
+      pbvh.flush_bounds_to_parents();
+      return;
+    }
+  }
+#endif
 
   Array<int> node_offset_data;
   const OffsetIndices<int> node_vert_offsets = create_node_vert_offsets(
@@ -853,6 +903,19 @@ void do_topology_relax_brush(const Depsgraph &depsgraph,
   const float strength = ss.cache->bstrength;
 
   boundary::ensure_boundary_info(object);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* SHARiT: all four iterations on the GPU when it can take the dab (the node bounds are made
+   * then). */
+  if (bke::object::pbvh_get(object)->type() == bke::pbvh::Type::Mesh &&
+      gpu_sculpt::mesh_relax_brush(depsgraph, sd, object, brush, strength, 4, node_mask))
+  {
+    bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(object);
+    pbvh.tag_positions_changed(node_mask);
+    pbvh.flush_bounds_to_parents();
+    return;
+  }
+#endif
 
   for (int i = 0; i < 4; i++) {
     switch (bke::object::pbvh_get(object)->type()) {

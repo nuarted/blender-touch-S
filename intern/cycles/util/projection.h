@@ -32,6 +32,15 @@ ccl_device_inline float2 polar_to_cartesian(const float r, const float phi)
   return make_float2(r * cosf(phi), r * sinf(phi));
 }
 
+/* Transform p from global coordinates into a local coordinate system (spanned by X, Y and Z),
+ * where the axes use a different (e.g. packed float3) type than p. The same-type versions of
+ * to_global/to_local live in util/transform.h. */
+template<class T, class S>
+ccl_device_inline float3 to_local(const T p, const S X, const S Y, const S Z)
+{
+  return make_float3(dot(p, X), dot(p, Y), dot(p, Z));
+}
+
 ccl_device_inline float3 disk_to_hemisphere(const float2 p)
 {
   return make_float3(p.x, p.y, safe_sqrtf(1.0f - len_squared(p)));

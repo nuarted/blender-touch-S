@@ -1,0 +1,48 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_index_switch.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeIndexSwitch_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        }
+      ]
+    },
+    {
+      "id": "GeometryNodeIndexSwitch_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "data_type",
+          "text": "-"
+        }
+      ],
+      "children": [
+        {
+          "id": "index_switch_items",
+          "title": "Items",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "operator": "node.index_switch_item_add",
+              "text": "Add Item",
+              "icon": "ADD"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "Items: one row per item input (the socket name and a Remove button with that index) generated from the inputs"
+  ]
+}

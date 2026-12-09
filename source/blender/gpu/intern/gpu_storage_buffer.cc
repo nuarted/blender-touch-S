@@ -15,6 +15,7 @@
 
 #include "gpu_backend.hh"
 
+#include "GPU_sharit_free_check.hh"
 #include "GPU_storage_buffer.hh"
 #include "GPU_vertex_buffer.hh" /* For GPUUsageType. */
 
@@ -78,6 +79,7 @@ gpu::StorageBuf *GPU_storagebuf_create_ex(size_t size,
 
 void GPU_storagebuf_free(gpu::StorageBuf *ssbo)
 {
+  GPU_sharit_free_check_freed(ssbo, "storage buffer");
   delete ssbo;
 }
 

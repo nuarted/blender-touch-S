@@ -46,4 +46,9 @@ void ED_buttons_set_context(const bContext *C,
                             PointerRNA *ptr,
                             eSpaceButtons_Context context);
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT (Touch): a pick in the native Texture tab's user menu (`buttons_texture.cc`). */
+void ED_buttons_texture_user_select(bContext *C, SpaceProperties *sbuts, int index);
+#endif
+
 }  // namespace blender

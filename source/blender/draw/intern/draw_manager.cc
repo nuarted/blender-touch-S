@@ -386,6 +386,7 @@ void Manager::submit_only(PassMain &pass, View &view)
   if (pass.is_empty()) {
     return;
   }
+  submitted_passes++;
 
   BLI_assert_msg(view.manager_fingerprint_ != 0, "compute_visibility was not called on this view");
   BLI_assert_msg(view.manager_fingerprint_ == this->fingerprint_get(),
@@ -449,6 +450,7 @@ void Manager::submit(PassSimple &pass, bool inverted_view)
   if (pass.is_empty()) {
     return;
   }
+  submitted_passes++;
 
   if (!pass.has_generated_commands()) {
     generate_commands(pass);

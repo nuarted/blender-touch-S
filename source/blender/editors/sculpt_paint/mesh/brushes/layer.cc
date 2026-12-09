@@ -31,6 +31,11 @@
 
 #include "bmesh.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "editors/sculpt_paint/mesh/sculpt_gpu.hh"
+#  include "editors/sculpt_paint/mesh/sculpt_gpu_mesh.hh"
+#endif
+
 namespace blender::ed::sculpt_paint::brushes {
 
 inline namespace layer_cc {
@@ -44,6 +49,10 @@ struct LocalData {
   Vector<float> masks;
   Vector<float> displacement_factors;
   Vector<float3> translations;
+  /** Grids: the node's vertices a dab can reach (#sparse_grid_verts_orig). */
+  Vector<int> node_verts;
+  Vector<float3> orig_positions;
+  Vector<float3> orig_normals;
 };
 
 BLI_NOINLINE static void offset_displacement_factors(const MutableSpan<float> displacement_factors,
@@ -217,6 +226,69 @@ static void calc_faces(const Depsgraph &depsgraph,
   }
 }
 
+/** The grid data of the vertices #LocalData::node_verts names (node vertex indices). */
+template<typename T>
+static MutableSpan<T> gather_data_grids_sparse(const SubdivCCG &subdiv_ccg,
+                                               const Span<T> src,
+                                               const Span<int> grids,
+                                               const Span<int> node_verts,
+                                               Vector<T> &dst)
+{
+  const int grid_area = subdiv_ccg.grid_area;
+  dst.resize(node_verts.size());
+  for (const int64_t k : node_verts.index_range()) {
+    dst[k] = src[grids[node_verts[k] / grid_area] * grid_area + node_verts[k] % grid_area];
+  }
+  return dst;
+}
+
+template<typename T>
+static void scatter_data_grids_sparse(const SubdivCCG &subdiv_ccg,
+                                      const Span<T> src,
+                                      const Span<int> grids,
+                                      const Span<int> node_verts,
+                                      MutableSpan<T> dst)
+{
+  const int grid_area = subdiv_ccg.grid_area;
+  for (const int64_t k : node_verts.index_range()) {
+    dst[grids[node_verts[k] / grid_area] * grid_area + node_verts[k] % grid_area] = src[k];
+  }
+}
+
+/**
+ * The layer step for a set of vertices: the displacement factors (changed in place) and the
+ * translations. All spans are for the same vertices.
+ */
+static void calc_layer(const Sculpt &sd,
+                       const Brush &brush,
+                       const SculptSession &ss,
+                       const bool use_persistent_base,
+                       const Span<float3> base_positions,
+                       const Span<float3> base_normals,
+                       const Span<float3> positions,
+                       const Span<float> factors,
+                       const Span<float> masks,
+                       const MutableSpan<float> displacement_factors,
+                       const MutableSpan<float3> translations)
+{
+  const StrokeCache &cache = *ss.cache;
+  if (use_persistent_base && cache.toggle_settings.invert) {
+    reset_displacement_factors(displacement_factors, factors, cache.bstrength);
+  }
+  else {
+    offset_displacement_factors(displacement_factors, factors, cache.bstrength);
+  }
+  clamp_displacement_factors(displacement_factors, masks);
+  calc_translations(base_positions,
+                    base_normals,
+                    positions,
+                    displacement_factors,
+                    factors,
+                    brush.height,
+                    translations);
+  clip_and_lock_translations(sd, ss, positions, translations);
+}
+
 static void calc_grids(const Depsgraph &depsgraph,
                        const Sculpt &sd,
                        const Brush &brush,
@@ -234,86 +306,180 @@ static void calc_grids(const Depsgraph &depsgraph,
 
   const Span<int> grids = node.grids();
   const OrigPositionData orig_data = orig_position_data_get_grids(object, node);
-  const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
 
-  tls.factors.resize(positions.size());
-  const MutableSpan<float> factors = tls.factors;
-  fill_factor_from_hide_and_mask(subdiv_ccg, grids, factors);
-  filter_region_clip_factors(ss, positions, factors);
-  if (brush.flag & BRUSH_FRONTFACE) {
-    calc_front_face(cache.view_normal_symm, subdiv_ccg, grids, factors);
-  }
+  /* Dense (whole node) factors: as before. */
+  auto calc_dense_factors = [&](const Span<float3> positions) {
+    tls.factors.resize(positions.size());
+    const MutableSpan<float> factors = tls.factors;
+    fill_factor_from_hide_and_mask(subdiv_ccg, grids, factors);
+    filter_region_clip_factors(ss, positions, factors);
+    if (brush.flag & BRUSH_FRONTFACE) {
+      calc_front_face(cache.view_normal_symm, subdiv_ccg, grids, factors);
+    }
 
-  tls.distances.resize(positions.size());
-  const MutableSpan<float> distances = tls.distances;
-  calc_brush_distances(
-      ss, orig_data.positions, eBrushFalloffShape(brush.falloff_shape), distances);
-  filter_distances_with_radius(cache.radius, distances, factors);
-  apply_hardness_to_distances(cache, distances);
-  calc_brush_strength_factors(cache, brush, distances, factors);
+    tls.distances.resize(positions.size());
+    const MutableSpan<float> distances = tls.distances;
+    calc_brush_distances(
+        ss, orig_data.positions, eBrushFalloffShape(brush.falloff_shape), distances);
+    filter_distances_with_radius(cache.radius, distances, factors);
+    apply_hardness_to_distances(cache, distances);
+    calc_brush_strength_factors(cache, brush, distances, factors);
 
-  auto_mask::calc_grids_factors(depsgraph, object, cache.automasking.get(), node, grids, factors);
+    auto_mask::calc_grids_factors(
+        depsgraph, object, cache.automasking.get(), node, grids, factors);
 
-  calc_brush_texture_factors(PaintMode::Sculpt, ss, brush, positions, factors);
+    calc_brush_texture_factors(PaintMode::Sculpt, ss, brush, positions, factors);
 
-  if (subdiv_ccg.masks.is_empty()) {
-    tls.masks.clear();
-  }
-  else {
-    tls.masks.resize(positions.size());
-    gather_data_grids(subdiv_ccg, subdiv_ccg.masks.as_span(), grids, tls.masks.as_mutable_span());
-  }
-  const MutableSpan<float> masks = tls.masks;
-
-  const MutableSpan<float> displacement_factors = gather_data_grids(
-      subdiv_ccg, layer_displacement_factor.as_span(), grids, tls.displacement_factors);
-
-  if (use_persistent_base) {
-    if (cache.toggle_settings.invert) {
-      reset_displacement_factors(displacement_factors, tls.factors, cache.bstrength);
+    if (subdiv_ccg.masks.is_empty()) {
+      tls.masks.clear();
     }
     else {
-      offset_displacement_factors(displacement_factors, tls.factors, cache.bstrength);
+      tls.masks.resize(positions.size());
+      gather_data_grids(
+          subdiv_ccg, subdiv_ccg.masks.as_span(), grids, tls.masks.as_mutable_span());
     }
-    clamp_displacement_factors(displacement_factors, masks);
+  };
 
-    scatter_data_grids(
-        subdiv_ccg, displacement_factors.as_span(), grids, layer_displacement_factor);
+  /* iPad: only the vertices the dab can reach (measured at their original positions, like the
+   * brush distances), when nothing needs the whole node. Those out of reach get a zero factor,
+   * which leaves their displacement factor and position as they are. */
+  if (sparse_grid_verts_orig(ss, brush, node, orig_data.positions, tls.node_verts)) {
+    const Span<int> node_verts = tls.node_verts;
+    Array<float3> dense;
+    if (bke::pbvh::sculpt_debug_verify()) {
+      /* The full computation on copies, not applied, to check the sparse one against. */
+      const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+      calc_dense_factors(positions);
+      Array<float> displacement_factors(positions.size());
+      gather_data_grids(subdiv_ccg,
+                        layer_displacement_factor.as_span(),
+                        grids,
+                        displacement_factors.as_mutable_span());
+      Array<float3> base_positions(positions.size()), base_normals(positions.size());
+      if (use_persistent_base) {
+        gather_data_grids(
+            subdiv_ccg, persistent_base_positions, grids, base_positions.as_mutable_span());
+        gather_data_grids(
+            subdiv_ccg, persistent_base_normals, grids, base_normals.as_mutable_span());
+      }
+      dense.reinitialize(positions.size());
+      calc_layer(sd,
+                 brush,
+                 ss,
+                 use_persistent_base,
+                 use_persistent_base ? base_positions.as_span() : orig_data.positions,
+                 use_persistent_base ? base_normals.as_span() : orig_data.normals,
+                 positions,
+                 tls.factors,
+                 tls.masks,
+                 displacement_factors,
+                 dense);
+    }
 
-    tls.translations.resize(positions.size());
-    const MutableSpan<float3> translations = tls.translations;
-    calc_translations(
-        gather_data_grids(subdiv_ccg, persistent_base_positions, grids, tls.persistent_positions),
-        gather_data_grids(subdiv_ccg, persistent_base_normals, grids, tls.persistent_normals),
-        positions,
-        displacement_factors,
-        tls.factors,
-        brush.height,
-        translations);
+    const MutableSpan<float3> positions = gather_grids_positions_sparse(
+        subdiv_ccg, grids, node_verts, tls.positions);
+    tls.orig_positions.resize(node_verts.size());
+    tls.orig_normals.resize(node_verts.size());
+    for (const int64_t k : node_verts.index_range()) {
+      tls.orig_positions[k] = orig_data.positions[node_verts[k]];
+      tls.orig_normals[k] = orig_data.normals[node_verts[k]];
+    }
 
-    clip_and_lock_translations(sd, ss, positions, translations);
-    apply_translations(translations, grids, subdiv_ccg);
+    /* #calc_factors_common_grids_sparse, but the distances from the original positions. */
+    tls.factors.resize(node_verts.size());
+    const MutableSpan<float> factors = tls.factors;
+    fill_factor_from_hide_and_mask_sparse(subdiv_ccg, grids, node_verts, factors);
+    filter_region_clip_factors(ss, positions, factors);
+    tls.distances.resize(node_verts.size());
+    const MutableSpan<float> distances = tls.distances;
+    calc_brush_distances(
+        ss, tls.orig_positions.as_span(), eBrushFalloffShape(brush.falloff_shape), distances);
+    filter_distances_with_radius(cache.radius, distances, factors);
+    apply_hardness_to_distances(cache, distances);
+    calc_brush_strength_factors(cache, brush, distances, factors);
+    calc_brush_texture_factors(PaintMode::Sculpt, ss, brush, positions, factors);
+
+    if (subdiv_ccg.masks.is_empty()) {
+      tls.masks.clear();
+    }
+    else {
+      gather_data_grids_sparse(
+          subdiv_ccg, subdiv_ccg.masks.as_span(), grids, node_verts, tls.masks);
+    }
+    const MutableSpan<float> displacement_factors = gather_data_grids_sparse(
+        subdiv_ccg,
+        layer_displacement_factor.as_span(),
+        grids,
+        node_verts,
+        tls.displacement_factors);
+    if (use_persistent_base) {
+      gather_data_grids_sparse(
+          subdiv_ccg, persistent_base_positions, grids, node_verts, tls.persistent_positions);
+      gather_data_grids_sparse(
+          subdiv_ccg, persistent_base_normals, grids, node_verts, tls.persistent_normals);
+    }
+    tls.translations.resize(node_verts.size());
+    calc_layer(sd,
+               brush,
+               ss,
+               use_persistent_base,
+               use_persistent_base ? tls.persistent_positions.as_span() :
+                                     tls.orig_positions.as_span(),
+               use_persistent_base ? tls.persistent_normals.as_span() :
+                                     tls.orig_normals.as_span(),
+               positions,
+               factors,
+               tls.masks,
+               displacement_factors,
+               tls.translations);
+    scatter_data_grids_sparse(subdiv_ccg,
+                              displacement_factors.as_span(),
+                              grids,
+                              node_verts,
+                              layer_displacement_factor);
+    if (!dense.is_empty()) {
+      verify_sparse_translations("layer", dense, node_verts, tls.translations);
+    }
+    apply_translations_sparse(tls.translations, grids, node_verts, subdiv_ccg);
+    return;
+  }
+
+  const MutableSpan positions = gather_grids_positions(subdiv_ccg, grids, tls.positions);
+  calc_dense_factors(positions);
+  const MutableSpan<float> displacement_factors = gather_data_grids(
+      subdiv_ccg, layer_displacement_factor.as_span(), grids, tls.displacement_factors);
+  tls.translations.resize(positions.size());
+  const MutableSpan<float3> translations = tls.translations;
+  if (use_persistent_base) {
+    calc_layer(sd,
+               brush,
+               ss,
+               true,
+               gather_data_grids(
+                   subdiv_ccg, persistent_base_positions, grids, tls.persistent_positions),
+               gather_data_grids(
+                   subdiv_ccg, persistent_base_normals, grids, tls.persistent_normals),
+               positions,
+               tls.factors,
+               tls.masks,
+               displacement_factors,
+               translations);
   }
   else {
-    offset_displacement_factors(displacement_factors, tls.factors, cache.bstrength);
-    clamp_displacement_factors(displacement_factors, masks);
-
-    scatter_data_grids(
-        subdiv_ccg, displacement_factors.as_span(), grids, layer_displacement_factor);
-
-    tls.translations.resize(positions.size());
-    const MutableSpan<float3> translations = tls.translations;
-    calc_translations(orig_data.positions,
-                      orig_data.normals,
-                      positions,
-                      displacement_factors,
-                      tls.factors,
-                      brush.height,
-                      translations);
-
-    clip_and_lock_translations(sd, ss, positions, translations);
-    apply_translations(translations, grids, subdiv_ccg);
+    calc_layer(sd,
+               brush,
+               ss,
+               false,
+               orig_data.positions,
+               orig_data.normals,
+               positions,
+               tls.factors,
+               tls.masks,
+               displacement_factors,
+               translations);
   }
+  scatter_data_grids(subdiv_ccg, displacement_factors.as_span(), grids, layer_displacement_factor);
+  apply_translations(translations, grids, subdiv_ccg);
 }
 
 static void calc_bmesh(const Depsgraph &depsgraph,
@@ -427,6 +593,22 @@ void do_layer_brush(const Depsgraph &depsgraph,
         displacement = ss.cache->layer_displacement_factor;
       }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab. */
+      if (gpu_sculpt::mesh_layer_brush(
+              depsgraph,
+              sd,
+              object,
+              brush,
+              displacement,
+              use_persistent_base ? Span<float3>(persistent_position) : Span<float3>(),
+              use_persistent_base ? Span<float3>(persistent_normal) : Span<float3>(),
+              node_mask))
+      {
+        persistent_disp_attr.finish();
+        break;
+      }
+#endif
       MutableSpan<bke::pbvh::MeshNode> nodes = pbvh.nodes<bke::pbvh::MeshNode>();
       node_mask.foreach_index(
           [&](const int i) {
@@ -476,6 +658,14 @@ void do_layer_brush(const Depsgraph &depsgraph,
         displacement = ss.cache->layer_displacement_factor;
       }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+      /* SHARiT: on the GPU when it can take the dab (not with a persistent base yet). */
+      if (!use_persistent_base &&
+          gpu_sculpt::grids_layer_brush(sd, object, brush, displacement, node_mask))
+      {
+        break;
+      }
+#endif
       MutableSpan<bke::pbvh::GridsNode> nodes = pbvh.nodes<bke::pbvh::GridsNode>();
       node_mask.foreach_index(
           [&](const int i) {

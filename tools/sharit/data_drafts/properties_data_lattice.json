@@ -1,0 +1,61 @@
+{
+  "root": "object",
+  "needs": "object.data",
+  "sections": [
+    {
+      "id": "DATA_PT_context_lattice",
+      "hide_header": true,
+      "when": "object.type == 'LATTICE'",
+      "rows": [
+        {"id_picker": "data", "text": "-"}
+      ]
+    },
+    {
+      "id": "DATA_PT_lattice",
+      "title": "Lattice",
+      "data": "object.data",
+      "when": "object.type == 'LATTICE'",
+      "rows": [
+        {"prop": "points_u", "text": "Resolution U"},
+        {"prop": "points_v"},
+        {"prop": "points_w"},
+        {"separator": true},
+        {"prop": "interpolation_type_u", "text": "Interpolation U"},
+        {"prop": "interpolation_type_v", "text": "V"},
+        {"prop": "interpolation_type_w", "text": "W"},
+        {"separator": true},
+        {"prop": "use_outside"},
+        {"separator": true},
+        {"prop": "vertex_group", "search": "object.vertex_groups"}
+      ]
+    },
+    {
+      "id": "DATA_PT_lattice_animation",
+      "title": "Animation",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'LATTICE'",
+      "rows": [
+        {"label": "Lattice"},
+        {"prop": "animation_data.action", "when": "animation_data"},
+        {"prop": "animation_data.action_slot", "text": "Slot", "when": "animation_data and animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "not animation_data"},
+        {"label": "Shape Keys", "when": "shape_keys"},
+        {"prop": "shape_keys.animation_data.action", "when": "shape_keys and shape_keys.animation_data"},
+        {"prop": "shape_keys.animation_data.action_slot", "text": "Slot", "when": "shape_keys and shape_keys.animation_data and shape_keys.animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "shape_keys and not shape_keys.animation_data"}
+      ]
+    },
+    {
+      "id": "DATA_PT_custom_props_lattice",
+      "title": "Custom Properties",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'LATTICE'",
+      "rows": [
+        {"operator": "wm.properties_add", "text": "New", "icon": "ADD", "props": {"data_path": "object.data"}},
+        {"auto": "custom"}
+      ]
+    }
+  ]
+}

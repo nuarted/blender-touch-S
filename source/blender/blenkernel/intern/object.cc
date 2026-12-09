@@ -1146,6 +1146,27 @@ static void object_blend_read_after_liblink(BlendLibReader *reader, ID *id)
   /* When loading undo steps, for objects in modes that use `sculpt_session`, recreate the mode
    * runtime data. For regular non-undo reading, this is currently handled by mode switching after
    * the initial file read. */
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=-: the sculpt session is kept across memfile undo as a cache (#object_foreach_cache), so
+   * an object read back in a mode without one (e.g. Object Mode, when the steps since then never
+   * recorded entering Sculpt Mode: a script's `object.mode_set`) can get the session of the mode
+   * it left, whose tree was built on the mesh before the undo. The next evaluation updates that
+   * tree's normals against the mesh read back, out of its bounds (12-06, the crash reported
+   * 11-30). Blender 5.3 itself crashes the same way (an upstream bug; the steps are in
+   * `notes/sculpt-undo-crash-1206.md`). */
+  if (BLO_read_lib_is_undo(reader) && !BKE_object_use_sculptsession(ob->mode) &&
+      ob->runtime->sculpt_session != nullptr)
+  {
+    /* A dynamic topology session's BMesh is the geometry from before the undo: freed here, never
+     * written back over the mesh the undo just read (#BKE_sculptsession_free would). */
+    SculptSession *ss = ob->runtime->sculpt_session;
+    if (ss->bm) {
+      BM_mesh_free(ss->bm);
+      ss->bm = nullptr;
+    }
+    BKE_sculptsession_free(ob);
+  }
+#endif
   if (BLO_read_lib_is_undo(reader) && BKE_object_use_sculptsession(ob->mode)) {
     /* The runtime may have been created in a non-matching mode and should be deleted here. */
     if (ob->runtime->sculpt_session != nullptr &&

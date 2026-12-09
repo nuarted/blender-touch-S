@@ -1,0 +1,22 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_image_texture.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeImageTexture_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "interpolation",
+          "text": "-"
+        },
+        {
+          "prop": "extension",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

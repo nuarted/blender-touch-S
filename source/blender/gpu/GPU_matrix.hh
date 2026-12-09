@@ -155,6 +155,14 @@ const float (*GPU_matrix_normal_inverse_get(float m[3][3]))[3];
  * Set uniform values for currently bound shader.
  */
 void GPU_matrix_bind(gpu::Shader *shader);
+
+/**
+ * SHARiT's own frame (F2): while on, #GPU_matrix_bind flips Y in the projection it binds and
+ * #GPU_scissor flips its rectangle, so immediate-mode drawing (the paint cursors) lands right
+ * way up in the frame's drawable, whose rows run top to bottom. Main thread.
+ */
+void GPU_matrix_sharit_flip_y_set(bool flip);
+bool GPU_matrix_sharit_flip_y_get();
 bool GPU_matrix_dirty_get(); /* since last bind */
 
 /**

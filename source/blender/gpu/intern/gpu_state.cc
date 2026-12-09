@@ -16,10 +16,12 @@
 #include "BLI_math_vector_c.hh"
 #include "BLI_utildefines.hh"
 
+#include "GPU_matrix.hh"
 #include "GPU_state.hh"
 
 #include "gpu_backend.hh"
 #include "gpu_context_private.hh"
+#include "gpu_framebuffer_private.hh"
 
 #include "gpu_state_private.hh"
 
@@ -177,6 +179,21 @@ void GPU_scissor_test(bool enable)
 
 void GPU_scissor(int x, int y, int width, int height)
 {
+  /* SHARiT's own frame: the drawable's rows run top to bottom (#GPU_matrix_sharit_flip_y_set). */
+  if (GPU_matrix_sharit_flip_y_get()) {
+    /* Only the part on the drawable: a rectangle running past it (Blender's scissors take a
+     * region's rectangle plus a pixel, and Touch's 3D view runs a pixel past the window) would
+     * flip to a row under 0, and Metal clamps a scissor's size, not its origin: every draw under
+     * it was dropped (Touch's brush ring, 12-04). */
+    const int2 size = Context::get()->active_fb->size_get();
+    const int y_end = std::min(y + height, size.y);
+    const int x_end = std::min(x + width, size.x);
+    x = std::max(x, 0);
+    y = std::max(y, 0);
+    width = std::max(x_end - x, 0);
+    height = std::max(y_end - y, 0);
+    y = size.y - (y + height);
+  }
   int scissor_rect[4] = {x, y, width, height};
   Context::get()->active_fb->scissor_set(scissor_rect);
 }

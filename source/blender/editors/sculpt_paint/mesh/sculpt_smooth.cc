@@ -34,6 +34,22 @@
 
 namespace blender::ed::sculpt_paint::smooth {
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#include "BLI_sharit_dev_switch.hh"
+#endif
+
+/** Grid vertices inside a grid take their four neighbors directly (#BKE_subdiv_ccg_neighbor_coords_get
+ * gives the same ones in the same order); development switch `sculpt_grid_lookup_all_` looks every
+ * vertex's neighbors up as before (for comparisons). */
+bool grid_inner_fast_path()
+{
+#ifdef WITH_APPLE_CROSSPLATFORM
+  return !SHARIT_DEV_SWITCH("sculpt_grid_lookup_all_");
+#else
+  return true;
+#endif
+}
+
 template<typename T>
 void neighbor_data_average_mesh_check_loose(const Span<T> src,
                                             const Span<int> verts,
@@ -118,13 +134,13 @@ static void neighbor_position_average_interior_grids_impl(const OffsetIndices<in
     BLI_assert(new_positions.size() == factors.size());
   }
 
+  const bool fast = grid_inner_fast_path();
   for (const int i : grids.index_range()) {
     const int node_verts_start = i * key.grid_area;
     const int grid = grids[i];
     const IndexRange grid_range = bke::ccg::grid_range(key, grid);
 
-    /* TODO: This loop could be optimized in the future by skipping unnecessary logic for
-     * non-boundary grid vertices. */
+    /* Grid vertices off the grid's edges take their neighbors directly (#grid_inner_fast_path). */
     for (const int y : IndexRange(key.grid_size)) {
       for (const int x : IndexRange(key.grid_size)) {
         const int offset = CCG_grid_xy_to_index(key.grid_size, x, y);
@@ -136,6 +152,18 @@ static void neighbor_position_average_interior_grids_impl(const OffsetIndices<in
             new_positions[node_vert_index] = positions[vert];
             continue;
           }
+        }
+
+        if (fast && x > 0 && y > 0 && x < key.grid_size - 1 && y < key.grid_size - 1) {
+          /* Inside the grid: the four neighbors in #BKE_subdiv_ccg_neighbor_coords_get's order (no
+           * mesh boundary can pass there), averaged as #average_positions does. */
+          float3 result(0);
+          result += positions[vert - key.grid_size] * 0.25f;
+          result += positions[vert + key.grid_size] * 0.25f;
+          result += positions[vert - 1] * 0.25f;
+          result += positions[vert + 1] * 0.25f;
+          new_positions[node_vert_index] = result;
+          continue;
         }
 
         SubdivCCGCoord coord{};
@@ -215,16 +243,30 @@ void average_data_grids(const SubdivCCG &subdiv_ccg,
 
   BLI_assert(grids.size() * key.grid_area == dst.size());
 
+  const bool fast = grid_inner_fast_path();
   for (const int i : grids.index_range()) {
     const int grid = grids[i];
     const int node_verts_start = i * key.grid_area;
 
-    /* TODO: This loop could be optimized in the future by skipping unnecessary logic for
-     * non-boundary grid vertices. */
+    /* Grid vertices off the grid's edges take their neighbors directly (#grid_inner_fast_path). */
     for (const int y : IndexRange(key.grid_size)) {
       for (const int x : IndexRange(key.grid_size)) {
         const int offset = CCG_grid_xy_to_index(key.grid_size, x, y);
         const int node_vert_index = node_verts_start + offset;
+
+        if (fast && x > 0 && y > 0 && x < key.grid_size - 1 && y < key.grid_size - 1) {
+          /* Inside the grid the neighbors are the four around it, in the order
+           * #BKE_subdiv_ccg_neighbor_coords_get gives them (previous and next row, previous and
+           * next column): the same sum without the lookup. */
+          const int vert = grid * key.grid_area + offset;
+          T sum{};
+          sum += src[vert - key.grid_size];
+          sum += src[vert + key.grid_size];
+          sum += src[vert - 1];
+          sum += src[vert + 1];
+          dst[node_vert_index] = math::safe_divide(sum, 4.0f);
+          continue;
+        }
 
         SubdivCCGCoord coord{};
         coord.grid_index = grid;

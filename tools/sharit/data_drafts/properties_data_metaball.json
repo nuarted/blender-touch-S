@@ -1,0 +1,80 @@
+{
+  "root": "object",
+  "needs": "object.data",
+  "sections": [
+    {
+      "id": "DATA_PT_context_metaball",
+      "hide_header": true,
+      "when": "object.type == 'META'",
+      "rows": [
+        {"id_picker": "data", "text": "-"}
+      ]
+    },
+    {
+      "id": "DATA_PT_metaball",
+      "title": "Metaball",
+      "data": "object.data",
+      "when": "object.type == 'META'",
+      "rows": [
+        {"prop": "resolution", "text": "Resolution Viewport"},
+        {"prop": "render_resolution", "text": "Render"},
+        {"separator": true},
+        {"prop": "threshold", "text": "Influence Threshold"},
+        {"separator": true},
+        {"prop": "update_method", "text": "Update on Edit"}
+      ]
+    },
+    {
+      "id": "DATA_PT_mball_texture_space",
+      "title": "Texture Space",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'META'",
+      "rows": [
+        {"prop": "use_auto_texspace"},
+        {"prop": "texspace_location"},
+        {"prop": "texspace_size"}
+      ]
+    },
+    {
+      "id": "DATA_PT_metaball_element",
+      "title": "Active Element",
+      "data": "object.data.elements.active",
+      "when": "object.type == 'META'",
+      "rows": [
+        {"prop": "type"},
+        {"separator": true},
+        {"prop": "stiffness"},
+        {"prop": "radius"},
+        {"prop": "use_negative"},
+        {"prop": "hide"},
+        {"prop": "size_x", "when": "type in {'CUBE', 'ELLIPSOID', 'CAPSULE', 'PLANE'}"},
+        {"prop": "size_y", "text": "Y", "when": "type in {'CUBE', 'ELLIPSOID', 'PLANE'}"},
+        {"prop": "size_z", "text": "Z", "when": "type in {'CUBE', 'ELLIPSOID'}"}
+      ]
+    },
+    {
+      "id": "DATA_PT_metaball_animation",
+      "title": "Animation",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'META'",
+      "rows": [
+        {"prop": "animation_data.action", "when": "animation_data"},
+        {"prop": "animation_data.action_slot", "text": "Slot", "when": "animation_data and animation_data.action"},
+        {"label": "No animation yet: insert a keyframe to make an Action.", "when": "not animation_data"}
+      ]
+    },
+    {
+      "id": "DATA_PT_custom_props_metaball",
+      "title": "Custom Properties",
+      "closed": true,
+      "data": "object.data",
+      "when": "object.type == 'META'",
+      "rows": [
+        {"operator": "wm.properties_add", "text": "New", "icon": "ADD", "props": {"data_path": "object.data"}},
+        {"auto": "custom"}
+      ]
+    }
+  ]
+}

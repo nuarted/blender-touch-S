@@ -18,6 +18,7 @@
 #include "BLI_enum_flags.hh"
 #include "BLI_function_ref.hh"
 #include "BLI_index_mask_fwd.hh"
+#include "BLI_map.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_offset_indices.hh"
@@ -175,6 +176,20 @@ struct GridsNode : public Node {
   /** Multires grid indices for this node. Refers to a subset of Tree::prim_indices_. */
   Span<int> prim_indices_;
 
+  /**
+   * The bounds of each tile of 8 by 8 quads of each grid (grid by grid, tiles row by row). A ray
+   * tests these first and only the quads of the tiles it meets: a grid can't be split into
+   * smaller nodes, so at high multires levels a node is one grid of hundreds of thousands of
+   * quads. Cleared when the node's bounds are updated; made again by the next ray to reach it.
+   */
+  Array<Bounds<float3>, 0> tile_bounds_;
+  /**
+   * SHARiT GPU sculpting: changes with every write of #tile_bounds_ (a number from one counter for
+   * all nodes, never 0 after a write), so a copy of them elsewhere (the GPU's) knows when it is
+   * out of date.
+   */
+  uint64_t tile_bounds_version_ = 0;
+
   /** Return grid indices contained by the node. */
   Span<int> grids() const;
 };
@@ -204,6 +219,16 @@ class DrawCache {
  public:
   virtual ~DrawCache() = default;
   virtual void tag_positions_changed(const IndexMask &node_mask) = 0;
+  /**
+   * Positions changed, and for some multires nodes only in some 8x8 tiles (by node index, grid
+   * by grid, tiles row by row; see #record_grid_moved_tiles): those can be uploaded again alone.
+   * Nodes without tiles changed everywhere.
+   */
+  virtual void tag_positions_changed_in_tiles(const IndexMask &node_mask,
+                                              const Map<int, BitVector<>> & /*node_tiles*/)
+  {
+    this->tag_positions_changed(node_mask);
+  }
   virtual void tag_visibility_changed(const IndexMask &node_mask) = 0;
   virtual void tag_topology_changed(const IndexMask &node_mask) = 0;
   virtual void tag_face_sets_changed(const IndexMask &node_mask) = 0;
@@ -382,6 +407,37 @@ bool node_raycast_mesh(const MeshNode &node,
                        int &r_active_face_index,
                        float3 &r_face_normal);
 
+/**
+ * SHARiT: GPU sculpt work still writing grid positions (queued dabs) is waited for and completed
+ * (the nodes' bounds, moved tiles). Called before positions, normals or bounds are read here; the
+ * sculpt GPU module sets the function (#set_gpu_work_wait). `positions_will_change`: the caller
+ * is about to move vertices itself.
+ */
+void gpu_work_wait(bool positions_will_change = false);
+void set_gpu_work_wait(void (*fn)(bool positions_will_change));
+/**
+ * -=S=-: call before a sculpt step writes positions (or normals) in place: frames the GPU is still
+ * drawing straight from those arrays (the draw cache's direct buffers) are waited for first, so
+ * none shows a mix of two steps. The draw cache sets the function once it draws that way
+ * (#set_direct_draw_wait); without one, or with the control `direct_wait_off_` "on", nothing waits.
+ */
+void direct_draw_wait();
+void set_direct_draw_wait(double (*fn)());
+/** A second slot for #gpu_work_wait: the dense-mesh module's queue (#set_gpu_work_wait is the
+ * multires one's); both are called. */
+void set_gpu_work_wait_mesh(void (*fn)(bool positions_will_change));
+/**
+ * A raycast or nearest search of the original positions (#raycast, #find_nearest_to_ray with
+ * `original`): the dense-mesh queue waits only where the ray meets nodes whose shared vertices or
+ * undo copies queued work may still write (`nearest`: a nearest search, which may visit any
+ * node). Multires grids share no vertices and don't set it.
+ */
+void gpu_ray_wait(const Tree &pbvh, const float3 &ray_start, const float3 &ray_normal, bool nearest);
+void set_gpu_ray_wait(void (*fn)(const Tree &pbvh,
+                                 const float3 &ray_start,
+                                 const float3 &ray_normal,
+                                 bool nearest));
+
 bool node_raycast_grids(const SubdivCCG &subdiv_ccg,
                         GridsNode &node,
                         Span<float3> node_positions,
@@ -391,7 +447,8 @@ bool node_raycast_grids(const SubdivCCG &subdiv_ccg,
                         float *depth,
                         SubdivCCGCoord &r_active_vertex,
                         int &r_active_grid_index,
-                        float3 &r_face_normal);
+                        float3 &r_face_normal,
+                        Span<Bounds<float3>> node_tile_bounds = {});
 
 bool node_raycast_bmesh(BMeshNode &node,
                         const float3 &ray_start,
@@ -623,6 +680,59 @@ void node_update_visibility_bmesh(BMeshNode &node);
 
 void update_node_bounds_mesh(Span<float3> positions, MeshNode &node);
 void update_node_bounds_grids(int grid_area, Span<float3> positions, GridsNode &node);
+/**
+ * SHARiT GPU sculpting: bounds made elsewhere (on the GPU) for some of the node's tiles
+ * (`tiles` index #GridsNode::tile_bounds_, `bounds` holds min and max for each: 6 floats). Takes
+ * the node's recorded bounds move (#record_grid_moved_tiles) and makes the node's bounds, as
+ * #update_node_bounds_grids would.
+ */
+void set_grid_tile_bounds(GridsNode &node, Span<int64_t> tiles, Span<float> bounds);
+
+/**
+ * Multires grids are kept in tiles of #GRID_TILE by #GRID_TILE quads (#GridsNode::tile_bounds_).
+ * A brush that moves a node's grid positions with #apply_translations records which tiles it
+ * moved; the node's next bounds update then makes only those tiles again (a dab moves a small
+ * part of grids of hundreds of thousands of vertices). Any other change makes all of them.
+ */
+constexpr int GRID_TILE = 8;
+inline int grid_tiles(const int grid_size)
+{
+  return (grid_size - 1 + GRID_TILE - 1) / GRID_TILE;
+}
+/** The tiles (grid by grid, row by row) moved in the grids of a node (`grids` is #GridsNode::grids).
+ * `restored`: the tiles were put back to the stroke's original positions (not a move of the
+ * stroke, see #take_grid_stroke_moves). */
+void record_grid_moved_tiles(Span<int> grids, BitVector<> moved_tiles, bool restored = false);
+
+/** The tiles whose bounds are waiting to be made in a node's grids (recorded moves), if any. */
+std::optional<BitVector<>> peek_grid_moved_tiles(Span<int> grids, int64_t tiles_num);
+
+/** What moved in a node's grids since the stroke's original positions were last there. */
+enum class GridStrokeMoves {
+  /** Nothing: the node is at its original positions. */
+  None,
+  /** The recorded tiles (the others are at their original positions). */
+  Tiles,
+  /** Not known (the node changed without a record): all of it may have. */
+  Unknown,
+};
+/**
+ * SHARiT: for brushes that put a stroke's original positions back before each step (Grab and
+ * others): what moved since the stroke started or the node was last put back, and forgets it.
+ */
+GridStrokeMoves take_grid_stroke_moves(Span<int> grids,
+                                       int64_t tiles_num,
+                                       BitVector<> &r_moved_tiles);
+/** Forgets recorded moves (a stroke starts or ends, an undo step restores positions). */
+void clear_grid_moved_tiles();
+/** Development self-checks of the tile paths: the newest `Documents/sculpt_verify_<n>` holding
+ * "on" turns them on (looked at every few seconds); their results go to
+ * `Documents/sculpt_verify.log`. */
+bool sculpt_debug_verify();
+void sculpt_debug_log(const char *line);
+/** Makes the node's tile bounds from the current positions when it has none (a cache: callers
+ * must have the node to themselves). */
+void ensure_grid_tile_bounds(int grid_area, Span<float3> positions, const GridsNode &node);
 void update_node_bounds_bmesh(BMeshNode &node);
 
 inline std::optional<int> Node::parent() const

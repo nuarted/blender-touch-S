@@ -21,6 +21,7 @@
 #include "GPU_capabilities.hh"
 #include "GPU_compute.hh"
 #include "GPU_platform.hh"
+#include "GPU_sharit_free_check.hh"
 #include "GPU_state.hh"
 
 #include <algorithm> /* For `min/max`. */
@@ -514,6 +515,7 @@ void GPU_indexbuf_read(IndexBuf *elem, uint32_t *data)
 
 void GPU_indexbuf_discard(IndexBuf *elem)
 {
+  GPU_sharit_free_check_freed(elem, "index buffer");
   delete elem;
 }
 

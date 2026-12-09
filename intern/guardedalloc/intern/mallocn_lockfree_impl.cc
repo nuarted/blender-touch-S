@@ -155,6 +155,10 @@ void MEM_lockfree_freeN(void *vmemh, DestructorType destructor_type)
     return;
   }
 
+  if (void (*hook)(const void *) = MEM_free_watch_hook) [[unlikely]] {
+    hook(vmemh);
+  }
+
   MemHead *memh = MEMHEAD_FROM_PTR(vmemh);
   size_t len = MEMHEAD_LEN(memh);
 

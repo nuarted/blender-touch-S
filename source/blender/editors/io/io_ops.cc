@@ -46,6 +46,10 @@ void ED_operatortypes_io()
 #ifdef WITH_USD
   WM_operatortype_append(WM_OT_usd_import);
   WM_operatortype_append(WM_OT_usd_export);
+  WM_operatortype_append(WM_OT_usd_instances_make_real);
+#  ifdef WITH_APPLE_CROSSPLATFORM
+  WM_operatortype_append(WM_OT_usd_share);
+#  endif
   ed::io::usd_file_handler_add();
 #endif
 

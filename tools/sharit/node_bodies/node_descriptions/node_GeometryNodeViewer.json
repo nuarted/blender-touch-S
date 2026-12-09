@@ -1,0 +1,52 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_viewer.cc (and one layout item of the declaration, there when the viewer has a geometry and a field input)",
+  "sections": [
+    {
+      "id": "GeometryNodeViewer_layout_0",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "domain",
+          "text": "-"
+        }
+      ]
+    },
+    {
+      "id": "GeometryNodeViewer_draw_buttons_ex",
+      "hide_header": false,
+      "title": "Properties",
+      "data": "node",
+      "rows": [],
+      "children": [
+        {
+          "id": "viewer_items",
+          "title": "Viewer Items",
+          "closed": false,
+          "data": "node",
+          "rows": [
+            {
+              "list": "viewer_items",
+              "text": "-",
+              "active": "active_index",
+              "add": "node.geometry_nodes_viewer_item_add",
+              "remove": "node.geometry_nodes_viewer_item_remove",
+              "move": "node.geometry_nodes_viewer_item_move",
+              "move_prop": "direction"
+            },
+            {
+              "prop": "active_item.socket_type",
+              "when": "active_item"
+            },
+            {
+              "prop": "active_item.auto_remove",
+              "when": "active_item"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -304,7 +304,27 @@ class VIEW3D_FH_vdb_volume(FileHandler):
         return context.space_data and context.space_data.type == 'VIEW_3D'
 
 
+class VIEW3D_OT_touch_frame(bpy.types.Operator):
+    """Frame the selection, or everything when nothing is selected (touch double tap)"""
+    bl_idname = "view3d.touch_frame"
+    bl_label = "Frame (Touch)"
+
+    @classmethod
+    def poll(cls, context):
+        return context.area is not None and context.area.type == 'VIEW_3D'
+
+    def execute(self, context):
+        ob = context.active_object
+        selected = bool(context.selected_objects) or (ob is not None and ob.mode != 'OBJECT')
+        if selected:
+            bpy.ops.view3d.view_selected('EXEC_DEFAULT', True)
+        else:
+            bpy.ops.view3d.view_all('EXEC_DEFAULT', True)
+        return {'FINISHED'}
+
+
 classes = (
+    VIEW3D_OT_touch_frame,
     VIEW3D_OT_edit_mesh_extrude_individual_move,
     VIEW3D_OT_edit_mesh_extrude_move,
     VIEW3D_OT_edit_mesh_extrude_shrink_fatten,

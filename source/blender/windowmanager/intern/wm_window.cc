@@ -23,7 +23,13 @@
 #include "DNA_listBase.h"
 #include "DNA_screen_types.h"
 #include "DNA_windowmanager_types.h"
+#include "DNA_userdef_types.h"
+#include "DNA_view3d_types.h"
 #include "DNA_workspace_types.h"
+#if (WITH_APPLE_CROSSPLATFORM)
+#  include "DNA_object_types.h"
+#  include "DNA_space_types.h"
+#endif
 
 #include "MEM_guardedalloc.h"
 
@@ -44,6 +50,7 @@
 #include "BLI_string_utf8.hh"
 #include "BLI_system.hh"
 #include "BLI_time.hh"
+#include "BLI_timer.hh"
 
 #include "BLT_translation.hh"
 
@@ -66,6 +73,8 @@
 #include "RNA_enum_types.hh"
 
 #include "WM_api.hh"
+#include "WM_ios_input_table.hh"
+#include "ED_sharit_running_tool.hh"
 #include "WM_keymap.hh"
 #include "WM_types.hh"
 #include "wm.hh"
@@ -97,6 +106,7 @@
 #include "GPU_context.hh"
 #include "GPU_framebuffer.hh"
 #include "GPU_init_exit.hh"
+#include "GPU_shader.hh"
 
 #include "UI_resources.hh"
 
@@ -107,6 +117,11 @@
 /* For assert. */
 #ifndef NDEBUG
 #  include "BLI_threads.hh"
+#endif
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* SHARiT: the Switch 2 driver's battery sampling (`GHOST_Switch2ControllerIOS.mm`). */
+void GHOST_Switch2Controller_setBatteryWanted(bool on);
 #endif
 
 namespace blender {
@@ -602,7 +617,7 @@ static void wm_window_title_text(wmWindowManager *wm,
       }
     }
     else {
-      win_title.append(StringRef("Blender"));
+      win_title.append(StringRef("-=S=-"));
     }
     return;
   }
@@ -2030,6 +2045,11 @@ static bool ghost_event_proc(const GHOST_IEvent *ghost_event, GHOST_TUserDataPtr
     case GHOST_kEventOpenMainFile: {
       const char *path = static_cast<const char *>(data);
 
+      /* -=S=- hook (usd U3): a document Blender imports rather than opens (USD) is imported into
+       * the open file (`wm_sharit_open_document.cc`). */
+      if (path && path[0] != '\0' && wm_open_document_import(C, win, path)) {
+        break;
+      }
       if (path && path[0] != '\0') {
         wmOperatorType *ot = WM_operatortype_find("WM_OT_open_mainfile", false);
         /* Operator needs a valid window in context, ensures it is correctly set. */
@@ -2258,6 +2278,118 @@ static bool wm_window_timers_process(const bContext *C, int *sleep_us_p)
   return has_event;
 }
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* -------------------------------------------------------------------- */
+/** \name SHARiT: whether the main loop has anything to do (F7 step 4, the idle stop)
+ *
+ * iOS's main loop runs one turn per display frame (GHOST_SystemIOS). After a second with nothing
+ * happening, GHOST asks here whether a turn can find work: when not, the display's frames stop
+ * until a wake (an event pushed, a control's action, the system) or the next timer due. Read only.
+ * \{ */
+
+/**
+ * Why the loop can't stop now (0: nothing, it can). Kept in step with GHOST_SystemIOS.mm's
+ * names, for perf.log: 1 events, 2 notifiers, 3 draw, 4 modal, 5 playback, 6 job, 7 shaders,
+ * 8 view_render, 9 gamepad.
+ * \a r_due_in: seconds until the next timer of the window manager's or of Python's
+ * (`bpy.app.timers`) is due (0 when one is late); -1 with none.
+ */
+int WM_ios_loop_busy(double *r_due_in)
+{
+  *r_due_in = -1.0;
+  Main *bmain = G_MAIN;
+  wmWindowManager *wm = bmain ? bmain->wm.first() : nullptr;
+  if (wm == nullptr) {
+    return 0;
+  }
+  if (!BLI_listbase_is_empty(&wm->runtime->notifier_queue)) {
+    return 2;
+  }
+  for (wmWindow &win : wm->windows) {
+    if (!BLI_listbase_is_empty(&win.runtime->event_queue)) {
+      return 1;
+    }
+    /* A running tool (an operator's modal handler) or Blender's interface handling something
+     * (a menu, a popover, a button or panel being dragged). Not the window's standing keymaps:
+     * "Screen Editing" is always on the modal list (`wm_window_ghostwindow_add`). */
+    for (const wmEventHandler &handler : win.runtime->modalhandlers) {
+      if (handler.type == WM_HANDLER_TYPE_UI ||
+          (handler.type == WM_HANDLER_TYPE_OP &&
+           reinterpret_cast<const wmEventHandler_Op &>(handler).op != nullptr))
+      {
+        return 4;
+      }
+    }
+    bScreen *screen = WM_window_get_active_screen(&win);
+    if (screen == nullptr) {
+      continue;
+    }
+    /* As `wm_draw_update_test_window`: something tagged for its next draw. */
+    if (screen->do_refresh || screen->do_draw || screen->do_draw_gesture ||
+        screen->do_draw_paintcursor || screen->do_draw_drag)
+    {
+      return 3;
+    }
+    for (ARegion &region : screen->regionbase) {
+      if (region.runtime->visible && (region.runtime->do_draw || region.runtime->do_draw_paintcursor))
+      {
+        return 3;
+      }
+    }
+    ED_screen_areas_iter (&win, screen, area) {
+      for (ARegion &region : area->regionbase) {
+        if (region.runtime->visible &&
+            (region.runtime->do_draw || region.runtime->do_draw_paintcursor))
+        {
+          return 3;
+        }
+        /* A render engine drawing in the 3D view (Cycles' viewport): it asks for its draws from
+         * its own thread, read by the turn's draw test. */
+        if (area->spacetype == SPACE_VIEW3D && region.regiontype == RGN_TYPE_WINDOW &&
+            region.regiondata &&
+            static_cast<const RegionView3D *>(region.regiondata)->view_render != nullptr)
+        {
+          return 8;
+        }
+      }
+    }
+  }
+  if (ED_screen_ios_edges_animating()) {
+    return 3;
+  }
+  if (ED_screen_animation_playing(wm)) {
+    return 5;
+  }
+  if (WM_jobs_has_running(wm, nullptr, WM_JOB_TYPE_ANY)) {
+    return 6;
+  }
+  /* Shader compiles are not jobs (`bpy.app.is_job_running('SHADER_COMPILATION')` reads this). */
+  if (GPU_is_init() && GPU_shader_compiler_has_pending_work()) {
+    return 7;
+  }
+  /* A connected pad steering the view: its state is read each turn (`gamepad_tick`). */
+  wmGamepadState pad;
+  if ((U.gamepad_navigation.flag & USER_GAMEPAD_NAV_ENABLED) && WM_gamepad_state_get(&pad) &&
+      pad.connected)
+  {
+    return 9;
+  }
+  const double now = BLI_time_now_seconds();
+  double due = BLI_timer_next_due();
+  for (const wmTimer &wt : wm->runtime->timers) {
+    if (!(wt.flags & WM_TIMER_TAGGED_FOR_REMOVAL) && !wt.sleep) {
+      due = std::min(due, wt.time_next);
+    }
+  }
+  if (due != DBL_MAX) {
+    *r_due_in = std::max(0.0, due - now);
+  }
+  return 0;
+}
+
+/** \} */
+#endif /* WITH_APPLE_CROSSPLATFORM */
+
 void wm_window_events_process(const bContext *C)
 {
   PRF_scope(ProfileCategory::Core);
@@ -2296,6 +2428,7 @@ void wm_window_events_process(const bContext *C)
 /** \name Ghost Init/Exit
  * \{ */
 
+
 #ifdef WITH_GHOST_CSD
 static int32_t wm_window_csd_layout_callback(const int32_t window_size[2],
                                              const int32_t fractional_scale[2],
@@ -2331,6 +2464,210 @@ const GHOST_CSD_Layout *WM_window_csd_layout_get()
 
 #endif /* WITH_GHOST_CSD */
 
+#if (WITH_APPLE_CROSSPLATFORM)
+/**
+ * Touch navigation: what a finger touch does at a GHOST position, see #GHOST_TTouchRegionFlags.
+ * Fingers navigate a 3D View's (or an Image/UV Editor's) main region; everywhere else, and while
+ * a menu or popup is open, they act as the mouse. The Apple Pencil is never asked about.
+ */
+static eWM_IOSRegionKind wm_ios_touch_region_kind(GHOST_IWindow *ghost_window,
+                                                  int32_t x,
+                                                  int32_t y,
+                                                  eWM_IOSInputState *r_state)
+{
+  *r_state = WM_IOS_INPUT_IDLE;
+  wmWindow *win = ghost_window ? static_cast<wmWindow *>(ghost_window->getUserData()) : nullptr;
+  if (win == nullptr) {
+    return WM_IOS_REGION_OTHER;
+  }
+  bScreen *screen = WM_window_get_active_screen(win);
+  if (screen == nullptr) {
+    return WM_IOS_REGION_OTHER;
+  }
+  /* Menus and popups are temporary screen regions: the next touch goes to them. Only a real one
+   * (menu, popover, dialog, pie: it runs a window modal UI handler). A passive one (a tooltip, a
+   * report) must not turn finger navigation into tool drags (hand test 3). */
+  if (!BLI_listbase_is_empty(&screen->regionbase)) {
+    bool popup_handler = false;
+    for (const wmEventHandler &handler : win->runtime->modalhandlers) {
+      popup_handler = popup_handler || handler.type == WM_HANDLER_TYPE_UI;
+    }
+    if (popup_handler) {
+      *r_state = WM_IOS_INPUT_POPUP;
+      return WM_IOS_REGION_OTHER;
+    }
+    /* Development: what the passive region is (once each). */
+    static const void *logged = nullptr;
+    const ARegion *first = screen->regionbase.first();
+    if (first != logged) {
+      logged = first;
+      char line[160];
+      SNPRINTF(line, "touch: passive temporary region (type %d, %dx%d%s) doesn't block navigation",
+               int(first->regiontype), int(first->winx), int(first->winy),
+               (screen->tool_tip && screen->tool_tip->region == first) ? ", the tooltip" : "");
+      WM_ios_lifecycle_log(line);
+    }
+  }
+
+  int xy[2] = {x, y};
+  wm_cursor_position_from_ghost_screen_coords(win, &xy[0], &xy[1]);
+
+  /* Classic: near an editor edge a finger drag moves the edge (as the mouse would), never
+   * orbits or scrolls what's under it. */
+  if (WM_ios_touch_ux() && ED_screen_ios_finger_edge(win, screen, xy[0], xy[1])) {
+    return WM_IOS_REGION_OTHER;
+  }
+
+  ScrArea *area = BKE_screen_find_area_xy(screen, SPACE_TYPE_ANY, xy);
+  if (area == nullptr) {
+    return WM_IOS_REGION_OTHER;
+  }
+  /* The region drawn there: a toolbar, sidebar or header over the main region is not it. */
+  ARegion *region = ED_area_find_region_xy_visual(area, RGN_TYPE_ANY, xy);
+  if (region == nullptr) {
+    return WM_IOS_REGION_OTHER;
+  }
+  /* Classic: empty space of a scrollable list or panel region (not a 3D View or Image
+   * editor's main region, which fingers navigate), where a flick keeps scrolling. */
+  eWM_IOSRegionKind scroll_kind = WM_IOS_REGION_OTHER;
+  if (WM_ios_touch_ux() &&
+      (region->v2d.scroll & (V2D_SCROLL_LEFT | V2D_SCROLL_RIGHT | V2D_SCROLL_TOP |
+                             V2D_SCROLL_BOTTOM)) &&
+      !(region->regiontype == RGN_TYPE_WINDOW && ELEM(area->spacetype, SPACE_VIEW3D, SPACE_IMAGE)))
+  {
+    rcti point;
+    BLI_rcti_init(&point, xy[0], xy[0], xy[1], xy[1]);
+    /* Empty space, or a control a finger only taps (a drag there scrolls, see
+     * #UI_ios_button_is_tap_only). */
+    const blender::ui::Button *but = blender::ui::region_but_find_rect_over(region, &point);
+    if (but == nullptr || blender::ui::UI_ios_button_is_tap_only(but, true)) {
+      scroll_kind = WM_IOS_REGION_LIST;
+    }
+  }
+  if (region->regiontype != RGN_TYPE_WINDOW) {
+    return scroll_kind;
+  }
+
+  const Scene *scene = WM_window_get_active_scene(win);
+  ViewLayer *view_layer = WM_window_get_active_view_layer(win);
+  BKE_view_layer_synced_ensure(*G_MAIN, scene, view_layer);
+  const Object *ob = BKE_view_layer_active_object_get(view_layer);
+  const int mode = ob ? ob->mode : OB_MODE_OBJECT;
+
+  if (area->spacetype == SPACE_VIEW3D) {
+    /* A tap selects, except where a click paints or sculpts. */
+    if (mode & (OB_MODE_ALL_PAINT | OB_MODE_ALL_PAINT_GPENCIL | OB_MODE_SCULPT_CURVES)) {
+      return WM_IOS_REGION_VIEW3D_PAINT;
+    }
+    /* A long press opens the context menu of object, edit and pose modes. */
+    if (mode == OB_MODE_OBJECT || (mode & (OB_MODE_EDIT | OB_MODE_POSE))) {
+      return WM_IOS_REGION_VIEW3D_OBJECT;
+    }
+    return WM_IOS_REGION_VIEW3D_SELECT;
+  }
+  if (area->spacetype == SPACE_IMAGE) {
+    /* Taps select UVs and a long press opens the UV context menu, when editing UVs. */
+    const SpaceImage *sima = area->spacedata.first_as<SpaceImage>();
+    if (sima && sima->mode == SI_MODE_UV && (mode & OB_MODE_EDIT)) {
+      return WM_IOS_REGION_IMAGE_UV;
+    }
+    return WM_IOS_REGION_IMAGE_VIEW;
+  }
+  return scroll_kind;
+}
+
+/** The same answer as #GHOST_TTouchRegionFlags (SHARiT's self-tests still ask for these). */
+static int wm_ghost_touch_region_flags(GHOST_IWindow *ghost_window, int32_t x, int32_t y)
+{
+  eWM_IOSInputState state;
+  switch (wm_ios_touch_region_kind(ghost_window, x, y, &state)) {
+    case WM_IOS_REGION_VIEW3D_OBJECT:
+      return GHOST_kTouchRegionNavigate3D | GHOST_kTouchRegionTapSelect |
+             GHOST_kTouchRegionContextMenu;
+    case WM_IOS_REGION_VIEW3D_SELECT:
+      return GHOST_kTouchRegionNavigate3D | GHOST_kTouchRegionTapSelect;
+    case WM_IOS_REGION_VIEW3D_PAINT:
+      return GHOST_kTouchRegionNavigate3D;
+    case WM_IOS_REGION_IMAGE_UV:
+      return GHOST_kTouchRegionNavigate2D | GHOST_kTouchRegionTapSelect |
+             GHOST_kTouchRegionContextMenu;
+    case WM_IOS_REGION_IMAGE_VIEW:
+      return GHOST_kTouchRegionNavigate2D;
+    case WM_IOS_REGION_LIST:
+      return GHOST_kTouchRegionScroll;
+    case WM_IOS_REGION_OTHER:
+      break;
+  }
+  return 0;
+}
+
+/* The pie system is on (`GHOST_NativeUIIOS.mm`); iPadOS's Pencil setting for a gesture of the
+ * barrel says Ignore (`GHOST_WindowIOS.mm`). */
+extern "C" bool GHOST_iosPieSystemActive();
+extern "C" bool GHOST_iosPencilSettingIgnored(int gesture);
+
+/**
+ * SHARiT's input table (F4): what a gesture at a GHOST position becomes. The window's gesture
+ * handlers ask here; the answer comes from the one table in `wm_ios_input_table.cc`.
+ */
+static int wm_ghost_ios_input_action(GHOST_IWindow *ghost_window,
+                                     const int32_t x,
+                                     const int32_t y,
+                                     const int pointer,
+                                     const int gesture,
+                                     const bool native_style)
+{
+  eWM_IOSInputState state = WM_IOS_INPUT_IDLE;
+  eWM_IOSRegionKind kind = WM_IOS_REGION_OTHER;
+  /* A tool that runs is asked about first, for the Pencil too (never under a popup of
+   * Blender's: that takes the touch). */
+  const wmWindow *win = ghost_window ? static_cast<wmWindow *>(ghost_window->getUserData()) :
+                                       nullptr;
+  const int tool = WM_ios_input_gesture_asks_region(gesture) ? ED_sharit_running_tool_kind(win) :
+                                                               0;
+  if (tool != 0) {
+    eWM_IOSInputState popup = WM_IOS_INPUT_IDLE;
+    wm_ios_touch_region_kind(ghost_window, x, y, &popup);
+    state = (popup == WM_IOS_INPUT_POPUP) ? WM_IOS_INPUT_POPUP :
+            (tool == 2)                   ? WM_IOS_INPUT_TOOL_POINT :
+                                            WM_IOS_INPUT_TOOL_VALUE;
+  }
+  /* The Apple Pencil is never asked where it is: it is the mouse everywhere. */
+  if (state == WM_IOS_INPUT_IDLE && pointer == GHOST_kIOSPointerFinger &&
+      WM_ios_input_gesture_asks_region(gesture))
+  {
+    kind = wm_ios_touch_region_kind(ghost_window, x, y, &state);
+  }
+  /* The Pencil's barrel: its rows ask whether the pie system is on and what iPadOS's own
+   * setting for the gesture says. */
+  bool pie_on = false, setting_ignore = false;
+  if (ELEM(gesture, GHOST_kIOSGestureBarrelDoubleTap, GHOST_kIOSGestureBarrelSqueeze)) {
+    pie_on = GHOST_iosPieSystemActive();
+    setting_ignore = GHOST_iosPencilSettingIgnored(gesture);
+  }
+  /* Two fingers: what runs modally (a transform navigates with Alt; Fly and Walk take none). */
+  const int running = ELEM(gesture, GHOST_kIOSGestureTwoFingerDrag, GHOST_kIOSGesturePinch) ?
+                          ED_sharit_running_tool_two_fingers(win) :
+                          int(WM_IOS_RUNNING_NONE);
+  return WM_ios_input_action(
+      pointer, gesture, kind, state, native_style, pie_on, setting_ignore, running);
+}
+
+/** Where Blender's cursor is, for a drag that moves it by its own travel. */
+static bool wm_ghost_ios_cursor(GHOST_IWindow *ghost_window, int32_t *r_x, int32_t *r_y)
+{
+  wmWindow *win = ghost_window ? static_cast<wmWindow *>(ghost_window->getUserData()) : nullptr;
+  if (win == nullptr || win->runtime == nullptr || win->runtime->eventstate == nullptr) {
+    return false;
+  }
+  int xy[2] = {win->runtime->eventstate->xy[0], win->runtime->eventstate->xy[1]};
+  wm_cursor_position_to_ghost_screen_coords(win, &xy[0], &xy[1]);
+  *r_x = xy[0];
+  *r_y = xy[1];
+  return true;
+}
+#endif
+
 void wm_ghost_init(bContext *C)
 {
   if (g_system) {
@@ -2357,6 +2694,11 @@ void wm_ghost_init(bContext *C)
   }
 #if !(defined(WIN32) || defined(__APPLE__))
   g_system_backend_id = GHOST_ISystem::getSystemBackend();
+#endif
+#if (WITH_APPLE_CROSSPLATFORM)
+  GHOST_ISystem::setTouchRegionFlagsCallback(wm_ghost_touch_region_flags);
+  GHOST_ISystem::setIOSInputActionCallback(wm_ghost_ios_input_action);
+  GHOST_ISystem::setIOSCursorCallback(wm_ghost_ios_cursor);
 #endif
 
   GHOST_Debug debug = {0};
@@ -2430,6 +2772,144 @@ const char *WM_ghost_backend()
   return g_system ? "DEFAULT" : "NONE";
 #endif
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+bool WM_gamepad_state_get(wmGamepadState *r_state)
+{
+  GHOST_GamepadState state;
+  const bool connected = g_system && GHOST_ISystem::getGamepadState(state);
+  r_state->connected = connected;
+  STRNCPY_UTF8(r_state->name, state.name);
+  r_state->left_x = state.left_x;
+  r_state->left_y = state.left_y;
+  r_state->right_x = state.right_x;
+  r_state->right_y = state.right_y;
+  r_state->left_trigger = state.left_trigger;
+  r_state->right_trigger = state.right_trigger;
+  r_state->buttons = state.buttons;
+  /* SHARiT: the battery. */
+  r_state->power_info = state.power_info;
+  r_state->battery_lost = state.battery_lost;
+  r_state->battery_level = state.battery_level;
+  r_state->battery_state = state.battery_state;
+  return connected;
+}
+
+void WM_gamepad_battery_wanted(const bool on)
+{
+  ::GHOST_Switch2Controller_setBatteryWanted(on);
+}
+
+void WM_ios_native_ui_set_enabled(const bool enabled)
+{
+  if (g_system) {
+    GHOST_ISystem::setNativeUIEnabled(enabled);
+  }
+}
+
+void WM_ios_native_ui_set_state(const char *json)
+{
+  if (g_system) {
+    GHOST_ISystem::setNativeUIState(json);
+  }
+}
+
+bool WM_ios_viewport_background(int *r_type, unsigned char r_primary[3], unsigned char r_secondary[3])
+{
+  if (U.interface_style.style != USER_INTERFACE_STYLE_NATIVE_IOS) {
+    return false;
+  }
+  float primary[3], secondary[3];
+  GHOST_ISystem::getNativeViewportBackground(r_type, primary, secondary);
+  for (int i = 0; i < 3; i++) {
+    r_primary[i] = uchar(std::clamp(primary[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+    r_secondary[i] = uchar(std::clamp(secondary[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+  }
+  return true;
+}
+
+bool WM_ios_sculpt_look(WMIOSSculptLook *r_look)
+{
+  *r_look = WMIOSSculptLook();
+  /* Touch takes the same look for its Sculpt Mode's cursor (`sharit_cursor_look`): the values
+   * live in GHOST with their defaults whatever the style. */
+  if (!ELEM(U.interface_style.style,
+            USER_INTERFACE_STYLE_NATIVE_IOS,
+            USER_INTERFACE_STYLE_TOUCH))
+  {
+    return false;
+  }
+  GHOST_NativeSculptLook look;
+  GHOST_ISystem::getNativeSculptLook(&look);
+  for (int i = 0; i < 3; i++) {
+    r_look->falloff_center[i] = look.falloff_center[i];
+    r_look->falloff_edge[i] = look.falloff_edge[i];
+    r_look->ring_color[i] = look.ring_color[i];
+  }
+  r_look->falloff_opacity = look.falloff_opacity;
+  r_look->falloff_shading = look.falloff_shading;
+  r_look->ring_opacity = look.ring_opacity;
+  r_look->ring_width = look.ring_width;
+  r_look->material_gray = look.material_gray;
+  return true;
+}
+
+void WM_ios_native_ui_set_config_dir(const char *dir)
+{
+  GHOST_ISystem::setNativeUIConfigDir(dir);
+}
+
+void WM_ios_native_ui_background_tick()
+{
+  /* The viewport background settings changed (the sheet updates them live): redraw. */
+  static uint32_t last_generation = 0;
+  int type;
+  float primary[3], secondary[3];
+  const uint32_t generation = GHOST_ISystem::getNativeViewportBackground(
+      &type, primary, secondary);
+  /* Same for the sculpt look (brush falloff colors, material gray). */
+  static uint32_t last_look_generation = 0;
+  GHOST_NativeSculptLook look;
+  const uint32_t look_generation = GHOST_ISystem::getNativeSculptLook(&look);
+  if (generation != last_generation || look_generation != last_look_generation) {
+    last_generation = generation;
+    last_look_generation = look_generation;
+    WM_main_add_notifier(NC_WINDOW, nullptr);
+  }
+}
+
+bool WM_ios_system_ui_font_path(char *r_buf, const size_t buf_size)
+{
+  return GHOST_ISystem::getSystemUIFontPath(r_buf, buf_size);
+}
+
+bool WM_ios_system_mono_font_path(char *r_buf, const size_t buf_size)
+{
+  return GHOST_ISystem::getSystemMonoFontPath(r_buf, buf_size);
+}
+
+bool WM_ios_render_system_symbol(const char *name, const int size, unsigned char *r_alpha)
+{
+  return GHOST_ISystem::renderSystemSymbol(name, size, r_alpha);
+}
+
+bool WM_ios_native_ui_pop_command(char *r_buf, const size_t buf_size)
+{
+  return g_system && GHOST_ISystem::popNativeUICommand(r_buf, buf_size);
+}
+
+bool WM_ios_native_ui_is_modal()
+{
+  return g_system && GHOST_ISystem::isNativeUIModal();
+}
+
+void WM_gamepad_set_modifier_keys(const bool shift, const bool ctrl, const bool alt)
+{
+  if (g_system) {
+    GHOST_ISystem::setGamepadModifierKeys(shift, ctrl, alt);
+  }
+}
+#endif
 
 GHOST_TDrawingContextType wm_ghost_drawing_context_type(const GPUBackendType gpu_backend)
 {

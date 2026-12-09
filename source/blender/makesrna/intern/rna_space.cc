@@ -741,6 +741,7 @@ static const EnumPropertyItem spreadsheet_table_id_type_items[] = {
 #  include "BKE_nla.hh"
 #  include "BKE_node.hh"
 #  include "BKE_paint.hh"
+#  include "BKE_paint_bvh.hh"
 #  include "BKE_preferences.h"
 #  include "BKE_scene.hh"
 #  include "BKE_scene_context.hh"
@@ -1536,6 +1537,58 @@ static IDProperty **rna_View3DShading_idprops(PointerRNA *ptr)
   return &shading->prop;
 }
 
+#  ifdef WITH_APPLE_CROSSPLATFORM
+#  include "BLI_sharit_dev_switch.hh"
+
+/**
+ * SHARiT (iOS): whether \a ob draws through its pbvh::Tree with or without an external render
+ * engine, the rule of #BKE_sculptsession_use_pbvh_draw (which needs the region's engine).
+ */
+static bool sharit_sculpt_draws_from_pbvh(const Object &ob, const bool external_engine)
+{
+  const SculptSession *ss = ob.runtime->sculpt_session;
+  if (ss == nullptr || ss->mode_type != OB_MODE_SCULPT) {
+    return false;
+  }
+  const blender::bke::pbvh::Tree *pbvh = blender::bke::object::pbvh_get(ob);
+  if (pbvh == nullptr) {
+    return false;
+  }
+  switch (pbvh->type()) {
+    case blender::bke::pbvh::Type::Mesh:
+      return !(ss->shapekey_active || ss->deform_modifiers_active || external_engine);
+    case blender::bke::pbvh::Type::BMesh:
+      return !external_engine;
+    case blender::bke::pbvh::Type::Grids:
+      return true;
+  }
+  return false;
+}
+
+/**
+ * SHARiT (iOS): the geometry tag below is needed when the view starts drawing a sculpt object
+ * from its evaluated mesh, which sculpting leaves stale while the view draws from the pbvh::Tree
+ * (Rendered with an external engine such as Cycles; a mesh with a deform modifier or a shape
+ * key). Switching Solid to Material Preview or to EEVEE's Rendered keeps the object on its
+ * pbvh::Tree: the recalculation (45-55 ms at 1.57M, then a draw cache rebuild) changes nothing
+ * drawn. So it is skipped for an object that draws from its pbvh::Tree both before (no external
+ * engine was drawing this view) and after. `sharit_shading_recalc_all_` "on": Blender's rule
+ * (every sculpt object tagged).
+ */
+static bool sharit_shading_recalc_needed(const Object &ob,
+                                         const View3DShading &shading,
+                                         const Scene *scene,
+                                         const bool was_external)
+{
+  if (SHARIT_DEV_SWITCH("sharit_shading_recalc_all_")) {
+    return true;
+  }
+  const bool external = shading.type == OB_RENDER && !BKE_scene_uses_blender_eevee(scene) &&
+                        !BKE_scene_uses_blender_workbench(scene);
+  return was_external || external || !sharit_sculpt_draws_from_pbvh(ob, false);
+}
+#  endif
+
 static void rna_3DViewShading_type_update(Main *bmain, Scene *scene, PointerRNA *ptr)
 {
   ID *id = ptr->owner_id;
@@ -1547,10 +1600,33 @@ static void rna_3DViewShading_type_update(Main *bmain, Scene *scene, PointerRNA 
   if (shading->type == OB_MATERIAL ||
       (shading->type == OB_RENDER && !BKE_scene_uses_blender_workbench(scene)))
   {
+#  ifdef WITH_APPLE_CROSSPLATFORM
+    /* SHARiT: an external engine was drawing this view before the switch (its render preview
+     * is stopped below, after this). */
+    bool was_external = false;
+    for (ScrArea &area : id_cast<bScreen *>(ptr->owner_id)->areabase) {
+      for (SpaceLink &sl : area.spacedata) {
+        if (sl.spacetype == SPACE_VIEW3D && &((View3D *)&sl)->shading == shading) {
+          for (ARegion &region : area.regionbase) {
+            if (region.regiontype == RGN_TYPE_WINDOW && region.regiondata &&
+                static_cast<RegionView3D *>(region.regiondata)->view_render != nullptr)
+            {
+              was_external = true;
+            }
+          }
+        }
+      }
+    }
+#  endif
     /* When switching from workbench to render or material mode the geometry of any
      * active sculpt session needs to be recalculated. */
     for (Object &ob : bmain->objects) {
       if (ob.runtime->sculpt_session) {
+#  ifdef WITH_APPLE_CROSSPLATFORM
+        if (!sharit_shading_recalc_needed(ob, *shading, scene, was_external)) {
+          continue;
+        }
+#  endif
         DEG_id_tag_update(&ob.id, ID_RECALC_GEOMETRY);
       }
     }

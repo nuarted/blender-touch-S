@@ -1,0 +1,22 @@
+{
+  "root": "node",
+  "source": "source/blender/nodes/geometry/nodes/node_geo_gizmo_linear.cc",
+  "sections": [
+    {
+      "id": "GeometryNodeGizmoLinear_draw_buttons",
+      "hide_header": true,
+      "title": "",
+      "data": "node",
+      "rows": [
+        {
+          "prop": "color_id",
+          "text": "-"
+        },
+        {
+          "prop": "draw_style",
+          "text": "-"
+        }
+      ]
+    }
+  ]
+}

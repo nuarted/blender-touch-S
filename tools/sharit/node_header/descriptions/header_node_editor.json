@@ -1,0 +1,338 @@
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "tree",
+      "side": "leading",
+      "rows": [
+        {
+          "kind": "enum",
+          "prop": "shader_type",
+          "when": "tree_type == 'ShaderNodeTree'"
+        },
+        {
+          "kind": "enum",
+          "prop": "texture_type",
+          "when": "tree_type == 'TextureNodeTree'"
+        },
+        {
+          "kind": "enum",
+          "prop": "node_tree_sub_type",
+          "when": "tree_type == 'CompositorNodeTree' or tree_type == 'GeometryNodeTree'"
+        },
+        {
+          "kind": "operator",
+          "operator": "sharit.node_add_sheet",
+          "icon": "ADD",
+          "text": "Add"
+        },
+        {
+          "kind": "menus",
+          "text": "Menus",
+          "icon": "COLLAPSEMENU",
+          "when": "not (tree_type == 'ShaderNodeTree' and ((shader_type == 'OBJECT' and not object) or (shader_type == 'LINESTYLE' and not view_layer.freestyle_settings.linesets.active)))",
+          "segments": [
+            {
+              "menu": "NODE_MT_view",
+              "text": "View"
+            },
+            {
+              "menu": "NODE_MT_select",
+              "text": "Select"
+            },
+            {
+              "menu": "NODE_MT_node",
+              "text": "Node"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shader_object",
+      "side": "leading",
+      "when": "tree_type == 'ShaderNodeTree' and shader_type == 'OBJECT' and object",
+      "rows": [
+        {
+          "kind": "popover",
+          "popover": "NODE_PT_material_slots",
+          "popover_set": "popover_node_material_slots",
+          "popover_height": 320,
+          "text": "Slot",
+          "when": "object.type != 'LIGHT'",
+          "enabled": "not pin and object.type in {'MESH', 'CURVE', 'SURFACE', 'FONT', 'META', 'GPENCIL', 'VOLUME', 'CURVES', 'POINTCLOUD'}"
+        },
+        {
+          "kind": "id",
+          "prop": "object.active_material",
+          "new": "material.new",
+          "when": "object.type != 'LIGHT'",
+          "enabled": "not pin and object.type in {'MESH', 'CURVE', 'SURFACE', 'FONT', 'META', 'GPENCIL', 'VOLUME', 'CURVES', 'POINTCLOUD'}"
+        }
+      ]
+    },
+    {
+      "id": "shader_world",
+      "side": "leading",
+      "when": "tree_type == 'ShaderNodeTree' and shader_type == 'WORLD'",
+      "rows": [
+        {
+          "kind": "operator",
+          "operator": "world.convert_volume_to_mesh",
+          "icon": "WORLD",
+          "text": "Convert Volume",
+          "when": "id and scene.world and scene.world.use_eevee_finite_volume"
+        },
+        {
+          "kind": "id",
+          "prop": "scene.world",
+          "new": "world.new",
+          "enabled": "not pin"
+        }
+      ]
+    },
+    {
+      "id": "shader_linestyle",
+      "side": "leading",
+      "when": "tree_type == 'ShaderNodeTree' and shader_type == 'LINESTYLE' and view_layer.freestyle_settings.linesets.active",
+      "rows": [
+        {
+          "kind": "toggle",
+          "prop": "id.use_nodes",
+          "when": "id"
+        },
+        {
+          "kind": "id",
+          "prop": "view_layer.freestyle_settings.linesets.active.linestyle",
+          "new": "scene.freestyle_linestyle_new",
+          "enabled": "not pin"
+        }
+      ]
+    },
+    {
+      "id": "texture",
+      "side": "leading",
+      "when": "tree_type == 'TextureNodeTree'",
+      "rows": [
+        {
+          "kind": "toggle",
+          "prop": "id.use_nodes",
+          "when": "id"
+        },
+        {
+          "kind": "id",
+          "prop": "id_from.texture",
+          "new": "texture.new",
+          "when": "id_from and texture_type == 'BRUSH'"
+        },
+        {
+          "kind": "id",
+          "prop": "id_from.active_texture",
+          "new": "texture.new",
+          "when": "id_from and texture_type != 'BRUSH'"
+        }
+      ]
+    },
+    {
+      "id": "compositor",
+      "side": "leading",
+      "when": "tree_type == 'CompositorNodeTree'",
+      "rows": [
+        {
+          "kind": "id",
+          "when": "node_tree_sub_type == 'SCENE'",
+          "segments": [
+            {
+              "prop": "node_tree",
+              "new": "scene.new_compositor_effect_node_group",
+              "when": "pin"
+            },
+            {
+              "prop": "scene.compositor_effects.active.node_group",
+              "new": "scene.duplicate_compositor_effect_node_group",
+              "when": "scene.compositor_effects.active and scene.compositor_effects.active.node_group"
+            },
+            {
+              "prop": "scene.compositor_effects.active.node_group",
+              "new": "scene.new_compositor_effect_node_group",
+              "when": "scene.compositor_effects.active"
+            },
+            {
+              "prop": "node_tree",
+              "new": "scene.new_compositor_effect_node_group",
+              "when": "True"
+            }
+          ],
+          "enabled": "not pin"
+        },
+        {
+          "kind": "id",
+          "when": "node_tree_sub_type == 'SEQUENCER'",
+          "segments": [
+            {
+              "prop": "workspace.sequencer_scene.sequence_editor.active_strip.node_group",
+              "new": "node.new_compositor_sequencer_node_group",
+              "when": "not pin and workspace.sequencer_scene.sequence_editor.active_strip.type == 'COMPOSITOR'"
+            },
+            {
+              "prop": "workspace.sequencer_scene.sequence_editor.active_strip.modifiers.active.node_group",
+              "new": "node.duplicate_compositing_modifier_node_group",
+              "when": "not pin and workspace.sequencer_scene.sequence_editor.active_strip.modifiers.active.type == 'COMPOSITOR' and workspace.sequencer_scene.sequence_editor.active_strip.modifiers.active.node_group"
+            },
+            {
+              "prop": "workspace.sequencer_scene.sequence_editor.active_strip.modifiers.active.node_group",
+              "new": "node.new_compositor_sequencer_node_group",
+              "when": "not pin and workspace.sequencer_scene.sequence_editor.active_strip.modifiers.active.type == 'COMPOSITOR'"
+            },
+            {
+              "prop": "node_tree",
+              "new": "node.new_compositor_sequencer_node_group",
+              "when": "workspace.sequencer_scene.sequence_editor.active_strip and workspace.sequencer_scene.sequence_editor.active_strip.type != 'SOUND'"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "geometry",
+      "side": "leading",
+      "when": "tree_type == 'GeometryNodeTree'",
+      "rows": [
+        {
+          "kind": "id",
+          "prop": "node_tree",
+          "new": "node.new_geometry_node_group_assign",
+          "enabled": "False",
+          "when": "node_tree_sub_type == 'MODIFIER' and pin"
+        },
+        {
+          "kind": "id",
+          "prop": "object.modifiers.active.node_group",
+          "new": "object.geometry_node_tree_copy_assign",
+          "when": "node_tree_sub_type == 'MODIFIER' and not pin and object and object.modifiers.active and object.modifiers.active.type == 'NODES' and object.modifiers.active.node_group"
+        },
+        {
+          "kind": "id",
+          "prop": "object.modifiers.active.node_group",
+          "new": "node.new_geometry_node_group_assign",
+          "when": "node_tree_sub_type == 'MODIFIER' and not pin and object and object.modifiers.active and object.modifiers.active.type == 'NODES' and not object.modifiers.active.node_group"
+        },
+        {
+          "kind": "id",
+          "prop": "node_tree",
+          "new": "node.new_geometry_nodes_modifier",
+          "when": "node_tree_sub_type == 'MODIFIER' and not pin and object and not (object.modifiers.active and object.modifiers.active.type == 'NODES')"
+        },
+        {
+          "kind": "id",
+          "prop": "selected_node_group",
+          "new": "node.new_geometry_node_group_tool",
+          "when": "node_tree_sub_type == 'TOOL'"
+        },
+        {
+          "kind": "popover",
+          "popover": "NODE_PT_geometry_node_tool_object_types",
+          "popover_set": "popover_node_tool_types",
+          "popover_height": 220,
+          "text": "Types",
+          "when": "node_tree_sub_type == 'TOOL' and node_tree"
+        },
+        {
+          "kind": "popover",
+          "popover": "NODE_PT_geometry_node_tool_mode",
+          "popover_set": "popover_node_tool_modes",
+          "popover_height": 220,
+          "text": "Modes",
+          "when": "node_tree_sub_type == 'TOOL' and node_tree"
+        },
+        {
+          "kind": "popover",
+          "popover": "NODE_PT_geometry_node_tool_options",
+          "popover_set": "popover_node_tool_options",
+          "popover_height": 200,
+          "text": "Options",
+          "when": "node_tree_sub_type == 'TOOL' and node_tree"
+        }
+      ]
+    },
+    {
+      "id": "custom",
+      "side": "leading",
+      "when": "tree_type not in {'ShaderNodeTree', 'TextureNodeTree', 'CompositorNodeTree', 'GeometryNodeTree'}",
+      "rows": [
+        {
+          "kind": "id",
+          "prop": "node_tree",
+          "new": "node.new_node_tree"
+        }
+      ]
+    },
+    {
+      "id": "pin",
+      "side": "leading",
+      "when": "not (tree_type == 'GeometryNodeTree' and node_tree_sub_type == 'TOOL')",
+      "rows": [
+        {
+          "kind": "toggle",
+          "prop": "pin"
+        }
+      ]
+    },
+    {
+      "id": "path",
+      "side": "trailing",
+      "rows": [
+        {
+          "kind": "template",
+          "template": "node_tree_path_parent"
+        }
+      ]
+    },
+    {
+      "id": "backdrop",
+      "side": "trailing",
+      "when": "tree_type == 'CompositorNodeTree' and node_tree_sub_type == 'SCENE'",
+      "rows": [
+        {
+          "kind": "toggle",
+          "prop": "show_backdrop",
+          "active": "node_tree"
+        },
+        {
+          "kind": "enum",
+          "prop": "backdrop_channels",
+          "active": "node_tree and show_backdrop"
+        },
+        {
+          "kind": "toggle_popover",
+          "prop": "show_gizmo",
+          "icon": "GIZMO",
+          "popover": "NODE_PT_gizmo_display",
+          "popover_set": "popover_node_gizmo_display",
+          "popover_height": 140,
+          "active": "node_tree"
+        }
+      ]
+    },
+    {
+      "id": "display",
+      "side": "trailing",
+      "rows": [
+        {
+          "kind": "toggle",
+          "prop": "scene.tool_settings.use_snap_node",
+          "active": "node_tree"
+        },
+        {
+          "kind": "toggle_popover",
+          "prop": "overlay.show_overlays",
+          "icon": "OVERLAY",
+          "popover": "NODE_PT_overlay",
+          "popover_set": "popover_node_overlay",
+          "popover_height": 420,
+          "active": "node_tree"
+        }
+      ]
+    }
+  ]
+}
