@@ -26,7 +26,7 @@
 #include "DNA_userdef_types.h"
 #include "DNA_view3d_types.h"
 #include "DNA_workspace_types.h"
-#if (WITH_APPLE_CROSSPLATFORM)
+#if (WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 #  include "DNA_object_types.h"
 #  include "DNA_space_types.h"
 #endif
@@ -2464,7 +2464,15 @@ const GHOST_CSD_Layout *WM_window_csd_layout_get()
 
 #endif /* WITH_GHOST_CSD */
 
-#if (WITH_APPLE_CROSSPLATFORM)
+#if (WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
+/* The -=S=- input model (the iPad's; on Android `GHOST_TouchSAndroid.cc`). Android has only the
+ * Touch style's interface (never the SHARiT style), whose touch rules are Classic's. */
+#  if (WITH_APPLE_CROSSPLATFORM)
+#    define WM_S_TOUCH_UX() WM_ios_touch_ux()
+#  else
+#    define WM_S_TOUCH_UX() true
+#  endif
+
 /**
  * Touch navigation: what a finger touch does at a GHOST position, see #GHOST_TTouchRegionFlags.
  * Fingers navigate a 3D View's (or an Image/UV Editor's) main region; everywhere else, and while
@@ -2496,6 +2504,7 @@ static eWM_IOSRegionKind wm_ios_touch_region_kind(GHOST_IWindow *ghost_window,
       *r_state = WM_IOS_INPUT_POPUP;
       return WM_IOS_REGION_OTHER;
     }
+#  if (WITH_APPLE_CROSSPLATFORM)
     /* Development: what the passive region is (once each). */
     static const void *logged = nullptr;
     const ARegion *first = screen->regionbase.first();
@@ -2507,6 +2516,7 @@ static eWM_IOSRegionKind wm_ios_touch_region_kind(GHOST_IWindow *ghost_window,
                (screen->tool_tip && screen->tool_tip->region == first) ? ", the tooltip" : "");
       WM_ios_lifecycle_log(line);
     }
+#  endif
   }
 
   int xy[2] = {x, y};
@@ -2514,9 +2524,20 @@ static eWM_IOSRegionKind wm_ios_touch_region_kind(GHOST_IWindow *ghost_window,
 
   /* Classic: near an editor edge a finger drag moves the edge (as the mouse would), never
    * orbits or scrolls what's under it. */
+#  if (WITH_APPLE_CROSSPLATFORM)
   if (WM_ios_touch_ux() && ED_screen_ios_finger_edge(win, screen, xy[0], xy[1])) {
     return WM_IOS_REGION_OTHER;
   }
+#  else
+  /* Android: where a finger's press is moved onto an editor edge (`wm_event_system.cc`, a left
+   * press without tablet data), so that its drag moves the edge. */
+  {
+    int edge_xy[2] = {xy[0], xy[1]};
+    if (ED_screen_edge_snap_for_touch(win, edge_xy)) {
+      return WM_IOS_REGION_OTHER;
+    }
+  }
+#  endif
 
   ScrArea *area = BKE_screen_find_area_xy(screen, SPACE_TYPE_ANY, xy);
   if (area == nullptr) {
@@ -2530,7 +2551,7 @@ static eWM_IOSRegionKind wm_ios_touch_region_kind(GHOST_IWindow *ghost_window,
   /* Classic: empty space of a scrollable list or panel region (not a 3D View or Image
    * editor's main region, which fingers navigate), where a flick keeps scrolling. */
   eWM_IOSRegionKind scroll_kind = WM_IOS_REGION_OTHER;
-  if (WM_ios_touch_ux() &&
+  if (WM_S_TOUCH_UX() &&
       (region->v2d.scroll & (V2D_SCROLL_LEFT | V2D_SCROLL_RIGHT | V2D_SCROLL_TOP |
                              V2D_SCROLL_BOTTOM)) &&
       !(region->regiontype == RGN_TYPE_WINDOW && ELEM(area->spacetype, SPACE_VIEW3D, SPACE_IMAGE)))
@@ -2576,6 +2597,7 @@ static eWM_IOSRegionKind wm_ios_touch_region_kind(GHOST_IWindow *ghost_window,
   return scroll_kind;
 }
 
+#  if (WITH_APPLE_CROSSPLATFORM)
 /** The same answer as #GHOST_TTouchRegionFlags (SHARiT's self-tests still ask for these). */
 static int wm_ghost_touch_region_flags(GHOST_IWindow *ghost_window, int32_t x, int32_t y)
 {
@@ -2605,6 +2627,17 @@ static int wm_ghost_touch_region_flags(GHOST_IWindow *ghost_window, int32_t x, i
  * barrel says Ignore (`GHOST_WindowIOS.mm`). */
 extern "C" bool GHOST_iosPieSystemActive();
 extern "C" bool GHOST_iosPencilSettingIgnored(int gesture);
+#  else
+/* Android: no pie system, no Pencil barrel. */
+static bool GHOST_iosPieSystemActive()
+{
+  return false;
+}
+static bool GHOST_iosPencilSettingIgnored(int /*gesture*/)
+{
+  return false;
+}
+#  endif
 
 /**
  * SHARiT's input table (F4): what a gesture at a GHOST position becomes. The window's gesture
@@ -2697,6 +2730,10 @@ void wm_ghost_init(bContext *C)
 #endif
 #if (WITH_APPLE_CROSSPLATFORM)
   GHOST_ISystem::setTouchRegionFlagsCallback(wm_ghost_touch_region_flags);
+  GHOST_ISystem::setIOSInputActionCallback(wm_ghost_ios_input_action);
+  GHOST_ISystem::setIOSCursorCallback(wm_ghost_ios_cursor);
+#elif defined(WITH_GHOST_ANDROID)
+  /* The -=S=- input model: Android's fingers and stylus follow the same input table. */
   GHOST_ISystem::setIOSInputActionCallback(wm_ghost_ios_input_action);
   GHOST_ISystem::setIOSCursorCallback(wm_ghost_ios_cursor);
 #endif

@@ -55,6 +55,9 @@
 
 #include "BKE_undo_system.hh"
 #include "ED_screen.hh"
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_view3d.hh"
+#endif
 #ifdef WITH_APPLE_CROSSPLATFORM
 #  include "ED_sharit_panels.hh"
 #  include "ED_sharit_running_tool.hh"
@@ -654,6 +657,8 @@ void WM_main_loop_body(bContext *C)
   if (WM_android_sharit_tick_fn) {
     WM_android_sharit_tick_fn(C);
   }
+  /* -=S=- input model: a view navigated by gestures draws at full quality once they stop. */
+  ED_view3d_ios_navigation_settle(C);
 #endif
 
 #ifdef WITH_APPLE_CROSSPLATFORM

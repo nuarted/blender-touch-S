@@ -19,6 +19,7 @@
 struct android_app;
 struct AInputEvent;
 class GHOST_WindowAndroid;
+class GHOST_TouchSAndroid;
 
 class GHOST_SystemAndroid : public GHOST_System {
  public:
@@ -184,4 +185,10 @@ class GHOST_SystemAndroid : public GHOST_System {
   std::vector<std::string> java_text_;
   std::vector<JavaKeyEvent> java_keys_;
   std::vector<std::string> java_open_files_;
+
+  /* -=S=- input model (`GHOST_TouchSAndroid.cc`): fingers and the stylus follow the iPad fork's
+   * input table while the window manager answers it (#GHOST_ISystem::getIOSInputActionCallback);
+   * until then the touch handling above is used. */
+  friend class GHOST_TouchSAndroid;
+  GHOST_TouchSAndroid *touch_s_ = nullptr;
 };

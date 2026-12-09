@@ -367,7 +367,7 @@ static wmOperatorStatus viewrotate_invoke_impl(bContext *C,
   return OPERATOR_RUNNING_MODAL;
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /** Touch navigation: radians the view turns per pixel of one finger's drag. */
 #  define TOUCH_ORBIT_RAD_PER_PIXEL 0.008f
 
@@ -425,12 +425,15 @@ wmOperatorStatus view3d_touch_navigate(bContext *C, const wmEvent *event)
 
 static wmOperatorStatus viewrotate_invoke(bContext *C, wmOperator *op, const wmEvent *event)
 {
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* Touch navigation: one finger orbits, two fingers pan. */
   if (event->type == MOUSEPAN) {
     return view3d_touch_navigate(C, event);
   }
-  /* Only scroll view with multiple fingers on iOS. */
+#endif
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* Only scroll view with multiple fingers on iOS. (Not on Android: a mouse's middle button
+   * orbits there.) */
   if (!(event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS)) {
     return OPERATOR_FINISHED;
   }

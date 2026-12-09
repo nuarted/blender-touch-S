@@ -21,7 +21,8 @@
  * Each row has a test in `tools/sharit/bench/tests/test_input_table.py`, named by its `id`.
  */
 
-#if (WITH_APPLE_CROSSPLATFORM)
+/* The -=S=- input model: the iPad, and Android (`GHOST_TouchSAndroid.cc`). */
+#if (WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 
 #  include "DNA_windowmanager_types.h"
 
@@ -361,4 +362,4 @@ const char *WM_ios_gizmo_group_at(bContext *C, const int mval[2])
 
 }  // namespace blender
 
-#endif /* WITH_APPLE_CROSSPLATFORM */
+#endif /* WITH_APPLE_CROSSPLATFORM || WITH_GHOST_ANDROID */

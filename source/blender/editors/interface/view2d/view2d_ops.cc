@@ -243,6 +243,20 @@ static wmOperatorStatus view_pan_invoke(bContext *C, wmOperator *op, const wmEve
     return OPERATOR_FINISHED;
   }
 #endif
+#ifdef WITH_GHOST_ANDROID
+  /* -=S=- input model on Android: the same for a finger's one-finger scroll (a mouse's middle
+   * button still pans). */
+  {
+    ScrArea *area = CTX_wm_area(C);
+    ARegion *region = CTX_wm_region(C);
+    if (event->type == MOUSEPAN && area && region &&
+        (area->spacetype == SPACE_FILE || region->regiontype == RGN_TYPE_ASSET_SHELF) &&
+        !(event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS))
+    {
+      return OPERATOR_FINISHED;
+    }
+  }
+#endif
 
   wmWindow *window = CTX_wm_window(C);
 

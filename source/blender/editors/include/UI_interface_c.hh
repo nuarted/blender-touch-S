@@ -3005,7 +3005,7 @@ ID *context_active_but_get_tab_ID(bContext *C);
 
 Button *region_active_but_get(const ARegion *region);
 Button *region_but_find_rect_over(const ARegion *region, const rcti *rect_px);
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /**
  * Classic on iOS: a control a finger only taps (a text field, button, menu, toggle, list row),
  * so a finger drag that starts on it moves an edge or scrolls instead. Number fields and sliders

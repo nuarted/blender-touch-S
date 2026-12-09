@@ -446,7 +446,7 @@ static Button *button_find_touch_slop(const ARegion *region,
 }
 #endif
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 bool UI_ios_button_is_tap_only(const Button *but, const bool vertical)
 {
   switch (but->type) {

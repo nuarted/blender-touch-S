@@ -551,7 +551,7 @@ static wmOperatorStatus viewzoom_invoke_impl(bContext *C,
   return OPERATOR_RUNNING_MODAL;
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /**
  * Touch navigation: a pinch zooms by exactly the fingers' spread ratio, round the view's
  * centre. GHOST sends a pinch as `400 * ln(new spread / old spread)` (consecutive events add
@@ -587,7 +587,7 @@ wmOperatorStatus view3d_touch_zoom(bContext *C, const wmEvent *event)
 
 static wmOperatorStatus viewzoom_invoke(bContext *C, wmOperator *op, const wmEvent *event)
 {
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   if (event->type == MOUSEZOOM) {
     return view3d_touch_zoom(C, event);
   }

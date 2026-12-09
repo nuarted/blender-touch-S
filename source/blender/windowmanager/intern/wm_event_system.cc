@@ -6335,7 +6335,7 @@ void wm_event_add_ghostevent(wmWindowManager *wm,
       else if (pd->numFingers == 3) {
         event.flag |= WM_EVENT_MULTITOUCH_THREE_FINGERS;
       }
-#if (WITH_APPLE_CROSSPLATFORM)
+#if (WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
       /* SHARiT: this one event is read with Alt held (two fingers while a transform runs: its
        * navigation, `WM_ios_input_action`); the window's held modifiers stay as they are. */
       if (pd->holdAlt) {

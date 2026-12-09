@@ -37,7 +37,7 @@
 
 #include "view3d_navigate.hh" /* own include */
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 #  include "BLI_time.hh"
 #  include "BLI_vector.hh"
 #  include "DNA_screen_types.h"
@@ -619,7 +619,7 @@ wmOperatorStatus view3d_navigate_invoke_impl(bContext *C,
 
   viewops_data_free(C, vod);
   op->customdata = nullptr;
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   if ((ret & OPERATOR_FINISHED) && ELEM(event->type, MOUSEPAN, MOUSEZOOM, MOUSEROTATE)) {
     ED_view3d_ios_navigation_hold(CTX_wm_region(C));
   }
@@ -627,7 +627,7 @@ wmOperatorStatus view3d_navigate_invoke_impl(bContext *C,
   return ret;
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /** Views kept navigating by gestures, and when their last gesture event came. */
 struct IOSNavigationHold {
   ARegion *region;
@@ -1361,7 +1361,7 @@ bool ED_view3d_navigation_do(bContext *C,
         break;
       }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
       /* SHARiT (iOS): a gesture navigates as `view3d.rotate` and `view3d.zoom` do outside a
        * modal operator (their `invoke`): a two-finger drag pans, a pinch zooms by its spread. */
       if (nav_type == &ViewOpsType_rotate && event->type == MOUSEPAN) {

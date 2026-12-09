@@ -1474,7 +1474,7 @@ bool ED_localview_exit_if_empty(const Depsgraph *depsgraph,
 bool ED_view3d_local_collections_set(const Main *bmain, View3D *v3d);
 void ED_view3d_local_collections_reset(const bContext *C, bool reset_all);
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /**
  * iOS: finger gestures navigate with one trackpad event at a time (no modal operator), so the view
  * would never show as navigating and every draw engine would draw each moving frame at full
@@ -1484,6 +1484,8 @@ void ED_view3d_local_collections_reset(const bContext *C, bool reset_all);
  */
 void ED_view3d_ios_navigation_hold(ARegion *region);
 void ED_view3d_ios_navigation_settle(bContext *C);
+#endif
+#ifdef WITH_APPLE_CROSSPLATFORM
 /**
  * Touch: the main view's info text (the view's name, the selection, the grid unit, the engines'
  * info, the performance figures, the statistics) read for Touch's native readouts, nothing

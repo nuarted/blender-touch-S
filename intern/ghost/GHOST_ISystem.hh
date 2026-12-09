@@ -566,6 +566,20 @@ class GHOST_ISystem {
    * bitmap (one byte a pixel, top row first). False when iOS has no symbol of that name.
    */
   static bool renderSystemSymbol(const char *name, int size, unsigned char *r_alpha);
+#elif defined(WITH_GHOST_ANDROID)
+  /**
+   * -=S=- input model on Android: the same input table as the iPad's (see the iOS declarations
+   * above). Defined in `GHOST_TouchSAndroid.cc`; while no callback is set, Android's own
+   * touch handling is used.
+   */
+  using IOSInputActionFn = int (*)(
+      GHOST_IWindow *window, int32_t x, int32_t y, int pointer, int gesture, bool native_style);
+  static void setIOSInputActionCallback(IOSInputActionFn fn);
+  static IOSInputActionFn getIOSInputActionCallback();
+
+  using IOSCursorFn = bool (*)(GHOST_IWindow *window, int32_t *r_x, int32_t *r_y);
+  static void setIOSCursorCallback(IOSCursorFn fn);
+  static IOSCursorFn getIOSCursorCallback();
 #endif
 
   /**

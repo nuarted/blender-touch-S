@@ -223,10 +223,12 @@ elseif(WITH_GHOST_ANDROID)
   list(APPEND SRC
     intern/GHOST_AndroidMain.cc
     intern/GHOST_SystemAndroid.cc
+    intern/GHOST_TouchSAndroid.cc
     intern/GHOST_SystemPathsAndroid.cc
     intern/GHOST_WindowAndroid.cc
 
     intern/GHOST_SystemAndroid.hh
+    intern/GHOST_TouchSAndroid.hh
     intern/GHOST_SystemPathsAndroid.hh
     intern/GHOST_WindowAndroid.hh
   )

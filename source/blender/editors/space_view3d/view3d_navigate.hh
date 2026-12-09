@@ -362,7 +362,7 @@ void viewrotate_modal_keymap(wmKeyConfig *keyconf);
 void VIEW3D_OT_rotate(wmOperatorType *ot);
 
 extern const ViewOpsType ViewOpsType_rotate;
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /** Touch navigation: one finger orbits, two fingers pan (`view3d_navigate_view_rotate.cc`). */
 wmOperatorStatus view3d_touch_navigate(bContext *C, const wmEvent *event);
 #endif
@@ -517,7 +517,7 @@ void viewzoom_modal_keymap(wmKeyConfig *keyconf);
 void VIEW3D_OT_zoom(wmOperatorType *ot);
 
 extern const ViewOpsType ViewOpsType_zoom;
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /** Touch navigation: a pinch zooms by its spread ratio (`view3d_navigate_view_zoom.cc`). */
 wmOperatorStatus view3d_touch_zoom(bContext *C, const wmEvent *event);
 #endif

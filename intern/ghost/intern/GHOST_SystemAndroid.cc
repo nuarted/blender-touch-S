@@ -20,6 +20,7 @@
 #include "GHOST_EventTrackpad.hh"
 #include "GHOST_EventWheel.hh"
 #include "GHOST_ModifierKeys.hh"
+#include "GHOST_TouchSAndroid.hh"
 #include "GHOST_WindowManager.hh"
 
 #include <android/configuration.h>
@@ -89,9 +90,13 @@ GHOST_SystemAndroid::GHOST_SystemAndroid()
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   start_time_ = uint64_t(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+  touch_s_ = new GHOST_TouchSAndroid(this);
 }
 
-GHOST_SystemAndroid::~GHOST_SystemAndroid() = default;
+GHOST_SystemAndroid::~GHOST_SystemAndroid()
+{
+  delete touch_s_;
+}
 
 void GHOST_SystemAndroid::setAndroidApp(android_app *app)
 {
@@ -121,8 +126,14 @@ bool GHOST_SystemAndroid::processEvents(bool /*waitForEvent*/)
   /* Soft-keyboard input arrives on the Android UI thread; dispatch it here. */
   drainJavaInput();
 
-  /* A finger held still emits no events, so the long-press is timed here. */
-  touchLongPressCheck();
+  /* A finger held still emits no events, so the long-press is timed here (and a flick's
+   * momentum runs here, in the -=S=- input model). */
+  if (GHOST_TouchSAndroid::enabled()) {
+    touch_s_->poll();
+  }
+  else {
+    touchLongPressCheck();
+  }
   hoverExitCheck();
 
   /* Input arrives asynchronously via the glue calling handleInputEvent(), which
@@ -372,6 +383,12 @@ int32_t GHOST_SystemAndroid::handleMotionEvent(AInputEvent *event)
       }
     }
     return 1;
+  }
+
+  /* -=S=- input model: fingers and the stylus follow the iPad fork's input table, once the window
+   * manager answers it. What follows is Android's own touch handling, used until then. */
+  if (GHOST_TouchSAndroid::enabled()) {
+    return touch_s_->handleMotion(event);
   }
 
   /* Three fingers: a drag is "Move the view" (Shift + middle mouse), a tap is "Toggle Maximize
