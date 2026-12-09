@@ -786,6 +786,18 @@ final class SharitPanels {
       case 'N':
         v.setText(f[4]);
         break;
+      case 'C': {
+        /* The swatch: the color over a checkerboard-less dark field (alpha shows as a lighter
+         * color), the hex value small on it. */
+        int c = SharitColor.parse(f[4]);
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(c);
+        d.setCornerRadius(dp(8));
+        d.setStroke(dp(1), 0x55FFFFFF);
+        v.setBackground(d);
+        v.setText("");
+        break;
+      }
       case 'E':
         if (f[5].contains("e")) {
           break; /* Segments: rebuilt with the rows. */
@@ -913,6 +925,36 @@ final class SharitPanels {
           break;
         }
         /* Fall through: a pull-down. */
+      case 'C': {
+        LinearLayout l = line();
+        TextView t = label(text, COLOR_DIM);
+        t.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        t.setPadding(0, 0, dp(10), 0);
+        l.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.42f));
+        TextView v = field();
+        valueShow(v, f);
+        values.put(id, v);
+        l.addView(v, new LinearLayout.LayoutParams(0, dp(36), 0.58f));
+        if (editable) {
+          v.setOnClickListener(x -> {
+            final String[] now = rowFields.get(id);
+            new SharitColor(activity).show(v, now[3], now[6], new SharitColor.Listener() {
+              @Override
+              public void changed(String rgba) {
+                send("color", sid, rgba);
+              }
+
+              @Override
+              public void done() {
+                send("end", sid, "");
+              }
+            });
+          });
+        }
+        lineAdd(l, 40);
+        rowView = l;
+        break;
+      }
       case 'N':
       case 'T':
       case 'P': {

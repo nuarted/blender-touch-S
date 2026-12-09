@@ -295,7 +295,7 @@ bool supported_settings(const ui::Block &block, PointerRNA *r_ptr)
   for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
     if (but->rnaprop != nullptr) {
       if (but->rnapoin.data == nullptr || but->rnapoin.type == nullptr ||
-          !RNA_struct_is_a(but->rnapoin.type, &RNA_OperatorProperties) ||
+          !RNA_struct_is_a(but->rnapoin.type, RNA_OperatorProperties) ||
           (ptr.data != nullptr && ptr.data != but->rnapoin.data))
       {
         return false;

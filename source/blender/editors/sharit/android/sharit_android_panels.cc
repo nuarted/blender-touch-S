@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <functional>
 #include <map>
@@ -521,6 +522,8 @@ enum class Type : char {
   Gap = '-',
   ListItem = 'I',
   Info = 'i',
+  /** A color (RGB or RGBA): a swatch that opens the color picker (the iPad's SKColorPicker). */
+  Color = 'C',
 };
 
 struct Row {
@@ -1280,6 +1283,42 @@ class Builder {
                                    "0");
           add(std::move(row), l, format_number(C_, b, info, v), flags, extra);
         };
+        if (info.is_color && !is_int && ELEM(info.array_length, 3, 4) && b.index < 0) {
+          /* One swatch for the color, its value in display space (a scene-linear color through
+           * the sRGB curve, as Blender's swatch shows it): `#rrggbb[aa]`, and in `extra`
+           * `r;g;b;a;<has alpha>;<linear>`. */
+          Row row;
+          row.type = Type::Color;
+          row.b = b;
+          row.info = info;
+          const bool linear = info.subtype == PROP_COLOR;
+          float c[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+          for (int i = 0; i < info.array_length; i++) {
+            c[i] = float(get_number(b, i));
+          }
+          if (linear) {
+            for (int i = 0; i < 3; i++) {
+              const float v = std::max(c[i], 0.0f);
+              c[i] = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+            }
+          }
+          char hex[16];
+          const auto byte = [](const float v) {
+            return int(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+          };
+          if (info.array_length == 4) {
+            snprintf(hex, sizeof(hex), "#%02X%02X%02X%02X", byte(c[0]), byte(c[1]), byte(c[2]),
+                     byte(c[3]));
+          }
+          else {
+            snprintf(hex, sizeof(hex), "#%02X%02X%02X", byte(c[0]), byte(c[1]), byte(c[2]));
+          }
+          const std::string extra = num(c[0]) + ";" + num(c[1]) + ";" + num(c[2]) + ";" +
+                                    num(c[3]) + ";" + (info.array_length == 4 ? "1" : "0") + ";" +
+                                    (linear ? "1" : "0");
+          add(std::move(row), label, hex, flags, extra);
+          return;
+        }
         if (info.array_length > 0 && b.index < 0) {
           const char *names_xyz[] = {"X", "Y", "Z", "W"};
           const char *names_rgb[] = {"R", "G", "B", "A"};
@@ -1914,6 +1953,38 @@ bool panels_command(bContext *C, const std::string &command)
         [value](bContext *C, Row &row) {
           if (row.type == Type::Number) {
             set_number(C, row.b, row.index, value / (row.factor != 0.0 ? row.factor : 1.0));
+          }
+        },
+        &coalesce);
+    return true;
+  }
+  if (verb == "color") {
+    /* `r,g,b[,a]` in display space from the color picker (no undo step yet: `end` makes it). */
+    float c[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    int n = 0;
+    {
+      std::istringstream parts(arg);
+      std::string part;
+      while (n < 4 && std::getline(parts, part, ',')) {
+        c[n++] = float(std::atof(part.c_str()));
+      }
+    }
+    static int coalesce;
+    edit(
+        C,
+        gen,
+        id,
+        [c, n](bContext *C, Row &row) {
+          if (row.type != Type::Color) {
+            return;
+          }
+          const bool linear = row.info.subtype == PROP_COLOR;
+          for (int i = 0; i < std::min(n, row.info.array_length); i++) {
+            float v = c[i];
+            if (linear && i < 3) {
+              v = v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+            }
+            set_number(C, row.b, i, v);
           }
         },
         &coalesce);
