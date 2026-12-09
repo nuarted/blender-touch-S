@@ -19,6 +19,7 @@
  */
 
 #include <algorithm>
+#include <initializer_list>
 #include <set>
 #include <string>
 #include <vector>
@@ -77,6 +78,10 @@ struct NativeMenu {
   bool search = false;
   /** An operator's settings dialog: its confirm button's index (-1: none). */
   int confirm = -1;
+  /** A dialog's button was run: main-loop ticks since (Blender's handler runs its function on
+   * its next pass, which the pointer's move lets through; the dialog closes itself). */
+  int executed_ticks = 0;
+  bool pass_seen = false;
 };
 
 std::vector<NativeMenu> g_menus;
@@ -421,6 +426,111 @@ std::string settings_set(const ui::Block &block,
 }
 
 /* -------------------------------------------------------------------- */
+/* Questions drawn as dialogs ("Save changes before closing?"): a native alert with Blender's
+ * button names; the button picked is Blender's own, run by Blender's handler. */
+
+bool supported_question(const ui::Block &block)
+{
+  if ((block.flag & (ui::BLOCK_PIE_MENU | ui::BLOCK_POPOVER | ui::BLOCK_SEARCH_MENU |
+                     ui::BLOCK_MOVEMOUSE_QUIT)) ||
+      ui::block_is_pie_menu(&block) || ui::block_is_menu(&block) ||
+      !(block.flag & ui::BLOCK_KEEP_OPEN))
+  {
+    return false;
+  }
+  bool text = false;
+  int buttons = 0;
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    switch (but->type) {
+      case ui::ButtonType::Label:
+        text = text || !but->str.empty();
+        break;
+      case ui::ButtonType::Sepr:
+      case ui::ButtonType::SeprLine:
+      case ui::ButtonType::SeprSpacer:
+      case ui::ButtonType::Image:
+        break;
+      case ui::ButtonType::But:
+        if (but->str.empty() || but->rnaprop != nullptr) {
+          return false;
+        }
+        buttons++;
+        break;
+      default:
+        return false;
+    }
+  }
+  return text && buttons >= 1 && buttons <= 3;
+}
+
+bool button_named(const ui::Button &but, std::initializer_list<const char *> names)
+{
+  for (const char *name : names) {
+    if (but.str == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** `alert\t<id>\t<title>\t<message, lines joined by \x1f>` and per button
+ * `<index>\t<label>\t<flags>` (c: cancel, x: destructive, a: default). */
+std::string question_message(const int id, const ui::Block &block)
+{
+  std::string title, message, buttons;
+  for (size_t i = 0; i < size_t(block.buttons_ptrs.size()); i++) {
+    const ui::Button &but = *block.buttons_ptrs[int64_t(i)];
+    if (but.type == ui::ButtonType::Label && !but.str.empty()) {
+      if (title.empty()) {
+        title = but.str;
+      }
+      else {
+        message += (message.empty() ? "" : "\x1f") + clean(but.str);
+      }
+    }
+    else if (but.type == ui::ButtonType::But) {
+      std::string flags;
+      if (button_named(but, {"Cancel"})) {
+        flags += 'c';
+      }
+      if (button_named(
+              but, {"Don't Save", "Discard", "Discard Changes", "Delete", "Remove", "Erase", "Revert"}))
+      {
+        flags += 'x';
+      }
+      if (but.flag & ui::BUT_ACTIVE_DEFAULT) {
+        flags += 'a';
+      }
+      buttons += "\n" + std::to_string(i) + "\t" + clean(but.str) + "\t" + flags;
+    }
+  }
+  return "alert\t" + std::to_string(id) + "\t" + clean(title) + "\t" + message + buttons;
+}
+
+/** Runs a dialog's button as a click runs it. Its function runs on Blender's handler's next
+ * pass and closes the dialog itself (closing first would free what the function is given). */
+void dialog_button_run(bContext *C, NativeMenu &m, ui::PopupBlockHandle *h, const int64_t index)
+{
+  ARegion *region = m.region;
+  ui::Block *block = region->runtime->uiblocks.first();
+  if (block == nullptr || index < 0 || index >= block->buttons_ptrs.size()) {
+    close_through_blender(m, ui::RETURN_CANCEL);
+    return;
+  }
+  ui::Button *but = block->buttons_ptrs[index].get();
+  {
+    const door::Scope scope(C, door::Where::given(m.win, h->ctx_area, h->ctx_region, region));
+    if (ui::Button *old = ui::region_find_active_but(region)) {
+      ui::button_active_free(C, old);
+    }
+    ui::button_execute(C, region, but);
+  }
+  m.executed_ticks = 1;
+  m.pass_seen = false;
+  WM_event_add_mousemove(m.win);
+}
+
+/* -------------------------------------------------------------------- */
 /* Pies (the iPad's `supported_pie` / `present_pie`): Blender's pie, unseen, as a native ring of
  * capsules in Blender's eight directions; a pick runs Blender's button. */
 
@@ -648,6 +758,20 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
     GHOST_android_sharit_ui(out.c_str());
     return true;
   }
+  if (supported_question(*block)) {
+    wmWindow *win = CTX_wm_window(C);
+    if (win == nullptr) {
+      return false;
+    }
+    NativeMenu m;
+    m.id = g_next_id++;
+    m.win = win;
+    m.region = handle->region;
+    g_menus.push_back(m);
+    region_hide(win, handle->region);
+    GHOST_android_sharit_ui(question_message(m.id, *block).c_str());
+    return true;
+  }
   PointerRNA settings_ptr = {};
   if (supported_settings(*block, &settings_ptr)) {
     wmWindow *win = CTX_wm_window(C);
@@ -760,6 +884,17 @@ bool popup_event_held(ui::PopupBlockHandle *menu, const wmEvent *event)
     return false; /* (Closing: Blender's handler takes the move that closes it.) */
   }
   bool native = false;
+  for (NativeMenu &m : g_menus) {
+    if (m.region == menu->region && m.executed_ticks > 0) {
+      /* A dialog's button was run: a move goes through so Blender's handler makes its pass and
+       * runs the button's function; presses stay held. */
+      if (event->type == MOUSEMOVE) {
+        m.pass_seen = true;
+        return false;
+      }
+      return true;
+    }
+  }
   for (const NativeMenu &m : g_menus) {
     native = native || m.region == menu->region;
     /* A submenu closing (picked or cancelled): its root menu's handler takes the move. */
@@ -795,6 +930,20 @@ void popups_tick(bContext * /*C*/)
     }
     if (it->search) {
       search_tick(*it);
+    }
+    if (it->executed_ticks > 0) {
+      ui::PopupBlockHandle *h = handle_of(*it);
+      if (h && !h->menuretval) {
+        it->executed_ticks++;
+        if (it->executed_ticks % 10 == 0) {
+          WM_event_add_mousemove(it->win);
+        }
+        if (it->executed_ticks > 90 && it->pass_seen) {
+          /* The function ran and the dialog stayed open: it has no native view any more. */
+          it->executed_ticks = 0;
+          close_through_blender(*it, ui::RETURN_OK);
+        }
+      }
     }
     ++it;
   }
@@ -835,19 +984,13 @@ bool popups_command(bContext *C, const std::string &command)
     return true;
   }
   if (f[0] == "dlgok") {
-    /* The dialog's own confirm button, run as a click on it runs it. */
-    ARegion *region = m->region;
-    ui::Block *block = region->runtime->uiblocks.first();
-    if (block == nullptr || m->confirm < 0 || m->confirm >= block->buttons_ptrs.size()) {
-      close_through_blender(*m, ui::RETURN_CANCEL);
-      return true;
-    }
-    ui::Button *but = block->buttons_ptrs[m->confirm].get();
-    const door::Scope scope(C, door::Where::given(m->win, h->ctx_area, h->ctx_region, region));
-    if (ui::Button *old = ui::region_find_active_but(region)) {
-      ui::button_active_free(C, old);
-    }
-    ui::button_execute(C, region, but);
+    /* The settings dialog's own confirm button. */
+    dialog_button_run(C, *m, h, m->confirm);
+    return true;
+  }
+  if (f[0] == "qpick" && f.size() >= 3) {
+    /* A question's button. */
+    dialog_button_run(C, *m, h, std::atoll(f[2].c_str()));
     return true;
   }
   if (f[0] == "spick" && f.size() >= 3) {

@@ -127,6 +127,9 @@ final class SharitTouchUi {
     else if (message.startsWith("searchrows\t")) {
       search.rows(message);
     }
+    else if (message.startsWith("alert\t")) {
+      alertShow(message);
+    }
     else if (message.startsWith("pie\t")) {
       pie.open(message);
     }
@@ -136,6 +139,7 @@ final class SharitTouchUi {
     else if (message.startsWith("menu_close\t")) {
       search.closed(Integer.parseInt(message.substring(11).trim()));
       pie.closed(Integer.parseInt(message.substring(11).trim()));
+      alertClosed(Integer.parseInt(message.substring(11).trim()));
       menus.handle(message);
       popover.popoverClosed(Integer.parseInt(message.substring(11).trim()));
     }
@@ -815,5 +819,97 @@ final class SharitTouchUi {
     }
     /* The folded dot shows that a key is on. */
     puckDot.setBackground(rounded(any ? COLOR_ON : COLOR_BAR, 22));
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* A question Blender draws as a dialog ("Save changes before closing?") as a native alert, as
+   * the iPad's `alert_native`: Blender's button names; the one picked is Blender's own. */
+
+  private android.app.AlertDialog alert;
+  private int alertId = 0;
+
+  private void alertShow(String message) {
+    String[] lines = message.split("\n");
+    String[] head = lines[0].split("\t", -1);
+    if (head.length < 4) {
+      return;
+    }
+    final int id = Integer.parseInt(head[1]);
+    if (alert != null && alert.isShowing()) {
+      alertId = 0;
+      alert.dismiss();
+    }
+    alertId = id;
+    android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(
+        activity, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+    b.setTitle(head[2]);
+    if (!head[3].isEmpty()) {
+      b.setMessage(head[3].replace('\u001f', '\n'));
+    }
+    /* Up to three buttons: Cancel as the negative, a destructive one as the neutral, the rest
+     * (the default) as the positive, as an alert orders them. */
+    int positive = -1, negative = -1, neutral = -1;
+    String[] labels = new String[lines.length];
+    for (int i = 1; i < lines.length; i++) {
+      String[] f = lines[i].split("\t", -1);
+      if (f.length < 3) {
+        continue;
+      }
+      labels[i] = f[1];
+      if (f[2].contains("c") && negative < 0) {
+        negative = i;
+      }
+      else if (f[2].contains("x") && neutral < 0) {
+        neutral = i;
+      }
+      else if (positive < 0 || f[2].contains("a")) {
+        if (positive >= 0 && neutral < 0) {
+          neutral = positive;
+        }
+        positive = i;
+      }
+      else if (neutral < 0) {
+        neutral = i;
+      }
+    }
+    final String[] indexOf = new String[lines.length];
+    for (int i = 1; i < lines.length; i++) {
+      indexOf[i] = lines[i].split("\t", -1)[0];
+    }
+    if (positive >= 0) {
+      final int at = positive;
+      b.setPositiveButton(labels[at], (d, w) -> alertPick(id, indexOf[at]));
+    }
+    if (negative >= 0) {
+      final int at = negative;
+      b.setNegativeButton(labels[at], (d, w) -> alertPick(id, indexOf[at]));
+    }
+    if (neutral >= 0) {
+      final int at = neutral;
+      b.setNeutralButton(labels[at], (d, w) -> alertPick(id, indexOf[at]));
+    }
+    b.setOnCancelListener(d -> {
+      if (alertId == id) {
+        alertId = 0;
+        sender.send("m\tcancel\t" + id);
+      }
+    });
+    alert = b.create();
+    alert.show();
+  }
+
+  private void alertPick(int id, String index) {
+    if (alertId != id) {
+      return;
+    }
+    alertId = 0;
+    sender.send("m\tqpick\t" + id + "\t" + index);
+  }
+
+  private void alertClosed(int id) {
+    if (alert != null && alertId == id) {
+      alertId = 0;
+      alert.dismiss();
+    }
   }
 }
