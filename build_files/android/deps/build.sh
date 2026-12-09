@@ -726,6 +726,8 @@ build_llvm() {
 
 build_usd() {
   local v; v="$(dep_version USD_VERSION)"
+  # USD's configure step generates code with jinja2 in the host Python.
+  "$(host_python)" -m pip install -q jinja2 >/dev/null 2>&1 || true
   fetch "openusd-$v.tar.gz" "https://github.com/PixarAnimationStudios/OpenUSD/archive/v$v.tar.gz"
   local src; src="$(extract "openusd-$v.tar.gz" usd)"
   # Blender's patch removes the Boost dependency.
