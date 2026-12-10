@@ -31,7 +31,7 @@ import java.util.Map;
  * -=S=- Touch on Android: Classic Touch's layout over the full-window 3D view, as the iPad's
  * (`sharit_touch_layout.mm`, `buildInView:`):
  *
- * - the top row (40 dp, a gradient, no glass): the file group on the left (the app mark, New,
+ * - the top row (40 dp, no gradient on Android, no glass): the file group on the left (the app mark, New,
  *   Open, Save, Import, Export and the ≡ Menus list), the workspace and the file's name in the
  *   middle, Scene, Render, Help and Preferences on the right;
  * - under it the 3D view's groups: the mode (its icon) and ≡ the editor's menus on the left, then
@@ -1316,8 +1316,8 @@ final class SharitLayout {
       return;
     }
     /* The top row. */
-    gradient.box.getChildAt(0).setLayoutParams(new FrameLayout.LayoutParams(w, dp(TOP_ROW + 16)));
-    gradient.place(0, 0, true);
+    /* No dark gradient behind it on Android (the user's call, 12-10): the row floats as is. */
+    gradient.place(0, 0, false);
     int topY = dp(TOP_ROW - 1 - TOP_ITEM);
     topLeft.place(dp(TOP_EDGE), topY, true);
     topRight.place(w - dp(TOP_EDGE) - topRight.width(), topY, true);
