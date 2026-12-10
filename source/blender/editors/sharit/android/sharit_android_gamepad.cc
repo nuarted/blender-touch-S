@@ -64,6 +64,10 @@
 
 #include "sharit_door.hh"
 
+/* GHOST_SystemAndroid.cc: the controller's sticks and triggers (lx, ly, rx, ry, lt, rt) and its
+ * hat as D-pad bits; NativeActivity hands that motion to native code, not to Java. */
+extern "C" void GHOST_android_pad_axes(float r_axes[6], uint32_t *r_hat);
+
 namespace blender::ed::sharit {
 
 namespace android {
@@ -337,15 +341,38 @@ void gamepad_tick(bContext *C)
 {
   wmWindowManager *wm = CTX_wm_manager(C);
   const double now = BLI_time_now_seconds();
-  const bool have_pad = wm && g_state.connected && now - g_state.when < 1.0;
-  if (!have_pad) {
-    if (g_state.connected) {
-      g_state = PadState();
-      pad_release();
-    }
+  /* The buttons from Java (renewed while held; a second without news lets them go), the sticks,
+   * triggers and hat from GHOST, as they are now. */
+  PadState pad = (g_state.connected && now - g_state.when < 1.0) ? g_state : PadState();
+  float axes[6];
+  uint32_t hat = 0;
+  GHOST_android_pad_axes(axes, &hat);
+  pad.left_x = axes[0];
+  pad.left_y = axes[1];
+  pad.right_x = axes[2];
+  pad.right_y = axes[3];
+  pad.left_trigger = std::max(pad.left_trigger, axes[4]);
+  pad.right_trigger = std::max(pad.right_trigger, axes[5]);
+  pad.buttons |= hat;
+  const bool any = pad.buttons != 0 || std::hypot(pad.left_x, pad.left_y) > 0.05f ||
+                   std::hypot(pad.right_x, pad.right_y) > 0.05f || pad.left_trigger > 0.05f ||
+                   pad.right_trigger > 0.05f;
+  /* One more turn after everything is let go (a D-pad left tap opens its menu at the release),
+   * then the state is dropped. */
+  static bool was_active = false;
+  if (wm == nullptr || (!any && !was_active)) {
     return;
   }
-  const PadState pad = g_state;
+  was_active = any;
+  struct ReleaseAfter {
+    bool on;
+    ~ReleaseAfter()
+    {
+      if (on) {
+        pad_release();
+      }
+    }
+  } release_after{!any};
   const float dt = g_nav.last_time < 0.0 ? 0.0f : float(std::min(0.1, now - g_nav.last_time));
   g_nav.last_time = now;
 

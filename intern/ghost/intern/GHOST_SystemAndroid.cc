@@ -6,7 +6,9 @@
  * \ingroup GHOST
  */
 
+#include <algorithm>
 #include <atomic>
+#include <mutex>
 #include "GHOST_SystemAndroid.hh"
 #include "GHOST_WindowAndroid.hh"
 
@@ -338,8 +340,52 @@ extern "C" int GHOST_android_touch_count()
   return g_touch_count.load();
 }
 
+/* -=S=- Touch: a game controller's sticks, triggers and hat. NativeActivity hands its motion
+ * here, not to Java (whose SharitPadInput gets the buttons); gamepad navigation reads them each
+ * turn of the main loop (`sharit_android_gamepad.cc`). */
+static std::mutex g_pad_mutex;
+static float g_pad_axes[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+static uint32_t g_pad_hat = 0;
+
+extern "C" void GHOST_android_pad_axes(float r_axes[6], uint32_t *r_hat)
+{
+  std::lock_guard<std::mutex> lock(g_pad_mutex);
+  for (int i = 0; i < 6; i++) {
+    r_axes[i] = g_pad_axes[i];
+  }
+  *r_hat = g_pad_hat;
+}
+
+static float pad_axis(const AInputEvent *event, const int32_t axis)
+{
+  const float v = AMotionEvent_getAxisValue(event, axis, 0);
+  return std::fabs(v) > 0.04f ? v : 0.0f;
+}
+
+static void pad_motion(const AInputEvent *event)
+{
+  std::lock_guard<std::mutex> lock(g_pad_mutex);
+  g_pad_axes[0] = pad_axis(event, AMOTION_EVENT_AXIS_X);
+  g_pad_axes[1] = -pad_axis(event, AMOTION_EVENT_AXIS_Y); /* Up positive, as the iPad's. */
+  g_pad_axes[2] = pad_axis(event, AMOTION_EVENT_AXIS_Z);
+  g_pad_axes[3] = -pad_axis(event, AMOTION_EVENT_AXIS_RZ);
+  g_pad_axes[4] = std::max(pad_axis(event, AMOTION_EVENT_AXIS_LTRIGGER),
+                           pad_axis(event, AMOTION_EVENT_AXIS_BRAKE));
+  g_pad_axes[5] = std::max(pad_axis(event, AMOTION_EVENT_AXIS_RTRIGGER),
+                           pad_axis(event, AMOTION_EVENT_AXIS_GAS));
+  const float hx = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_X, 0);
+  const float hy = AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_HAT_Y, 0);
+  /* #GHOST_TGamepadButton's D-pad bits: up 1, down 2, left 4, right 8. */
+  g_pad_hat = (hy < -0.5f ? 1u : 0u) | (hy > 0.5f ? 2u : 0u) | (hx < -0.5f ? 4u : 0u) |
+              (hx > 0.5f ? 8u : 0u);
+}
+
 int32_t GHOST_SystemAndroid::handleMotionEvent(AInputEvent *event)
 {
+  if ((AInputEvent_getSource(event) & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK) {
+    pad_motion(event);
+    return 1;
+  }
   const int32_t action = AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK;
   const size_t count = AMotionEvent_getPointerCount(event);
   switch (action) {
