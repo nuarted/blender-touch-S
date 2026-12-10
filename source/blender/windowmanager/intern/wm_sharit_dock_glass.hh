@@ -12,7 +12,7 @@
 
 #pragma once
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 
 namespace blender {
 

@@ -20,7 +20,9 @@
  * `ed::sharit::frame_active()` first.
  */
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
+
+#  include <algorithm>
 
 #  include "BLI_listbase.hh"
 #  include "BLI_math_vector.hh"
@@ -61,6 +63,11 @@
 #  include "wm_sharit_dock_glass.hh"
 
 #  include "BLI_sharit_dev_switch.hh"
+
+#  ifndef WITH_APPLE_CROSSPLATFORM
+/* Android: no iOS lifecycle log (development switches only). */
+#    define WM_ios_lifecycle_log(line) ((void)(line))
+#  endif
 
 namespace blender {
 
@@ -296,6 +303,55 @@ static gpu::Shader *dock_round_shader()
   return shader;
 }
 
+#  ifdef WITH_GHOST_ANDROID
+/** Android: the region's image on a triangle fan of its area's rounded rectangle (kept inside the
+ * region), with a built-in shader: #dock_round_shader does not compile on the tablets' Vulkan. */
+static bool dock_draw_rounded_fan(ScrArea *area, ARegion *region, gpu::Texture *texture)
+{
+  float radii[4];
+  ed::sharit::frame_area_corner_radii(area, radii);
+  const rcti &a = area->totrct;
+  const rcti &r = region->winrct;
+  const float rx0 = float(r.xmin), ry0 = float(r.ymin);
+  const float rx1 = float(r.xmax + 1), ry1 = float(r.ymax + 1);
+  const float w = rx1 - rx0, h = ry1 - ry0;
+  if (w < 1.0f || h < 1.0f) {
+    return false;
+  }
+  const float ax0 = float(a.xmin), ay0 = float(a.ymin);
+  const float ax1 = float(a.xmax + 1), ay1 = float(a.ymax + 1);
+  /* The arcs' centres, counter-clockwise from the top right (the order of the radii). */
+  const float cx[4] = {ax1 - radii[0], ax0 + radii[1], ax0 + radii[2], ax1 - radii[3]};
+  const float cy[4] = {ay1 - radii[0], ay1 - radii[1], ay0 + radii[2], ay0 + radii[3]};
+  constexpr int steps = 12;
+  GPUVertFormat *format = immVertexFormat();
+  const uint pos = GPU_vertformat_attr_add(format, "pos", gpu::VertAttrType::SFLOAT_32_32);
+  const uint texco = GPU_vertformat_attr_add(format, "texCoord", gpu::VertAttrType::SFLOAT_32_32);
+  GPU_blend(GPU_BLEND_NONE);
+  immBindBuiltinProgram(GPU_SHADER_3D_IMAGE);
+  immBindTextureSampler("image", texture, GPUSamplerState::default_sampler());
+  immBegin(GPU_PRIM_TRI_FAN, 2 + 4 * (steps + 1));
+  auto vert = [&](float x, float y) {
+    x = std::clamp(x, rx0, rx1);
+    y = std::clamp(y, ry0, ry1);
+    immAttr2f(texco, (x - rx0) / w, (y - ry0) / h);
+    immVertex2f(pos, x, y);
+  };
+  vert((rx0 + rx1) * 0.5f, (ry0 + ry1) * 0.5f);
+  for (int c = 0; c < 4; c++) {
+    for (int i = 0; i <= steps; i++) {
+      const float t = (float(c) + float(i) / float(steps)) * float(M_PI_2);
+      vert(cx[c] + radii[c] * cosf(t), cy[c] + radii[c] * sinf(t));
+    }
+  }
+  vert(cx[0] + radii[0], cy[0]); /* Closes the fan where it began. */
+  immEnd();
+  immUnbindProgram();
+  GPU_texture_unbind(texture);
+  return true;
+}
+#  endif
+
 /** A floating area's region with the area's corners rounded. False: not drawn (draw it plain). */
 static bool dock_draw_rounded(ScrArea *area, ARegion *region, const int2 win_size)
 {
@@ -306,6 +362,14 @@ static bool dock_draw_rounded(ScrArea *area, ARegion *region, const int2 win_siz
     return false;
   }
   /* A viewport's image needs its display transform and overlay (drawn plain, see the caller). */
+#  ifdef WITH_GHOST_ANDROID
+  if (shader == nullptr && region->runtime->draw_buffer &&
+      !region->runtime->draw_buffer->viewport)
+  {
+    gpu::Texture *fan_texture = wm_draw_region_texture(region, 0);
+    return fan_texture && dock_draw_rounded_fan(area, region, fan_texture);
+  }
+#  endif
   if (shader == nullptr || !region->runtime->draw_buffer || region->runtime->draw_buffer->viewport)
   {
     return false;
@@ -575,4 +639,4 @@ bool wm_sharit_dock_glass_draw(wmWindow *win, bScreen *screen)
 
 }  // namespace blender
 
-#endif /* WITH_APPLE_CROSSPLATFORM */
+#endif /* WITH_APPLE_CROSSPLATFORM || WITH_GHOST_ANDROID */

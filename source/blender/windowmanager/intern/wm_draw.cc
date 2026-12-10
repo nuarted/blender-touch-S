@@ -1427,11 +1427,7 @@ static void wm_draw_window_onscreen(bContext *C, wmWindow *win, int view)
   }
 #if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID) /* -=S=- frame */
   /* SHARiT Classic Touch: the dock as glass (its own file); else blitted as before. */
-#  ifdef WITH_APPLE_CROSSPLATFORM
   const bool sharit_dock_glass = wm_sharit_dock_glass_draw(win, screen);
-#  else
-  const bool sharit_dock_glass = false;
-#  endif
   ED_screen_areas_iter (win, screen, area) {
     if (!sharit_dock_glass && ed::sharit::frame_area_rounded(area)) {
       for (ARegion &region : area->regionbase) {

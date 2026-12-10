@@ -105,7 +105,7 @@ final class SharitOutliner {
   private void create() {
     LinearLayout root = new LinearLayout(activity);
     root.setOrientation(LinearLayout.VERTICAL);
-    root.setBackground(rounded(COLOR_BACK, 16));
+    root.setBackground(rounded(COLOR_BACK, 14));
     root.setPadding(dp(6), dp(6), dp(6), dp(6));
 
     LinearLayout bar = new LinearLayout(activity);

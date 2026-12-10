@@ -13418,6 +13418,33 @@ void popup_menu_retval_set(const Block *block, const int retval, const bool enab
 /** \name UI Event Handlers
  * \{ */
 
+#ifdef WITH_GHOST_ANDROID
+/* SHARiT (Android): where the last tap on a tooltip-only button was (see #region_handler). */
+static int2 g_android_tap_tip_xy;
+
+/** The button there is looked up again: the region may have been redrawn since the tap. */
+static ARegion *android_tap_tooltip_init(bContext *C,
+                                         ARegion *region,
+                                         int * /*pass*/,
+                                         double * /*pass_delay*/,
+                                         bool *r_exit_on_event)
+{
+  *r_exit_on_event = true;
+  Button *but = button_find_mouse_over_ex(
+      region, g_android_tap_tip_xy, false, true, nullptr, nullptr);
+  return but ? tooltip_create_from_button(C, region, but, false) : nullptr;
+}
+
+/** A button that is there only for its tooltip: a node's warning icon, the lines over a node
+ * (its execution time, its named attributes), when they do nothing on a click. */
+static bool android_tap_tooltip_button(const Button *but)
+{
+  return but && (but->tip_func || !but->tip.is_empty()) && but->func == nullptr &&
+         but->funcN == nullptr && but->optype == nullptr && but->rnaprop == nullptr &&
+         ELEM(but->type, ButtonType::Label, ButtonType::But);
+}
+#endif
+
 static int region_handler(bContext *C, const wmEvent *event, void * /*userdata*/)
 {
   /* here we handle buttons at the region level, non-modal */
@@ -13427,6 +13454,29 @@ static int region_handler(bContext *C, const wmEvent *event, void * /*userdata*/
   if (region == nullptr || region->runtime->uiblocks.is_empty()) {
     return retval;
   }
+
+#ifdef WITH_GHOST_ANDROID
+  /* SHARiT (Android): a finger has no hover, so a tap on a node's tooltip-only button shows its
+   * tooltip, as the iPad's popover does; the next touch closes it. The press is the button's, so
+   * it selects nothing under it. */
+  if (event->type == LEFTMOUSE && ELEM(event->val, KM_PRESS, KM_RELEASE) &&
+      region->regiontype == RGN_TYPE_WINDOW)
+  {
+    ScrArea *area = CTX_wm_area(C);
+    if (area && area->spacetype == SPACE_NODE) {
+      Button *tip_but = button_find_mouse_over_ex(
+          region, event->xy, false, true, nullptr, nullptr);
+      if (android_tap_tooltip_button(tip_but)) {
+        if (event->val == KM_RELEASE) {
+          g_android_tap_tip_xy = int2(event->xy);
+          WM_tooltip_immediate_init(
+              C, CTX_wm_window(C), area, region, android_tap_tooltip_init);
+        }
+        return WM_UI_HANDLER_BREAK;
+      }
+    }
+  }
+#endif
 
   /* either handle events for already activated button or try to activate */
   Button *but = region_find_active_but(region);

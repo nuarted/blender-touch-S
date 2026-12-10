@@ -340,7 +340,7 @@ final class SharitPanels {
   private void sheetCreate() {
     sheet = new LinearLayout(activity);
     sheet.setOrientation(LinearLayout.HORIZONTAL);
-    sheet.setBackground(rounded(COLOR_SHEET, 16));
+    sheet.setBackground(rounded(COLOR_SHEET, 14));
     sheet.setPadding(dp(6), dp(8), dp(8), dp(8));
 
     /* The tabs (the iPad's `_tab_rail`): a glass rail of their own, left of the sheet; the scene
