@@ -257,7 +257,8 @@ final class SharitNodeTools {
       else if (capture.isShowing()) {
         capture.dismiss();
       }
-      int bx = x + dp(16), by = y + dp(16);
+      /* (Under Blender's path of the tree, which it draws along the canvas's top.) */
+      int bx = x + dp(16), by = y + dp(34);
       View content = bar.getContentView();
       content.measure(View.MeasureSpec.makeMeasureSpec(Math.max(w - dp(32), 1),
                                                        View.MeasureSpec.AT_MOST),
