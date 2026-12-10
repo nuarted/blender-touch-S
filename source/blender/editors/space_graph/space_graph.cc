@@ -55,7 +55,7 @@
 
 #include "graph_intern.hh" /* own include */
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 #  include "ED_sharit_action.hh"
 #endif
 
@@ -226,9 +226,25 @@ static void draw_normalization_borders(Scene *scene, View2D *v2d)
   immUnbindProgram();
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /** SHARiT: set while #graph_main_region_draw_sharit runs (the native canvas draws the region). */
 static bool g_sharit_canvas = false;
+#endif
+
+#ifdef WITH_GHOST_ANDROID
+/** SHARiT (Android): #g_sharit_canvas while a draw of Touch's goes (the native time ruler in place
+ * of Blender's scrub and scrollers; Blender draws the rest as always). */
+struct SharitCanvasScope {
+  bool was;
+  explicit SharitCanvasScope(const bool on) : was(g_sharit_canvas)
+  {
+    g_sharit_canvas = g_sharit_canvas || on;
+  }
+  ~SharitCanvasScope()
+  {
+    g_sharit_canvas = was;
+  }
+};
 #endif
 
 static void graph_main_region_draw(const bContext *C, ARegion *region)
@@ -240,6 +256,9 @@ static void graph_main_region_draw(const bContext *C, ARegion *region)
   if (!g_sharit_canvas && ed::sharit::graph_region_draw(C, region)) {
     return;
   }
+#endif
+#ifdef WITH_GHOST_ANDROID
+  const SharitCanvasScope sharit_scope(ed::sharit::graph_region_draw(C, region));
 #endif
   /* draw entirely, view changes should be handled here */
   SpaceGraph *sipo = CTX_wm_space_graph(C);
@@ -371,7 +390,7 @@ static void graph_main_region_draw(const bContext *C, ARegion *region)
     BLF_draw_default(x, y, 0.0f, name.c_str(), name.length());
   }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   if (g_sharit_canvas) {
     return; /* (SHARiT: interface, the canvas's native ruler.) */
   }
@@ -392,6 +411,9 @@ static void graph_main_region_draw_overlay(const bContext *C, ARegion *region)
     return;
   }
 #endif
+#ifdef WITH_GHOST_ANDROID
+  const SharitCanvasScope sharit_scope(ed::sharit::graph_region_overlay_covered(C, region));
+#endif
   /* draw entirely, view changes should be handled here */
   const SpaceGraph *sipo = CTX_wm_space_graph(C);
   const bool minimized = (region->winy < UI_ANIM_MINY);
@@ -400,7 +422,12 @@ static void graph_main_region_draw_overlay(const bContext *C, ARegion *region)
   View2D *v2d = &region->v2d;
 
   /* Driver Editor's X axis is not time. */
-#ifdef WITH_APPLE_CROSSPLATFORM
+#ifdef WITH_GHOST_ANDROID
+  if (g_sharit_canvas && sipo->mode != SIPO_MODE_DRIVERS) {
+    ed::sharit::anim_playhead_draw(region, scene);
+  }
+#endif
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   if (!g_sharit_canvas) /* (SHARiT: the scrub box is interface.) */
 #endif
   if (sipo->mode != SIPO_MODE_DRIVERS) {
@@ -413,7 +440,7 @@ static void graph_main_region_draw_overlay(const bContext *C, ARegion *region)
     const rcti scroller_mask = ED_time_scrub_clamp_scroller_mask(v2d->mask);
     /* FIXME: args for scrollers depend on the type of data being shown. */
     region->v2d.scroll |= V2D_SCROLL_BOTTOM;
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
     if (!g_sharit_canvas) /* (SHARiT: the scrollers are interface.) */
 #endif
     ui::view2d_scrollers_draw(v2d, &scroller_mask);

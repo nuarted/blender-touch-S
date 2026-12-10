@@ -45,7 +45,7 @@
 
 #include "nla_intern.hh" /* own include */
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 #  include "ED_sharit_action.hh"
 #endif
 
@@ -287,9 +287,25 @@ static void nla_main_region_init(wmWindowManager *wm, ARegion *region)
   WM_event_add_keymap_handler(&region->runtime->handlers, keymap);
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /** SHARiT: set while #nla_main_region_draw_sharit runs (the native canvas draws the region). */
 static bool g_sharit_canvas = false;
+#endif
+
+#ifdef WITH_GHOST_ANDROID
+/** SHARiT (Android): #g_sharit_canvas while a draw of Touch's goes (the native time ruler in place
+ * of Blender's scrub and scrollers; Blender draws the rest as always). */
+struct SharitCanvasScope {
+  bool was;
+  explicit SharitCanvasScope(const bool on) : was(g_sharit_canvas)
+  {
+    g_sharit_canvas = g_sharit_canvas || on;
+  }
+  ~SharitCanvasScope()
+  {
+    g_sharit_canvas = was;
+  }
+};
 #endif
 
 static void nla_main_region_draw(const bContext *C, ARegion *region)
@@ -301,6 +317,9 @@ static void nla_main_region_draw(const bContext *C, ARegion *region)
   if (!g_sharit_canvas && ed::sharit::nla_region_draw(C, region)) {
     return;
   }
+#endif
+#ifdef WITH_GHOST_ANDROID
+  const SharitCanvasScope sharit_scope(ed::sharit::nla_region_draw(C, region));
 #endif
   /* draw entirely, view changes should be handled here */
   SpaceNla *snla = CTX_wm_space_nla(C);
@@ -354,7 +373,7 @@ static void nla_main_region_draw(const bContext *C, ARegion *region)
   /* reset view matrix */
   ui::view2d_view_restore(C);
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   if (g_sharit_canvas) {
     return; /* (SHARiT: interface, the canvas's native ruler.) */
   }
@@ -374,7 +393,7 @@ void nla_main_region_draw_sharit(const bContext *C, ARegion *region)
 
 static void nla_main_region_draw_overlay(const bContext *C, ARegion *region)
 {
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* SHARiT: its scrub box and scrollers are interface; the native canvas draws the current frame's
    * line itself. */
   if (ed::sharit::nla_region_overlay_covered(C, region)) {

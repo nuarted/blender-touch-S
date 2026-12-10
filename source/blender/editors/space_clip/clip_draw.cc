@@ -50,6 +50,10 @@
 
 #include "clip_intern.hh" /* own include */
 
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_frame.hh"
+#endif
+
 namespace blender {
 
 /*********************** main area drawing *************************/
@@ -1995,6 +1999,10 @@ void clip_draw_cache_and_notes(const bContext *C, SpaceClip *sc, ARegion *region
   Scene *scene = CTX_data_scene(C);
   MovieClip *clip = ED_space_clip_get_clip(sc);
   if (clip) {
+#ifdef WITH_GHOST_ANDROID
+    /* SHARiT (Android): Touch's native frame strip in place of the cache line. */
+    if (!ed::sharit::frame_active())
+#endif
     draw_movieclip_cache(sc, region, clip, scene);
     draw_movieclip_notes(sc, region);
   }

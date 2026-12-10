@@ -247,6 +247,9 @@ static void run_command(bContext *C, const std::string &command)
   if (welcome_command(C, command)) {
     return;
   }
+  if (strip_command(C, command)) {
+    return;
+  }
   if (files_command(C, command)) {
     return;
   }
@@ -428,6 +431,7 @@ void tick(bContext *C)
   drag_tick(C);
   view_text_tick();
   pane_bar_tick(C);
+  strip_tick(C);
 }
 
 }  // namespace blender::ed::sharit::android

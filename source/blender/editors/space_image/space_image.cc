@@ -41,6 +41,9 @@
 #ifdef WITH_APPLE_CROSSPLATFORM
 #  include "ED_sharit_image.hh"
 #endif
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_frame.hh"
+#endif
 #include "ED_mask.hh"
 #include "ED_node.hh"
 #include "ED_paint.hh"
@@ -919,6 +922,12 @@ static void image_main_region_draw(const bContext *C, ARegion *region)
   if ((sima->gizmo_flag & SI_GIZMO_HIDE) == 0) {
     WM_gizmomap_draw(region->runtime->gizmo_map, C, WM_GIZMOMAP_DRAWSTEP_2D);
   }
+#ifdef WITH_GHOST_ANDROID
+  /* SHARiT (Android): Touch's native frame strip in place of the cache line. */
+  if (ed::sharit::frame_active()) {
+    return;
+  }
+#endif
   draw_image_cache(C, region);
 }
 

@@ -12,6 +12,7 @@
 
 namespace blender {
 struct ARegion;
+struct Scene;
 struct bContext;
 }  // namespace blender
 
@@ -70,5 +71,11 @@ bool graph_channels_region_draw(const bContext *C, ARegion *region);
 bool action_key_at(bContext *C, const int mval[2]);
 bool graph_key_at(bContext *C, const int mval[2]);
 bool nla_strip_at(bContext *C, const int mval[2]);
+
+#ifdef WITH_GHOST_ANDROID
+/** Android: the current frame's line down an animation editor's main region, in place of the
+ * scrub's (`sharit_android_strip.cc`). */
+void anim_playhead_draw(const ARegion *region, const Scene *scene);
+#endif
 
 }  // namespace blender::ed::sharit

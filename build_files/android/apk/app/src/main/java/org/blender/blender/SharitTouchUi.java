@@ -105,6 +105,7 @@ final class SharitTouchUi {
     this.files = new SharitFiles(activity, sender);
     this.info = new SharitInfo(activity, sender);
     this.drag = new SharitDrag(activity);
+    this.strip = new SharitStrip(activity, sender);
     this.viewText = new SharitViewText(activity);
     this.shelf = new SharitShelf(activity, sender);
   }
@@ -120,6 +121,8 @@ final class SharitTouchUi {
 
   /** A drag's picture, name and drop tip above the finger. */
   private final SharitDrag drag;
+  /** The canvases' frame strips and time rulers (`strip`). */
+  private final SharitStrip strip;
 
   /** The 3D view's info text as readouts. */
   private final SharitViewText viewText;
@@ -170,6 +173,9 @@ final class SharitTouchUi {
     }
     else if (message.equals("vtext_hide")) {
       viewText.hide();
+    }
+    else if (message.startsWith("strip\t")) {
+      strip.handle(message);
     }
     else if (message.startsWith("drag\t")) {
       drag.show(message);

@@ -50,7 +50,7 @@
 
 #include "action_intern.hh" /* own include */
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 #  include "ED_sharit_action.hh"
 #endif
 
@@ -210,9 +210,25 @@ static void set_v2d_height(View2D *v2d, const size_t item_count, const bool add_
   ui::view2d_curRect_clamp_y(v2d);
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /** SHARiT: set while #action_main_region_draw_sharit runs (the native canvas draws the region). */
 static bool g_sharit_canvas = false;
+#endif
+
+#ifdef WITH_GHOST_ANDROID
+/** SHARiT (Android): #g_sharit_canvas while a draw of Touch's goes (the native time ruler in place
+ * of Blender's scrub and scrollers; Blender draws the rest as always). */
+struct SharitCanvasScope {
+  bool was;
+  explicit SharitCanvasScope(const bool on) : was(g_sharit_canvas)
+  {
+    g_sharit_canvas = g_sharit_canvas || on;
+  }
+  ~SharitCanvasScope()
+  {
+    g_sharit_canvas = was;
+  }
+};
 #endif
 
 static void action_main_region_draw(const bContext *C, ARegion *region)
@@ -224,6 +240,9 @@ static void action_main_region_draw(const bContext *C, ARegion *region)
   if (!g_sharit_canvas && ed::sharit::action_region_draw(C, region)) {
     return;
   }
+#endif
+#ifdef WITH_GHOST_ANDROID
+  const SharitCanvasScope sharit_scope(ed::sharit::action_region_draw(C, region));
 #endif
   /* draw entirely, view changes should be handled here */
   SpaceAction *saction = CTX_wm_space_action(C);
@@ -311,7 +330,7 @@ static void action_main_region_draw(const bContext *C, ARegion *region)
   /* gizmos */
   WM_gizmomap_draw(region->runtime->gizmo_map, C, WM_GIZMOMAP_DRAWSTEP_2D);
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   if (g_sharit_canvas) {
     return; /* (SHARiT: interface, the canvas's native ruler.) */
   }
@@ -329,6 +348,9 @@ static void action_main_region_draw_overlay(const bContext *C, ARegion *region)
     return;
   }
 #endif
+#ifdef WITH_GHOST_ANDROID
+  const SharitCanvasScope sharit_scope(ed::sharit::action_region_overlay_covered(C, region));
+#endif
   /* draw entirely, view changes should be handled here */
   const SpaceAction *saction = CTX_wm_space_action(C);
   const Scene *scene = CTX_data_scene(C);
@@ -341,10 +363,13 @@ static void action_main_region_draw_overlay(const bContext *C, ARegion *region)
   timeline_draw_cache(saction, obact, scene);
   GPU_matrix_pop_projection();
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* (SHARiT: the scrub box and the scrollers are interface; the canvas draws the current frame's
    * line itself.) */
   if (g_sharit_canvas) {
+#  ifdef WITH_GHOST_ANDROID
+    ed::sharit::anim_playhead_draw(region, scene);
+#  endif
     return;
   }
 #endif
