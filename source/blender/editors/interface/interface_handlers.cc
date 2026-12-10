@@ -13488,7 +13488,7 @@ static int region_handler(bContext *C, const wmEvent *event, void * /*userdata*/
   return retval;
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /* SHARiT: the postponed functions run now, as after an event (a native control that ran a button
  * with #button_execute, sharit_outliner.mm). */
 void button_funcs_after_apply(bContext *C)

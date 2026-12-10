@@ -57,6 +57,7 @@ set(SRC
   sharit_android_drag.cc
   sharit_android_view_text.cc
   sharit_android_strip.cc
+  sharit_android_channels.cc
 
   ../../include/ED_sharit_android.hh
   ../../include/ED_sharit_running_tool.hh

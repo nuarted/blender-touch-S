@@ -399,7 +399,7 @@ static void action_channel_region_init(wmWindowManager *wm, ARegion *region)
 
   /* ensure the 2d view sync works - main region has bottom scroller */
   region->v2d.scroll = V2D_SCROLL_BOTTOM;
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* SHARiT (iOS): no bottom scroller. A list never scrolls sideways (#V2D_COMMONVIEW_LIST: zoom
    * locked, `keeptot` strict), SHARiT does not draw View2D scrollers, and the scroller lies over
    * the list (it does not shorten the mask, so the vertical sync above is the same without it):
@@ -419,7 +419,7 @@ static void action_channel_region_init(wmWindowManager *wm, ARegion *region)
   WM_event_add_keymap_handler(&region->runtime->handlers, keymap);
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 void action_channel_region_v2d_height_sharit(View2D *v2d,
                                              const size_t item_count,
                                              const bool add_marker_padding)
@@ -430,7 +430,7 @@ void action_channel_region_v2d_height_sharit(View2D *v2d,
 
 static void action_channel_region_draw(const bContext *C, ARegion *region)
 {
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* SHARiT: the channels as a native list for Touch (style 1; `editors/sharit/sharit_action_editor.mm`)
    * when it covers the region; otherwise Blender draws as always. */
   if (ed::sharit::action_channels_region_draw(C, region)) {

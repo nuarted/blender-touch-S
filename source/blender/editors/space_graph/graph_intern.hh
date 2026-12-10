@@ -254,7 +254,7 @@ bool graphop_selected_fcurve_poll(bContext *C);
 void graphedit_keymap(wmKeyConfig *keyconf);
 void graphedit_operatortypes();
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /**
  * SHARiT: the main region's drawing and its overlay's, as Blender draws them, into the target bound
  * by the caller (the native canvas, `editors/sharit/sharit_action_editor.mm`), without what is

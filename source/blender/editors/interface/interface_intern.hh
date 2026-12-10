@@ -1479,7 +1479,7 @@ void button_activate_event(bContext *C, ARegion *region, Button *but);
 void button_activate_over(bContext *C, ARegion *region, Button *but);
 void button_execute_begin(bContext *C, ARegion *region, Button *but, void **active_back);
 void button_execute_end(bContext *C, ARegion *region, Button *but, void *active_back);
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /* SHARiT: the buttons' postponed functions (callbacks, RNA updates, undo pushes) run now. */
 void button_funcs_after_apply(bContext *C);
 /* SHARiT: the undo step a click on the button would queue (#button_execute queues none). */

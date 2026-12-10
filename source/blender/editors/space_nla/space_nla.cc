@@ -174,7 +174,7 @@ static void nla_track_region_init(wmWindowManager *wm, ARegion *region)
 
   /* ensure the 2d view sync works - main region has bottom scroller */
   region->v2d.scroll = V2D_SCROLL_BOTTOM;
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* SHARiT (iOS): no bottom scroller. A list never scrolls sideways (#V2D_COMMONVIEW_LIST: zoom
    * locked, `keeptot` strict), SHARiT does not draw View2D scrollers, and the scroller lies over
    * the list (it does not shorten the mask, so the vertical sync above is the same without it):
@@ -199,14 +199,14 @@ static void nla_track_region_init(wmWindowManager *wm, ARegion *region)
 }
 
 /* draw entirely, view changes should be handled here */
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /** SHARiT: set while #nla_track_region_height_sharit runs (the native track list). */
 static bool g_sharit_tracks = false;
 #endif
 
 static void nla_track_region_draw(const bContext *C, ARegion *region)
 {
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   if (!g_sharit_tracks && ed::sharit::nla_tracks_region_draw(C, region)) {
     return; /* (SHARiT: the native track list, `editors/sharit/sharit_action_editor.mm`.) */
   }
@@ -240,7 +240,7 @@ static void nla_track_region_draw(const bContext *C, ARegion *region)
   v2d->tot.ymin = -height;
   ui::view2d_curRect_clamp_y(v2d);
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   if (g_sharit_tracks) {
     ANIM_animdata_freelist(&anim_data);
     return; /* (SHARiT: the View2D's height alone, for the native list.) */
@@ -264,7 +264,7 @@ static void nla_track_region_draw(const bContext *C, ARegion *region)
   ANIM_animdata_freelist(&anim_data);
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 void nla_track_region_height_sharit(const bContext *C, ARegion *region)
 {
   g_sharit_tracks = true;

@@ -499,7 +499,7 @@ static void set_v2d_height(View2D *v2d, const size_t item_count)
   ui::view2d_curRect_clamp_y(v2d);
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 void graph_channel_region_v2d_height_sharit(View2D *v2d, const size_t item_count)
 {
   set_v2d_height(v2d, item_count);
@@ -508,7 +508,7 @@ void graph_channel_region_v2d_height_sharit(View2D *v2d, const size_t item_count
 
 static void graph_channel_region_draw(const bContext *C, ARegion *region)
 {
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* SHARiT: the native channel list (Touch) draws the region when it covers it. */
   if (ed::sharit::graph_channels_region_draw(C, region)) {
     return;
