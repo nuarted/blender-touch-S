@@ -53,6 +53,9 @@
 
 #include "sequencer_intern.hh"
 
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_action.hh"
+#endif
 #ifdef WITH_APPLE_CROSSPLATFORM
 #  include "ED_sharit_sequencer.hh"
 #endif
@@ -1199,6 +1202,12 @@ static void sequencer_channel_region_draw(const bContext *C, ARegion *region)
    * the region (each channel's name, mute and lock as native controls); if it refuses the region,
    * Blender draws it as usual. */
   if (ed::sharit::seq_channels_native(C, region) && ed::sharit::seq_channels_draw(C, region)) {
+    return;
+  }
+#endif
+#ifdef WITH_GHOST_ANDROID
+  /* SHARiT (Android): the channels as a native list in Touch. */
+  if (ed::sharit::seq_channels_region_draw_android(C, region)) {
     return;
   }
 #endif

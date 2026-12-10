@@ -26,6 +26,7 @@
 
 #include "DNA_anim_types.h"
 #include "DNA_movieclip_types.h"
+#include "DNA_sequence_types.h"
 #include "DNA_tracking_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_screen_types.h"
@@ -63,6 +64,11 @@
 #include "../space_graph/graph_intern.hh"
 #include "../space_nla/nla_intern.hh"
 #include "../space_clip/clip_intern.hh"
+#include "../space_sequencer/sequencer_intern.hh"
+
+#include "SEQ_channels.hh"
+#include "SEQ_sequencer.hh"
+#include "SEQ_time.hh"
 
 #include "interface_intern.hh"
 
@@ -418,6 +424,66 @@ bool clip_channels_draw(const bContext *C, ARegion *region)
   return true;
 }
 
+/** The Video Sequencer's channels (`draw_channels` without its drawing): one row a channel, its
+ * name and its lock and mute at the row's right end (lock outermost, as Blender's), at Blender's
+ * own place for it (from the timeline's view). */
+bool seq_channels_draw(const bContext *C, ARegion *region)
+{
+  if (!frame_active()) {
+    return false;
+  }
+  ui::theme::frame_buffer_clear(TH_BACK);
+  ScrArea *area = CTX_wm_area(C);
+  SpaceSeq *sseq = CTX_wm_space_seq(C);
+  const char slot = slot_of_area(area);
+  if (slot == 0 || sseq == nullptr) {
+    return true;
+  }
+  wmWindow *win = CTX_wm_window(C);
+  const int win_h = win ? WM_window_native_pixel_y(win) : 0;
+  std::ostringstream rows;
+  Scene *scene = CTX_data_sequencer_scene(C);
+  Editing *ed = scene ? seq::editing_get(scene) : nullptr;
+  ARegion *timeline = BKE_area_find_region_type(area, RGN_TYPE_WINDOW);
+  if (ed != nullptr && timeline != nullptr) {
+    const View2D *tv2d = &timeline->v2d;
+    ListBaseT<SeqTimelineChannel> *channels = seq::channels_displayed_get(ed);
+    int range[2] = {std::max(1, int(floorf(tv2d->cur.ymin))), int(ceilf(tv2d->cur.ymax))};
+    rctf box;
+    BLI_rctf_init(&box, 0.0f, 0.0f, 1.0f, float(range[1]));
+    seq::timeline_expand_boundbox(scene, seq::active_seqbase_get(ed), &box);
+    CLAMP(range[0], int(box.ymin), int(box.ymax));
+    CLAMP(range[1], int(box.ymin), seq::MAX_CHANNELS);
+    for (int index = range[0]; index <= range[1]; index++) {
+      SeqTimelineChannel *channel = seq::channel_get_by_index(channels, index);
+      if (channel == nullptr) {
+        continue;
+      }
+      const float bottom_px = ui::view2d_view_to_region_y(tv2d, float(index));
+      const float top_px = ui::view2d_view_to_region_y(tv2d, float(index + 1));
+      if (top_px < 0.0f || bottom_px > float(region->winy) || top_px - bottom_px < 1.0f) {
+        continue;
+      }
+      const bool renaming = sseq->runtime && sseq->runtime->rename_channel_index == index;
+      const bool locked = channel->is_locked(), muted = channel->is_muted();
+      rows << "\nR\t" << index << '\t' << int(float(region->winy) - top_px) << '\t'
+           << int(top_px - bottom_px) << "\t0\t" << (renaming ? "r" : "") << '\t'
+           << clean(channel->name) << "\t-\t-\tR:1:" << (locked ? 1 : 0) << ':'
+           << android::icon_png_id(locked ? ICON_LOCKED : ICON_UNLOCKED) << ",R:2:"
+           << (muted ? 1 : 0) << ':'
+           << android::icon_png_id(muted ? ICON_CHECKBOX_DEHLT : ICON_CHECKBOX_HLT);
+    }
+  }
+  const rcti &r = region->winrct;
+  std::ostringstream head;
+  head << "chan\t" << slot << "\t1\t" << r.xmin << '\t' << (win_h - r.ymax - 1) << '\t'
+       << (BLI_rcti_size_x(&r) + 1) << '\t' << (BLI_rcti_size_y(&r) + 1) << "\t0\t"
+       << int(UI_SCALE_FAC * 100.0f) << '\t';
+  g_list[slot_index(slot)] = head.str() + rows.str();
+  g_list_region[slot_index(slot)] = region;
+  return true;
+}
+
 /** As Blender's channels draw without its drawing: the View2D's height for the channels, then
  * the rows said to Java, each at Blender's own place for it. */
 bool channels_draw(const bContext *C, ARegion *region, const short spacetype)
@@ -607,7 +673,7 @@ Place place_of(const char slot)
       area = drawer;
     }
   }
-  if (area == nullptr || !ELEM(area->spacetype, SPACE_ACTION, SPACE_GRAPH, SPACE_NLA, SPACE_CLIP)) {
+  if (area == nullptr || !ELEM(area->spacetype, SPACE_ACTION, SPACE_GRAPH, SPACE_NLA, SPACE_CLIP, SPACE_SEQ)) {
     return p;
   }
   if (area->spacetype == SPACE_CLIP &&
@@ -643,6 +709,11 @@ bool graph_channels_region_draw(const bContext *C, ARegion *region)
 bool nla_tracks_region_draw(const bContext *C, ARegion *region)
 {
   return channels_draw(C, region, SPACE_NLA);
+}
+
+bool seq_channels_region_draw_android(const bContext *C, ARegion *region)
+{
+  return seq_channels_draw(C, region);
 }
 
 bool clip_editor_channels_region_draw(const bContext *C, ARegion *region)
@@ -705,6 +776,87 @@ bool channels_command(bContext *C, const std::string &command)
   const door::Where where = door::Where::region_of(p.win, p.area, p.region);
   auto num = [&](const size_t i) { return i < f.size() ? std::atoi(f[i].c_str()) : 0; };
 
+  if (p.area->spacetype == SPACE_SEQ) {
+    const int a = num(3), b = num(4);
+    const std::string name = f.size() > 4 ? f[4] : std::string();
+    const std::string text = f.size() > 5 ? f[5] : std::string();
+    auto channel_rna = [](bContext *C2, const int index, PointerRNA *r_ptr) {
+      Scene *scene = CTX_data_sequencer_scene(C2);
+      Editing *ed = scene ? seq::editing_get(scene) : nullptr;
+      SeqTimelineChannel *channel = ed ? seq::channel_get_by_index(
+                                             seq::channels_displayed_get(ed), index) :
+                                         nullptr;
+      if (channel == nullptr) {
+        return false;
+      }
+      *r_ptr = RNA_pointer_create_discrete(&scene->id, RNA_SequenceTimelineChannel, channel);
+      return true;
+    };
+    door::run(
+        where,
+        [verb, a, b, name, text, channel_rna](bContext *C2) {
+          ScrArea *area = CTX_wm_area(C2);
+          ARegion *region = CTX_wm_region(C2);
+          SpaceSeq *sseq = CTX_wm_space_seq(C2);
+          ARegion *timeline = area ? BKE_area_find_region_type(area, RGN_TYPE_WINDOW) : nullptr;
+          if (region == nullptr || sseq == nullptr || timeline == nullptr) {
+            return;
+          }
+          View2D *tv2d = &timeline->v2d;
+          if (verb == "scroll") {
+            /* The timeline's view, which the channels follow (Blender's channels region scrolls
+             * the timeline the same way). */
+            const float per_px = BLI_rctf_size_y(&tv2d->cur) /
+                                 float(std::max(BLI_rcti_size_y(&tv2d->mask) + 1, 1));
+            tv2d->cur.ymin += float(a) * per_px;
+            tv2d->cur.ymax += float(a) * per_px;
+            ui::view2d_curRect_validate(tv2d);
+            ui::view2d_sync(CTX_wm_screen(C2), area, tv2d, V2D_LOCK_COPY);
+          }
+          else if (verb == "set") {
+            PointerRNA ptr;
+            if (channel_rna(C2, a, &ptr)) {
+              PropertyRNA *prop = RNA_struct_find_property(&ptr, b == 1 ? "lock" : "mute");
+              if (prop != nullptr) {
+                const bool value = !RNA_property_boolean_get(&ptr, prop);
+                RNA_property_boolean_set(&ptr, prop, value);
+                RNA_property_update(C2, &ptr, prop);
+                ED_undo_push(C2, b == 1 ? (value ? "Lock Channel" : "Unlock Channel") :
+                                          (value ? "Mute Channel" : "Unmute Channel"));
+              }
+            }
+          }
+          else if (verb == "name" || verb == "menu") {
+            /* (A double tap or a long press: the row's name to edit, as Blender's double click.) */
+            float vx, vy;
+            ui::view2d_region_to_view(tv2d, 0.0f, float(region->winy - b), &vx, &vy);
+            if (sseq->runtime) {
+              sseq->runtime->rename_channel_index = int(floorf(vy));
+            }
+          }
+          else if (verb == "rename") {
+            PointerRNA ptr;
+            if (channel_rna(C2, a, &ptr)) {
+              if (PropertyRNA *prop = RNA_struct_name_property(ptr.type)) {
+                RNA_property_string_set(&ptr, prop, text.c_str());
+                RNA_property_update(C2, &ptr, prop);
+                ED_undo_push(C2, "Rename Channel");
+              }
+            }
+            if (sseq->runtime) {
+              sseq->runtime->rename_channel_index = 0;
+            }
+          }
+          else if (verb == "renamecancel") {
+            if (sseq->runtime) {
+              sseq->runtime->rename_channel_index = 0;
+            }
+          }
+          ED_area_tag_redraw(area);
+        },
+        verb == "scroll" ? &g_scroll_key : nullptr);
+    return true;
+  }
   if (verb == "scroll") {
     /* `scroll <dy px>`: the list (and the editor's view, synced) by a finger's drag. */
     /* (Waiting deltas add up: a later scroll replaces the action still waiting.) */

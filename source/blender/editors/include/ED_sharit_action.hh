@@ -76,6 +76,9 @@ bool nla_strip_at(bContext *C, const int mval[2]);
 /** Android: the current frame's line down an animation editor's main region, in place of the
  * scrub's (`sharit_android_strip.cc`). */
 void anim_playhead_draw(const ARegion *region, const Scene *scene);
+/** Android: the Video Sequencer's channels as a native list (`sharit_android_channels.cc`);
+ * false when Blender draws them. */
+bool seq_channels_region_draw_android(const bContext *C, ARegion *region);
 #endif
 
 }  // namespace blender::ed::sharit

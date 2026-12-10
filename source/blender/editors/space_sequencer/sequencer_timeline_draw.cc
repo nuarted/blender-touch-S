@@ -79,6 +79,10 @@
 
 #include "BLF_api.hh"
 
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_frame.hh"
+#endif
+
 #include "sequencer_intern.hh"
 #include "sequencer_quads_batch.hh"
 #include "sequencer_strips_batch.hh"
@@ -2136,6 +2140,10 @@ void draw_timeline_seq_display(const bContext *C, ARegion *region)
       seq::timeline_boundbox(scene, seqbase, &v2d->tot);
       const rcti scroller_mask = ED_time_scrub_clamp_scroller_mask(v2d->mask);
       region->v2d.scroll |= V2D_SCROLL_BOTTOM;
+#ifdef WITH_GHOST_ANDROID
+      /* SHARiT (Android): no scrollers in Touch (two fingers pan and pinch), as the iPad's. */
+      if (!ed::sharit::frame_active())
+#endif
       ui::view2d_scrollers_draw(v2d, &scroller_mask);
     }
   }

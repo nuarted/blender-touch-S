@@ -202,7 +202,7 @@ void anim_strip_markers(bContext &C, FrameStrip &strip, const char *menu)
 {
   const ScrArea *area = CTX_wm_area(&C);
   const ARegion *region = CTX_wm_region(&C);
-  const Scene *scene = CTX_data_scene(&C);
+  const Scene *scene = CTX_wm_space_seq(&C) ? CTX_data_sequencer_scene(&C) : CTX_data_scene(&C);
   if (area == nullptr || region == nullptr || scene == nullptr ||
       !ED_markers_region_visible(area, region))
   {
@@ -221,7 +221,11 @@ void anim_strip_markers(bContext &C, FrameStrip &strip, const char *menu)
 void anim_ruler(bContext &C, const ARegion *region, FrameStrip &strip, const bool seconds,
                 const char *menu)
 {
-  const Scene *scene = CTX_data_scene(&C);
+  /* (The Video Sequencer's time is its own scene's.) */
+  const Scene *scene = CTX_wm_space_seq(&C) ? CTX_data_sequencer_scene(&C) : CTX_data_scene(&C);
+  if (scene == nullptr) {
+    return;
+  }
   const bool preview_range = (scene->r.flag & SCER_PRV_RANGE) != 0;
   strip.sfra = preview_range ? scene->r.psfra : scene->r.sfra;
   strip.efra = preview_range ? scene->r.pefra : scene->r.efra;

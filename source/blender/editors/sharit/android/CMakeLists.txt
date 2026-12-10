@@ -19,6 +19,7 @@ set(INC
   ../../../modifiers
   ../../../gpu
   ../../../blenloader
+  ../../../sequencer
   ../../asset
   ../../../asset_system
   ../../../../../intern/ghost
@@ -85,6 +86,7 @@ set(LIB
   PRIVATE bf::dna
   PRIVATE bf::intern::clog
   PRIVATE bf::intern::guardedalloc
+  PRIVATE bf::sequencer
   PRIVATE bf::windowmanager
 )
 

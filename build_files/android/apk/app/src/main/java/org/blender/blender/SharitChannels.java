@@ -256,6 +256,16 @@ final class SharitChannels {
         root.requestFocus();
         rename.setVisibility(View.GONE);
         focusable(false);
+        /* (Focus back in Blender's own view, a text input to the system, would keep the keyboard
+         * up: closed on that window too once the focus has moved.) */
+        View decor = activity.getWindow().getDecorView();
+        decor.postDelayed(() -> {
+          InputMethodManager imm =
+              (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+          if (imm != null && renamingIndex < 0 && !filter.hasFocus()) {
+            imm.hideSoftInputFromWindow(decor.getWindowToken(), 0);
+          }
+        }, 150);
       }
     }
 
