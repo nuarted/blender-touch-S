@@ -247,6 +247,9 @@ static void run_command(bContext *C, const std::string &command)
   if (welcome_command(C, command)) {
     return;
   }
+  if (nodes_command(C, command)) {
+    return;
+  }
   if (channels_command(C, command)) {
     return;
   }
@@ -436,6 +439,7 @@ void tick(bContext *C)
   pane_bar_tick(C);
   strip_tick(C);
   channels_tick(C);
+  nodes_tick(C);
 }
 
 }  // namespace blender::ed::sharit::android

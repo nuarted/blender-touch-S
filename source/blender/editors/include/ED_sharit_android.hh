@@ -85,6 +85,9 @@ bool strip_command(bContext *C, const std::string &command);
 /** The animation editors' channels as a native list (`sharit_android_channels.cc`). */
 void channels_tick(bContext *C);
 bool channels_command(bContext *C, const std::string &command);
+/** The node editors' tool control and the backdrop's buttons (`sharit_android_nodes.cc`). */
+void nodes_tick(bContext *C);
+bool nodes_command(bContext *C, const std::string &command);
 /** `sharit_android_files.cc`: the native file sheet's answers. */
 bool files_command(bContext *C, const std::string &command);
 bool shelf_command(bContext *C, const std::string &command);

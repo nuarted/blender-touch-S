@@ -107,6 +107,7 @@ final class SharitTouchUi {
     this.drag = new SharitDrag(activity);
     this.strip = new SharitStrip(activity, sender);
     this.channels = new SharitChannels(activity, sender);
+    this.nodeTools = new SharitNodeTools(activity, sender);
     this.viewText = new SharitViewText(activity);
     this.shelf = new SharitShelf(activity, sender);
   }
@@ -126,6 +127,8 @@ final class SharitTouchUi {
   private final SharitStrip strip;
   /** The animation editors' channels as a native list (`chan`). */
   private final SharitChannels channels;
+  /** The node editors' tool control and backdrop buttons (`ntool`). */
+  private final SharitNodeTools nodeTools;
 
   /** The 3D view's info text as readouts. */
   private final SharitViewText viewText;
@@ -182,6 +185,12 @@ final class SharitTouchUi {
     }
     else if (message.startsWith("strip\t")) {
       strip.handle(message);
+    }
+    else if (message.startsWith("ntool\t")) {
+      nodeTools.handle(message);
+    }
+    else if (message.startsWith("nsample\t")) {
+      nodeTools.sample(message);
     }
     else if (message.startsWith("cstat\t")) {
       strip.status(message);
