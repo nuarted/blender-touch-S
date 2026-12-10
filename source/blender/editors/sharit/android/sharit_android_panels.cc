@@ -1016,6 +1016,12 @@ class Builder {
           {
             continue;
           }
+          /* An operator's file: the file sheet's own (as the File Browser leaves them out). */
+          if (RNA_struct_is_a(ptr.type, RNA_OperatorProperties) &&
+              (STREQ(id, "filepath") || STREQ(id, "directory") || STREQ(id, "filename")))
+          {
+            continue;
+          }
           Binding b;
           b.ptr = ptr;
           b.prop = prop;
@@ -1432,7 +1438,17 @@ class Builder {
 /** \name Hosts: the Properties sheet and the 3D view's floating header
  * \{ */
 
-enum Host { HOST_PROPERTIES = 0, HOST_HEADER = 1, HOST_POPOVER = 2, HOST_PREFS = 3, HOST_NUM };
+enum Host {
+  HOST_PROPERTIES = 0,
+  HOST_HEADER = 1,
+  HOST_POPOVER = 2,
+  HOST_PREFS = 3,
+  /** A file sheet's options: the operator's own properties (`sharit_android_files.cc`). */
+  HOST_FILES = 4,
+  HOST_NUM
+};
+/** The file sheet's operator properties, the `node` root of #HOST_FILES. */
+static PointerRNA g_files_node = {};
 /** The Preferences sheet's section set (`prefs_<section>`), shown by #HOST_PREFS. */
 static std::string g_prefs_set;
 /** The native popover's panel set (`popover_overlays`...), shown by #HOST_POPOVER. */
@@ -1613,6 +1629,9 @@ static Host host_of_gen(const uint64_t gen)
   if (gen != 0 && gen == g_hosts[HOST_PREFS].gen) {
     return HOST_PREFS;
   }
+  if (gen != 0 && gen == g_hosts[HOST_FILES].gen) {
+    return HOST_FILES;
+  }
   return HOST_PROPERTIES;
 }
 
@@ -1636,6 +1655,20 @@ static void build(bContext *C, Built &out, const Host host)
   }
   else if (host == HOST_PREFS) {
     set = g_prefs_set.empty() ? nullptr : g_prefs_set.c_str();
+  }
+  else if (host == HOST_FILES) {
+    static bool registered = false;
+    if (!registered) {
+      registered = true;
+      /* (The iPad's Save sheet's set, `sharit_files.mm`.) */
+      panel_set_register("sharit_file_options", R"JSON({
+  "root": "node", "needs": "",
+  "sections": [
+    {"id": "SHARIT_PT_file_options", "hide_header": true, "rows": [{"auto": ""}]}
+  ]
+})JSON");
+    }
+    set = g_files_node.data ? "sharit_file_options" : nullptr;
   }
   else {
     set = tab_set(C, g_tab);
@@ -1679,6 +1712,9 @@ static void build(bContext *C, Built &out, const Host host)
     if (host == HOST_POPOVER && g_popover_node.data) {
       roots.node = g_popover_node;
     }
+    if (host == HOST_FILES) {
+      roots.node = g_files_node;
+    }
     builder.build(*desc, roots);
   }
   out.gen = std::hash<std::string>()(std::string(set ? set : "") + out.structure);
@@ -1693,6 +1729,9 @@ static void build(bContext *C, Built &out, const Host host)
   }
   else if (host == HOST_PREFS) {
     head << "prf\t" << out.gen << '\t' << g_prefs_set << '\n';
+  }
+  else if (host == HOST_FILES) {
+    head << "fil\t" << out.gen << '\n';
   }
   else {
     /* The tabs' icons, in the tabs' order (the Data tab's is the object's kind of data). */
@@ -2333,6 +2372,26 @@ static void redo_tick(bContext *C)
 }
 
 /** The native popover's set; empty: none shown. */
+void files_options_show(bContext *C, wmOperator *op)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  g_files_node = op ? RNA_pointer_create_discrete(&wm->id, op->ptr->type, op->ptr->data) :
+                      PointerRNA();
+  HostState &h = g_hosts[HOST_FILES];
+  h.shown = op != nullptr;
+  h.sent.clear();
+  h.gen = 0;
+}
+
+void files_options_hide()
+{
+  g_files_node = {};
+  HostState &h = g_hosts[HOST_FILES];
+  h.shown = false;
+  h.sent.clear();
+  h.gen = 0;
+}
+
 void popover_host_set(const std::string &set)
 {
   g_popover_set = set;

@@ -65,6 +65,9 @@ namespace blender::ed::sharit {
 
 namespace android {
 std::string icon_png_name(const std::string &name);
+/* `sharit_android_panels.cc`: the operator's own options as rows (`fil`). */
+void files_options_show(bContext *C, wmOperator *op);
+void files_options_hide();
 }
 
 namespace {
@@ -300,6 +303,7 @@ void finish(bContext *C, const bool execute, const std::vector<std::string> &pat
   }
   const Pending pending = g_pending;
   g_pending = Pending();
+  android::files_options_hide();
   if (!op_alive(C, pending.op)) {
     g_native_ops.erase(pending.op);
     trace("files: %s for %s: the operator is gone, nothing done", kind_name(pending.kind),
@@ -333,6 +337,7 @@ void library_finish(bContext *C,
   }
   const Pending pending = g_pending;
   g_pending = Pending();
+  android::files_options_hide();
   if (!op_alive(C, pending.op)) {
     g_native_ops.erase(pending.op);
     return;
@@ -526,6 +531,7 @@ bool fileselect_native(bContext *C, wmOperator *op)
   trace("files: %s for %s (%d extensions)", kind_name(pending.kind), op->type->idname,
         int(pending.extensions.size()));
   show(op);
+  android::files_options_show(C, op);
   return true;
 }
 
@@ -549,6 +555,7 @@ bool files_command(bContext *C, const std::string &command)
   if (!op_alive(C, g_pending.op)) {
     g_native_ops.erase(g_pending.op);
     g_pending = Pending();
+    android::files_options_hide();
     GHOST_android_sharit_ui("files_close");
     return true;
   }

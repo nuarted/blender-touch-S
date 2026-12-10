@@ -469,6 +469,95 @@ bool supported_question(const ui::Block &block)
   return text && buttons >= 1 && buttons <= 3;
 }
 
+/* -------------------------------------------------------------------- */
+/* Information dialogs (the iPad's `supported_info` / `present_info`, `sharit_info_sheet.mm`):
+ * a popup that stays open, made of text and links and nothing else (About), as a sheet. */
+
+bool is_link(const ui::Button &but)
+{
+  return but.optype != nullptr && !but.str.empty() &&
+         (STREQ(but.optype->idname, "WM_OT_url_open") ||
+          STREQ(but.optype->idname, "WM_OT_url_open_preset"));
+}
+
+bool supported_info(const ui::Block &block)
+{
+  if ((block.flag & (ui::BLOCK_PIE_MENU | ui::BLOCK_POPOVER | ui::BLOCK_SEARCH_MENU)) ||
+      ui::block_is_pie_menu(&block) || ui::block_is_menu(&block) ||
+      !(block.flag & ui::BLOCK_KEEP_OPEN))
+  {
+    return false;
+  }
+  bool text = false, link = false;
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    switch (but->type) {
+      case ui::ButtonType::Label:
+        text = text || !but->str.empty();
+        break;
+      case ui::ButtonType::Sepr:
+      case ui::ButtonType::SeprLine:
+      case ui::ButtonType::SeprSpacer:
+      case ui::ButtonType::Image:
+        break;
+      default:
+        if (!is_link(*but)) {
+          return false;
+        }
+        link = true;
+        break;
+    }
+  }
+  return text && link;
+}
+
+/** `info\t<id>\t<title>\t<marked 0|1>`, then `P\t<paragraph, lines joined by \x1f>` and
+ * `L\t<button index>\t<label>` lines in the block's order. */
+std::string info_message(const int id, const ui::Block &block)
+{
+  std::string title, body;
+  bool marked = false, paragraph_open = false;
+  std::string paragraph;
+  auto paragraph_end = [&]() {
+    if (!paragraph.empty()) {
+      body += "\nP\t" + paragraph;
+      paragraph.clear();
+    }
+    paragraph_open = false;
+  };
+  for (size_t i = 0; i < size_t(block.buttons_ptrs.size()); i++) {
+    const ui::Button &but = *block.buttons_ptrs[int64_t(i)];
+    if (but.type == ui::ButtonType::Image && title.empty() && body.empty() && paragraph.empty()) {
+      marked = true;
+      continue;
+    }
+    if (but.type == ui::ButtonType::Label) {
+      if (but.str.empty()) {
+        continue;
+      }
+      if (!marked && title.empty() && body.empty() && paragraph.empty()) {
+        title = but.str;
+        continue;
+      }
+      paragraph += (paragraph.empty() ? "" : "\x1f") + clean(but.str);
+      paragraph_open = true;
+    }
+    else if (is_link(but)) {
+      paragraph_end();
+      body += "\nL\t" + std::to_string(i) + "\t" +
+              clean(but.str.substr(0, but.str.find(UI_SEP_CHAR)));
+    }
+    else if (ELEM(but.type, ui::ButtonType::Sepr, ui::ButtonType::SeprLine,
+                  ui::ButtonType::SeprSpacer))
+    {
+      paragraph_end();
+    }
+  }
+  paragraph_end();
+  (void)paragraph_open;
+  return "info\t" + std::to_string(id) + "\t" + clean(title) + "\t" + (marked ? "1" : "0") +
+         body;
+}
+
 bool button_named(const ui::Button &but, std::initializer_list<const char *> names)
 {
   for (const char *name : names) {
@@ -797,6 +886,21 @@ bool popup_block_native_impl(bContext *C, ui::PopupBlockHandle *handle, ui::Bloc
     const std::string out = "search\t" + std::to_string(m.id) + "\t" + clean(title) + "\t" +
                             std::to_string(grid);
     GHOST_android_sharit_ui(out.c_str());
+    return true;
+  }
+  if (supported_info(*block)) {
+    wmWindow *win = CTX_wm_window(C);
+    if (win == nullptr) {
+      return false;
+    }
+    NativeMenu m;
+    m.id = g_next_id++;
+    m.win = win;
+    m.region = handle->region;
+    g_menus.push_back(m);
+    region_hide(win, handle->region);
+    trace("popup: an information dialog, native sheet");
+    GHOST_android_sharit_ui(info_message(m.id, *block).c_str());
     return true;
   }
   if (supported_question(*block)) {

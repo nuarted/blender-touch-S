@@ -121,14 +121,52 @@ final class SharitPanels {
 
   /** `prefs`: Touch's Preferences sheet (`prf` rows, the sections in a sidebar). */
   SharitPanels(Activity activity, SharitTouchUi.Sender sender, boolean popover, boolean prefs) {
+    this(activity, sender, popover, prefs, false);
+  }
+
+  /** `files`: a file sheet's options (`fil` rows: the operator's own properties), its rows in a
+   * view the file sheet places (#filesView). */
+  SharitPanels(Activity activity, SharitTouchUi.Sender sender, boolean popover, boolean prefs,
+               boolean files) {
     this.activity = activity;
     this.sender = sender;
     this.popover = popover;
     this.prefs = prefs;
+    this.files = files;
+  }
+
+  /** The options' rows as a view of their own (the file sheet holds it); shown at once. */
+  View filesView() {
+    scroll = new ScrollView(activity);
+    rows = new LinearLayout(activity);
+    rows.setOrientation(LinearLayout.VERTICAL);
+    rows.setPadding(dp(4), 0, dp(4), dp(24));
+    scroll.addView(rows);
+    gen = "";
+    open = true;
+    return scroll;
+  }
+
+  void filesClose() {
+    open = false;
+    gen = "";
+  }
+
+  boolean filesShown() {
+    return files && open;
+  }
+
+  boolean filesHasRows() {
+    return !rowFields.isEmpty();
+  }
+
+  int filesRowCount() {
+    return rows == null ? 0 : rows.getChildCount();
   }
 
   private final boolean popover;
   private final boolean prefs;
+  private final boolean files;
   private int popId = 0, popX = 0, popY = 0;
   private boolean popAbove = false;
   private boolean quiet = false;
@@ -471,10 +509,12 @@ final class SharitPanels {
       pickShow(message);
       return;
     }
-    if (!open || !message.startsWith(popover ? "pop\t" : (prefs ? "prf\t" : "pan\t"))) {
+    if (!open || !message.startsWith(
+                     popover ? "pop\t" : (prefs ? "prf\t" : (files ? "fil\t" : "pan\t"))))
+    {
       return;
     }
-    if (!popover && !prefs) {
+    if (!popover && !prefs && !files) {
       sheetShow();
     }
     String[] lines = message.split("\n");
@@ -483,7 +523,7 @@ final class SharitPanels {
     String tabs = head.length > 3 ? head[3] : "";
     String tab = head.length > 4 ? head[4] : "";
     String icons = head.length > 5 ? head[5] : "";
-    if (!popover && !prefs &&
+    if (!popover && !prefs && !files &&
         (!tabs.equals(tabsShown) || !tab.equals(activeTab) || !icons.equals(tabIcons))) {
       tabsShown = tabs;
       activeTab = tab;
@@ -526,7 +566,7 @@ final class SharitPanels {
       }
     }
     if (rows.getChildCount() == 0) {
-      TextView t = label(prefs ? "" : "Blender's own panels for this tab", COLOR_DIM);
+      TextView t = label(prefs || files ? "" : "Blender's own panels for this tab", COLOR_DIM);
       rows.addView(t);
     }
     scroll.post(() -> scroll.scrollTo(0, scrollY));

@@ -103,6 +103,7 @@ final class SharitTouchUi {
     this.prefs.menus = menus;
     this.welcome = new SharitWelcome(activity, sender);
     this.files = new SharitFiles(activity, sender);
+    this.info = new SharitInfo(activity, sender);
     this.shelf = new SharitShelf(activity, sender);
   }
 
@@ -111,6 +112,9 @@ final class SharitTouchUi {
 
   /** The file sheet standing in for Blender's File Browser as a selector. */
   private final SharitFiles files;
+
+  /** Blender's information dialogs (About) as a sheet. */
+  private final SharitInfo info;
 
   /** The welcome sheet standing in for Blender's splash. */
   private final SharitWelcome welcome;
@@ -144,6 +148,9 @@ final class SharitTouchUi {
     else if (message.startsWith("searchrows\t")) {
       search.rows(message);
     }
+    else if (message.startsWith("info\t")) {
+      info.open(message);
+    }
     else if (message.startsWith("alert\t")) {
       alertShow(message);
     }
@@ -163,6 +170,7 @@ final class SharitTouchUi {
       search.closed(Integer.parseInt(message.substring(11).trim()));
       pie.closed(Integer.parseInt(message.substring(11).trim()));
       alertClosed(Integer.parseInt(message.substring(11).trim()));
+      info.closed(Integer.parseInt(message.substring(11).trim()));
       menus.handle(message);
       popover.popoverClosed(Integer.parseInt(message.substring(11).trim()));
     }
@@ -186,6 +194,9 @@ final class SharitTouchUi {
     }
     else if (message.equals("files_close")) {
       files.close();
+    }
+    else if (message.startsWith("fil\t")) {
+      files.options(message);
     }
     else if (message.startsWith("welcome\t")) {
       welcome.open(message);
@@ -226,6 +237,8 @@ final class SharitTouchUi {
     }
     else if (message.startsWith("file\t")) {
       layout.file(message);
+    }
+    else if (message.startsWith("pick\t") && files.pick(message)) {
     }
     else if (message.startsWith("pick\t") && layout.pick(message)) {
       /* The header's picker (the workspace, the scene). */

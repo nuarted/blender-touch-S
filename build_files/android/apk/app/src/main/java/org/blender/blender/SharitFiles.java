@@ -95,9 +95,54 @@ final class SharitFiles {
   private final List<String[]> libNames = new ArrayList<>();
   private int libGroup = 0;
 
+  /* The operator's own options (Blender's File Browser's side panel), as the panel engine's
+   * rows (`fil`). */
+  private final SharitPanels options;
+  private View optionsPane;
+  private boolean optionsWanted = true;
+
   SharitFiles(Activity activity, SharitTouchUi.Sender sender) {
     this.activity = activity;
     this.sender = sender;
+    this.options = new SharitPanels(activity, sender, false, false, true);
+  }
+
+  /** `fil` rows: shown in the pane at the right while there are any. */
+  void options(String message) {
+    if (answered || window == null) {
+      return;
+    }
+    options.handle(message);
+    optionsUpdate();
+  }
+
+  /** An option's list (`pick`) while the sheet shows. */
+  boolean pick(String message) {
+    if (answered || window == null || !options.filesShown()) {
+      return false;
+    }
+    options.handle(message);
+    return true;
+  }
+
+  private boolean optionsBeside = true;
+  private int cardHeight = 0;
+
+  private void optionsUpdate() {
+    if (optionsPane == null) {
+      return;
+    }
+    boolean shown = optionsWanted && options.filesHasRows();
+    optionsPane.setVisibility(shown ? View.VISIBLE : View.GONE);
+    if (shown && !optionsBeside) {
+      /* Under the folder: as tall as the rows, at most two fifths of the sheet. */
+      int height = Math.min(dp(44) + options.filesRowCount() * dp(46), cardHeight * 2 / 5);
+      ViewGroup.LayoutParams lp = optionsPane.getLayoutParams();
+      if (lp.height != height) {
+        lp.height = height;
+        optionsPane.setLayoutParams(lp);
+      }
+    }
   }
 
   private SharedPreferences prefs() {
@@ -107,6 +152,7 @@ final class SharitFiles {
   /** `files_close`: Blender ended the selector itself. */
   void close() {
     answered = true;
+    options.filesClose();
     if (window != null && window.isShowing()) {
       window.dismiss();
     }
@@ -118,11 +164,27 @@ final class SharitFiles {
       return;
     }
     answered = true;
+    options.filesClose();
+    keyboardHide();
     if (window != null) {
       window.dismiss();
     }
     window = null;
     sender.send("files\t" + what);
+  }
+
+  /** The name field's keyboard goes with the sheet. */
+  private void keyboardHide() {
+    android.view.inputmethod.InputMethodManager imm =
+        (android.view.inputmethod.InputMethodManager) activity.getSystemService(
+            android.content.Context.INPUT_METHOD_SERVICE);
+    View focus = nameField != null ? nameField : activity.getWindow().getDecorView();
+    if (imm != null && focus.getWindowToken() != null) {
+      imm.hideSoftInputFromWindow(focus.getWindowToken(), 0);
+    }
+    if (imm != null) {
+      imm.hideSoftInputFromWindow(activity.getWindow().getDecorView().getWindowToken(), 0);
+    }
   }
 
   private void remember(List<String> paths) {
@@ -252,6 +314,7 @@ final class SharitFiles {
       nameField = new EditText(activity);
       nameField.setText(name);
       nameField.setSingleLine(true);
+      nameField.setSelectAllOnFocus(true);
       nameField.setTextColor(COLOR_TEXT);
       nameField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
       nameField.setBackground(rounded(COLOR_ROW, 10));
@@ -288,6 +351,14 @@ final class SharitFiles {
       nameField = null;
     }
 
+    int sw = root.getWidth(), sh = root.getHeight();
+    int w = Math.min(dp(1000), sw - dp(32));
+    int h = Math.min(sh - dp(160), dp(820));
+    /* Wide: the options at the right, as Blender's File Browser has them; narrow (a tablet held
+     * upright): under the folder, as the iPad's Save sheet stacks them. */
+    optionsBeside = w >= dp(900);
+    cardHeight = h;
+
     /* Places on the left, the folder on the right. */
     LinearLayout body = new LinearLayout(activity);
     body.setOrientation(LinearLayout.HORIZONTAL);
@@ -298,16 +369,38 @@ final class SharitFiles {
     ScrollView sideScroll = new ScrollView(activity);
     sideScroll.setBackgroundColor(COLOR_SIDE);
     sideScroll.addView(side);
-    body.addView(sideScroll, new LinearLayout.LayoutParams(dp(190), ViewGroup.LayoutParams.MATCH_PARENT));
+    body.addView(sideScroll, new LinearLayout.LayoutParams(dp(optionsBeside ? 190 : 160),
+                                                           ViewGroup.LayoutParams.MATCH_PARENT));
 
+    LinearLayout right = new LinearLayout(activity);
+    right.setOrientation(LinearLayout.VERTICAL);
     bodyBox = new LinearLayout(activity);
     bodyBox.setOrientation(LinearLayout.VERTICAL);
-    body.addView(bodyBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+    right.addView(bodyBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    body.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+    LinearLayout pane = new LinearLayout(activity);
+    pane.setOrientation(LinearLayout.VERTICAL);
+    pane.setBackgroundColor(COLOR_SIDE);
+    pane.setPadding(dp(8), dp(8), dp(8), 0);
+    TextView optionsTitle = new TextView(activity);
+    optionsTitle.setText("Options");
+    optionsTitle.setTextColor(COLOR_DIM);
+    optionsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+    optionsTitle.setPadding(dp(8), dp(2), 0, dp(6));
+    pane.addView(optionsTitle);
+    pane.addView(options.filesView(), new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+    optionsPane = pane;
+    optionsPane.setVisibility(View.GONE);
+    if (optionsBeside) {
+      body.addView(pane, new LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+    else {
+      right.addView(line());
+      right.addView(pane, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)));
+    }
     card.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-    int sw = root.getWidth(), sh = root.getHeight();
-    int w = Math.min(dp(900), sw - dp(32));
-    int h = Math.min(sh - dp(160), dp(820));
     FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(w, h);
     clp.gravity = Gravity.CENTER;
     backdrop.addView(card, clp);
@@ -316,6 +409,7 @@ final class SharitFiles {
                              ViewGroup.LayoutParams.MATCH_PARENT, true);
     window.setBackgroundDrawable(new ColorDrawable(0x00000000));
     window.setOnDismissListener(() -> {
+      keyboardHide();
       if (!answered) {
         answered = true;
         sender.send("files\tcancel");
