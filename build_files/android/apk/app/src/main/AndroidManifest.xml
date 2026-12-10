@@ -52,7 +52,11 @@
             android:launchMode="singleTask"
             android:screenOrientation="user"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|density|navigation|uiMode"
+            android:windowSoftInputMode="stateAlwaysHidden"
             android:exported="true">
+            <!-- stateAlwaysHidden: the keyboard comes up only when a text field asks for it
+                 (Blender's invisible input view is a text editor to the system, and with focus
+                 back in the window after a launch or a popup the keyboard would rise by itself). -->
             <meta-data android:name="android.app.lib_name" android:value="blender" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
