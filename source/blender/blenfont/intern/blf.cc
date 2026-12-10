@@ -451,7 +451,7 @@ void BLF_size(int fontid, float size)
   }
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 void BLF_color_get(int fontid, uchar r_rgba[4])
 {
   const FontBLF *font = blf_get(fontid);

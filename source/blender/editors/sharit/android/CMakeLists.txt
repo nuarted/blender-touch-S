@@ -54,6 +54,8 @@ set(SRC
   sharit_android_welcome.cc
   sharit_android_shelf.cc
   sharit_android_files.cc
+  sharit_android_drag.cc
+  sharit_android_view_text.cc
 
   ../../include/ED_sharit_android.hh
   ../../include/ED_sharit_running_tool.hh

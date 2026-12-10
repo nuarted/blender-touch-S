@@ -51,7 +51,7 @@ int BLF_set_default()
   return global_font_default;
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 static BLFDrawDefaultCapture blf_draw_default_capture = nullptr;
 
 void BLF_draw_default_capture_set(BLFDrawDefaultCapture fn)
@@ -65,7 +65,7 @@ void BLF_draw_default_capture_set(BLFDrawDefaultCapture fn)
 void BLF_draw_default(
     const float x, const float y, const float z, const char *str, const size_t str_len)
 {
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* SHARiT (Touch): the text read for a native readout, not drawn. */
   if (blf_draw_default_capture) {
     unsigned char rgba[4];

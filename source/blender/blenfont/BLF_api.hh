@@ -448,7 +448,7 @@ int BLF_default();
  * Draw the string using the default font, size and DPI.
  */
 void BLF_draw_default(float x, float y, float z, const char *str, size_t str_len) ATTR_NONNULL();
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /**
  * SHARiT (Touch): while set, #BLF_draw_default hands its text, place and the default font's
  * colour at the call to `fn` instead of drawing it (the 3D view's info text, shown as native

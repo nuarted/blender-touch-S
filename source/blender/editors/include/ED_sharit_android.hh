@@ -70,6 +70,10 @@ bool welcome_command(bContext *C, const std::string &command);
 /** Each tick: the main 3D view's asset shelf for the native shelf (`sharit_android_shelf.cc`). */
 void shelf_tick(bContext *C);
 /** `shelf\t...` from the Java shelf; false for others. */
+/** `sharit_android_drag.cc`: the drag feedback goes once Blender has no drag. */
+void drag_tick(bContext *C);
+/** `sharit_android_view_text.cc`: no readouts left over another editor. */
+void view_text_tick();
 /** `sharit_android_files.cc`: the native file sheet's answers. */
 bool files_command(bContext *C, const std::string &command);
 bool shelf_command(bContext *C, const std::string &command);

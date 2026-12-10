@@ -104,6 +104,8 @@ final class SharitTouchUi {
     this.welcome = new SharitWelcome(activity, sender);
     this.files = new SharitFiles(activity, sender);
     this.info = new SharitInfo(activity, sender);
+    this.drag = new SharitDrag(activity);
+    this.viewText = new SharitViewText(activity);
     this.shelf = new SharitShelf(activity, sender);
   }
 
@@ -115,6 +117,12 @@ final class SharitTouchUi {
 
   /** Blender's information dialogs (About) as a sheet. */
   private final SharitInfo info;
+
+  /** A drag's picture, name and drop tip above the finger. */
+  private final SharitDrag drag;
+
+  /** The 3D view's info text as readouts. */
+  private final SharitViewText viewText;
 
   /** The welcome sheet standing in for Blender's splash. */
   private final SharitWelcome welcome;
@@ -147,6 +155,18 @@ final class SharitTouchUi {
     }
     else if (message.startsWith("searchrows\t")) {
       search.rows(message);
+    }
+    else if (message.startsWith("vtext\t")) {
+      viewText.show(message);
+    }
+    else if (message.equals("vtext_hide")) {
+      viewText.hide();
+    }
+    else if (message.startsWith("drag\t")) {
+      drag.show(message);
+    }
+    else if (message.equals("drag_hide")) {
+      drag.hide();
     }
     else if (message.startsWith("info\t")) {
       info.open(message);

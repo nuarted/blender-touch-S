@@ -137,6 +137,8 @@ final class SharitLayout {
 
   /* The right column's state. */
   private boolean outlinerOpen = false, drawerOpen = false;
+  /** The connected game controllers (the iPad's `sharit_gamepad_status.mm`). */
+  private SharitGamepad gamepad;
 
   /** Told where Undo and Redo are (the puck's home is just right of them, as the iPad's). */
   interface UndoPlaced {
@@ -285,6 +287,7 @@ final class SharitLayout {
       return;
     }
     started = true;
+    gamepad = new SharitGamepad(activity, () -> rebuild());
     float density = activity.getResources().getDisplayMetrics().density;
     sender.send("p\ticons\t0\t-1\t" + activity.getCacheDir().getAbsolutePath());
     sender.send("frame 1 " + density);
@@ -584,6 +587,21 @@ final class SharitLayout {
     LinearLayout r = row(false);
     r.setBackground(rounded(COLOR_GLASS, TOP_ITEM / 2f));
     r.setPadding(dp(4), 0, dp(4), 0);
+    if (gamepad != null && gamepad.connected()) {
+      /* A game controller is connected: its symbol; a tap lists them with their battery. */
+      ImageView pad = new ImageView(activity);
+      pad.setImageDrawable(SharitGamepad.symbol(COLOR_TEXT));
+      pad.setPadding(dp(9), dp(9), dp(9), dp(9));
+      pad.setContentDescription("Game Controllers");
+      pad.setOnClickListener(v -> {
+        List<String[]> entries = new ArrayList<>();
+        for (android.view.InputDevice d : gamepad.controllers()) {
+          entries.add(new String[] {gamepad.line(d), "", ""});
+        }
+        menus.list(v, "Game Controllers", entries, i -> {});
+      });
+      add(r, pad, TOP_ICON_W, TOP_ITEM);
+    }
     for (final String[] f : sections.get(S_TOP_RIGHT)) {
       View c;
       if (f[2].charAt(0) == 'P') {

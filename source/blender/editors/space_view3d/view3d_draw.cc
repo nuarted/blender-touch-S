@@ -61,7 +61,7 @@
 #include "ED_util.hh"
 #include "ED_view3d_offscreen.hh"
 #include "ED_viewer_path.hh"
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 #  include "ED_sharit_frame.hh"
 #endif
 
@@ -1617,7 +1617,7 @@ void view3d_draw_region_info(const bContext *C, ARegion *region)
     }
   }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* SHARiT (Touch): the main view's info text (its name, the selection, the grid unit, the
    * engine's info, the statistics) read as Blender writes it, for native readouts. */
   /* (A scope guard: the capture ends however this function returns.) */
