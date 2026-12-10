@@ -10,8 +10,8 @@
  * `pad\t<buttons>\t<lx>\t<ly>\t<rx>\t<ry>\t<lt>\t<rt>`, again and again while a stick is off
  * centre; each turn of the main loop drives the largest 3D Viewport from the last state:
  *
- * - Left stick: orbit around the selection, like a third-person game camera.
- * - Right stick: move the view.
+ * - Right stick: orbit around the selection, like a third-person game camera.
+ * - Left stick: move the view (the sticks swapped from the iPad's, at the user's request).
  * - Select (-): frame the selection (View Selected, or View All with nothing selected).
  * - D-pad up / right / down: hold Shift / Ctrl / Alt; D-pad left: Quick Favorites.
  * - L1: vertex, L1 + L2: edge, L2: face (meshes in Object or Edit Mode).
@@ -482,8 +482,8 @@ void gamepad_tick(bContext *C)
   }
   g_nav.prev_select = select;
 
-  /* Orbit with the left stick. */
-  const float2 stick = stick_response(pad.left_x, pad.left_y, settings.deadzone);
+  /* Orbit with the right stick (the user's choice, 12-10: sticks swapped from the iPad's). */
+  const float2 stick = stick_response(pad.right_x, pad.right_y, settings.deadzone);
   if (stick.x != 0.0f || stick.y != 0.0f) {
     leave_camera_and_side_views(rv3d_ptr);
     pad_orbit(target.win, rv3d_ptr, stick, dt);
@@ -494,8 +494,8 @@ void gamepad_tick(bContext *C)
     g_nav.pivot.reset();
   }
 
-  /* Move the view with the right stick (the user's mapping, 12-10). */
-  const float2 pan = stick_response(pad.right_x, pad.right_y, settings.deadzone);
+  /* Move the view with the left stick (the user's mapping, 12-10). */
+  const float2 pan = stick_response(pad.left_x, pad.left_y, settings.deadzone);
   if (pan.x != 0.0f || pan.y != 0.0f) {
     pad_pan(rv3d_ptr, pan, dt);
     ED_region_tag_redraw(target.region);
