@@ -88,6 +88,9 @@ bool channels_command(bContext *C, const std::string &command);
 /** The node editors' tool control and the backdrop's buttons (`sharit_android_nodes.cc`). */
 void nodes_tick(bContext *C);
 bool nodes_command(bContext *C, const std::string &command);
+/** Gamepad navigation of the largest 3D Viewport (`sharit_android_gamepad.cc`). */
+void gamepad_tick(bContext *C);
+bool gamepad_command(bContext *C, const std::string &command);
 /** `sharit_android_files.cc`: the native file sheet's answers. */
 bool files_command(bContext *C, const std::string &command);
 bool shelf_command(bContext *C, const std::string &command);

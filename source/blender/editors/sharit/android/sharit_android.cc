@@ -132,6 +132,8 @@ static void send_key(wmWindow *win, const short type, const bool press, const ui
 enum { MOD_SHIFT = 1, MOD_CTRL = 2, MOD_ALT = 4 };
 
 static int g_latched = 0, g_locked = 0, g_held = 0;
+/** The controller's D-pad holding keys (sharit_android_gamepad.cc). */
+static int g_pad_held = 0;
 /** The keys Blender was last told are down. */
 static int g_sent = 0;
 /** A latched key waits for a touch to start, then for it to end. */
@@ -155,7 +157,7 @@ static short mod_type(const int bit)
 
 static void mods_sync(wmWindow *win)
 {
-  const int want = g_latched | g_locked | g_held;
+  const int want = g_latched | g_locked | g_held | g_pad_held;
   for (const int bit : {MOD_SHIFT, MOD_CTRL, MOD_ALT}) {
     if ((want & bit) && !(g_sent & bit)) {
       send_key(win, mod_type(bit), true, 0);
@@ -191,6 +193,11 @@ static void mods_tick(wmWindow *win)
     }
   }
   mods_sync(win);
+}
+
+void gamepad_modifiers_set(const int bits)
+{
+  g_pad_held = bits & (MOD_SHIFT | MOD_CTRL | MOD_ALT);
 }
 
 static void mod_command(const std::string &how, const int bit, const int value)
@@ -245,6 +252,9 @@ static void run_command(bContext *C, const std::string &command)
     return;
   }
   if (welcome_command(C, command)) {
+    return;
+  }
+  if (gamepad_command(C, command)) {
     return;
   }
   if (nodes_command(C, command)) {
@@ -440,6 +450,7 @@ void tick(bContext *C)
   strip_tick(C);
   channels_tick(C);
   nodes_tick(C);
+  gamepad_tick(C);
 }
 
 }  // namespace blender::ed::sharit::android

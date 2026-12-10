@@ -74,6 +74,8 @@ final class SharitTouchUi {
   private final SharitSearch search;
   private final SharitPie pie;
   private final SharitPanels popover;
+  /** A game controller's sticks and buttons (gamepad navigation). */
+  final SharitPadInput padInput;
 
   SharitTouchUi(Activity activity, Sender sender) {
     this.activity = activity;
@@ -108,6 +110,7 @@ final class SharitTouchUi {
     this.strip = new SharitStrip(activity, sender);
     this.channels = new SharitChannels(activity, sender);
     this.nodeTools = new SharitNodeTools(activity, sender);
+    this.padInput = new SharitPadInput(sender);
     this.viewText = new SharitViewText(activity);
     this.shelf = new SharitShelf(activity, sender);
   }

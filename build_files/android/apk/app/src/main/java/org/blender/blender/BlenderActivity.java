@@ -27,6 +27,7 @@ import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.BaseInputConnection;
@@ -641,10 +642,23 @@ public class BlenderActivity extends NativeActivity {
    * GHOST_SystemAndroid::handleKeyEvent. */
   @Override
   public boolean dispatchKeyEvent(KeyEvent event) {
+    /* -=S=- Touch: a game controller's buttons go to gamepad navigation (SharitPadInput). */
+    if (sharitUi != null && sharitUi.padInput.key(event)) {
+      return true;
+    }
     if (forwardHardwareKey(event)) {
       return true;
     }
     return super.dispatchKeyEvent(event);
+  }
+
+  /* -=S=- Touch: a game controller's sticks, triggers and hat (SharitPadInput). */
+  @Override
+  public boolean dispatchGenericMotionEvent(MotionEvent event) {
+    if (sharitUi != null && sharitUi.padInput.motion(event)) {
+      return true;
+    }
+    return super.dispatchGenericMotionEvent(event);
   }
 
   /* Whether Blender is editing text, i.e. would like a keyboard. Only touched on the UI thread. */
