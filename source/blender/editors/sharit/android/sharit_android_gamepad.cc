@@ -11,9 +11,11 @@
  * centre; each turn of the main loop drives the largest 3D Viewport from the last state:
  *
  * - Left stick: orbit around the selection, like a third-person game camera.
+ * - Right stick: move the view.
  * - Select (-): frame the selection (View Selected, or View All with nothing selected).
  * - D-pad up / right / down: hold Shift / Ctrl / Alt; D-pad left: Quick Favorites.
  * - L1: vertex, L1 + L2: edge, L2: face (meshes in Object or Edit Mode).
+ * - A: confirm (Return), B: cancel (Escape).
  *
  * Settings: Preferences > Navigation > Gamepad (`U.gamepad_navigation`).
  */
@@ -74,6 +76,8 @@ namespace android {
 
 /* sharit_android.cc: the D-pad's held modifier keys (Shift 1, Ctrl 2, Alt 4). */
 void gamepad_modifiers_set(int bits);
+/* sharit_android.cc: Return (confirm) or Escape, as the bar's buttons. */
+void gamepad_key_tap(bool confirm);
 
 namespace {
 
@@ -84,6 +88,7 @@ enum : uint32_t {
   PAD_LEFT = 1 << 2,
   PAD_RIGHT = 1 << 3,
   PAD_A = 1 << 4,
+  PAD_B = 1 << 5,
   PAD_L1 = 1 << 8,
   PAD_SELECT = 1 << 12,
 };
@@ -106,6 +111,7 @@ struct NavState {
   int component = 0;
   bool prev_left = false;
   double left_down_at = -1.0;
+  bool prev_a = false, prev_b = false;
 };
 
 PadState g_state;
@@ -294,6 +300,27 @@ void pad_orbit(wmWindow *win, PointerRNA &rv3d_ptr, const float2 stick, const fl
   RNA_float_set_array(&rv3d_ptr, "view_location", new_location);
 }
 
+/** Right stick: move the view across the screen (the view's centre slides along its own right and
+ * up), at `pan_speed` view distances a second at full stick. */
+void pad_pan(PointerRNA &rv3d_ptr, const float2 stick, const float dt)
+{
+  const GamepadNavigation &settings = U.gamepad_navigation;
+  float3 location;
+  float4 quat;
+  RNA_float_get_array(&rv3d_ptr, "view_location", location);
+  RNA_float_get_array(&rv3d_ptr, "view_rotation", quat);
+  const float distance = RNA_float_get(&rv3d_ptr, "view_distance");
+  float rot[3][3];
+  quat_to_mat3(rot, quat);
+  float3 right, up;
+  mul_v3_m3v3(right, rot, float3(1.0f, 0.0f, 0.0f));
+  mul_v3_m3v3(up, rot, float3(0.0f, 1.0f, 0.0f));
+  const float step = settings.pan_speed * std::max(distance, 1e-3f) * dt;
+  /* The stick pushes the scene: right moves the view's centre right, so the scene goes left. */
+  location += (right * stick.x + up * stick.y) * step;
+  RNA_float_set_array(&rv3d_ptr, "view_location", location);
+}
+
 void call_in(const Target &t, const char *idname, door::OpSettings settings = {})
 {
   wmOperatorType *ot = WM_operatortype_find(idname, false);
@@ -388,6 +415,19 @@ void gamepad_tick(bContext *C)
   gamepad_modifiers_set(((pad.buttons & PAD_UP) ? 1 : 0) | ((pad.buttons & PAD_RIGHT) ? 2 : 0) |
                         ((pad.buttons & PAD_DOWN) ? 4 : 0));
 
+  /* A confirms (Return), B cancels (Escape): the user's mapping (12-10). */
+  {
+    const bool a = (pad.buttons & PAD_A) != 0, b = (pad.buttons & PAD_B) != 0;
+    if (a && !g_nav.prev_a) {
+      gamepad_key_tap(true);
+    }
+    if (b && !g_nav.prev_b) {
+      gamepad_key_tap(false);
+    }
+    g_nav.prev_a = a;
+    g_nav.prev_b = b;
+  }
+
   const Target target = pad_target(wm);
   if (target.area == nullptr) {
     return;
@@ -452,6 +492,13 @@ void gamepad_tick(bContext *C)
   else {
     g_nav.orbiting = false;
     g_nav.pivot.reset();
+  }
+
+  /* Move the view with the right stick (the user's mapping, 12-10). */
+  const float2 pan = stick_response(pad.right_x, pad.right_y, settings.deadzone);
+  if (pan.x != 0.0f || pan.y != 0.0f) {
+    pad_pan(rv3d_ptr, pan, dt);
+    ED_region_tag_redraw(target.region);
   }
 }
 

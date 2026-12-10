@@ -31,6 +31,8 @@
 #include "DNA_windowmanager_types.h"
 
 #include "BKE_context.hh"
+#include "BKE_global.hh"
+#include "BKE_main.hh"
 #include "BKE_wm_runtime.hh"
 
 #include "WM_api.hh"
@@ -198,6 +200,20 @@ static void mods_tick(wmWindow *win)
 void gamepad_modifiers_set(const int bits)
 {
   g_pad_held = bits & (MOD_SHIFT | MOD_CTRL | MOD_ALT);
+}
+
+void gamepad_key_tap(const bool confirm)
+{
+  wmWindowManager *wm = G_MAIN ? static_cast<wmWindowManager *>(G_MAIN->wm.first()) : nullptr;
+  wmWindow *win = wm ? wm->windows.first() : nullptr;
+  if (win == nullptr) {
+    return;
+  }
+  /* As the bar's Confirm and Cancel: Return and Escape, so what they do is the tool's own. */
+  const short type = confirm ? EVT_RETKEY : EVT_ESCKEY;
+  send_key(win, type, true, 0);
+  send_key(win, type, false, 0);
+  WM_event_add_mousemove(win);
 }
 
 static void mod_command(const std::string &how, const int bit, const int value)
