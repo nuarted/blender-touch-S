@@ -2004,6 +2004,10 @@ void clip_draw_cache_and_notes(const bContext *C, SpaceClip *sc, ARegion *region
     if (!ed::sharit::frame_active())
 #endif
     draw_movieclip_cache(sc, region, clip, scene);
+#ifdef WITH_GHOST_ANDROID
+    /* SHARiT (Android): Touch's native status line in place of the notes. */
+    if (!ed::sharit::frame_active())
+#endif
     draw_movieclip_notes(sc, region);
   }
 }

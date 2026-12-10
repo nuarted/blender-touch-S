@@ -34,8 +34,12 @@
 #include "ED_anim_api.hh" /* for timeline cursor drawing */
 #include "ED_clip.hh"
 #include "ED_mask.hh"
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 #  include "ED_sharit_clip.hh"
+#endif
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_action.hh"
+#  include "ED_sharit_frame.hh"
 #endif
 #include "ED_screen.hh"
 #include "ED_space_api.hh"
@@ -716,7 +720,7 @@ static void clip_main_region_draw(const bContext *C, ARegion *region)
   /* data... */
   movieclip_main_area_set_view2d(C, region);
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* SHARiT: the native Movie Clip editor for Touch (style 1; `editors/sharit/sharit_clip_editor.mm`)
    * draws the region itself when it covers it; otherwise Blender draws as always. */
   if (ed::sharit::clip_editor_region_draw(C, region)) {
@@ -888,6 +892,27 @@ static void graph_region_draw(const bContext *C, ARegion *region)
   /* reset view matrix */
   ui::view2d_view_restore(C);
 
+#ifdef WITH_GHOST_ANDROID
+  /* SHARiT (Android): Touch's native time ruler at the region's bottom in place of the scrub
+   * along its top; no scrollers (two fingers pan); the playhead's line down the region. */
+  if (ed::sharit::frame_active()) {
+    if (!minimized) {
+      ed::sharit::anim_playhead_draw(region, scene);
+      region->v2d.scroll |= V2D_SCROLL_BOTTOM;
+    }
+    else {
+      region->v2d.scroll &= ~V2D_SCROLL_BOTTOM;
+    }
+    if (sc->view == SC_VIEW_GRAPH) {
+      rcti rect;
+      BLI_rcti_init(
+          &rect, 0, 15 * UI_SCALE_FAC, 15 * UI_SCALE_FAC, region->winy - UI_TIME_SCRUB_MARGIN_Y);
+      ui::view2d_draw_scale_y(region, v2d, &rect, TH_TEXT, 10);
+    }
+    return;
+  }
+#endif
+
   /* time-scrubbing */
   const int fps = round_db_to_int(scene->frames_per_second());
   ED_time_scrub_draw(region, scene, sc->flag & SC_SHOW_SECONDS, true, fps);
@@ -949,6 +974,27 @@ static void dopesheet_region_draw(const bContext *C, ARegion *region)
   /* reset view matrix */
   ui::view2d_view_restore(C);
 
+#ifdef WITH_GHOST_ANDROID
+  /* SHARiT (Android): Touch's native time ruler at the region's bottom in place of the scrub
+   * along its top; no scrollers (two fingers pan); the playhead's line down the region. */
+  if (ed::sharit::frame_active()) {
+    if (!minimized) {
+      ed::sharit::anim_playhead_draw(region, scene);
+      region->v2d.scroll |= V2D_SCROLL_BOTTOM;
+    }
+    else {
+      region->v2d.scroll &= ~V2D_SCROLL_BOTTOM;
+    }
+    if (sc->view == SC_VIEW_GRAPH) {
+      rcti rect;
+      BLI_rcti_init(
+          &rect, 0, 15 * UI_SCALE_FAC, 15 * UI_SCALE_FAC, region->winy - UI_TIME_SCRUB_MARGIN_Y);
+      ui::view2d_draw_scale_y(region, v2d, &rect, TH_TEXT, 10);
+    }
+    return;
+  }
+#endif
+
   /* time-scrubbing */
   const int fps = round_db_to_int(scene->frames_per_second());
   ED_time_scrub_draw(region, scene, sc->flag & SC_SHOW_SECONDS, true, fps);
@@ -970,7 +1016,7 @@ static void clip_preview_region_draw(const bContext *C, ARegion *region)
 {
   SpaceClip *sc = CTX_wm_space_clip(C);
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* SHARiT: the native Movie Clip editor for Touch (style 1; `editors/sharit/sharit_clip_editor.mm`)
    * draws the Graph and Dopesheet views itself when it covers the region; otherwise Blender draws
    * as always. */
@@ -1021,7 +1067,7 @@ static void clip_channels_region_draw(const bContext *C, ARegion *region)
   MovieClip *clip = ED_space_clip_get_clip(sc);
   View2D *v2d = &region->v2d;
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* SHARiT: the native Movie Clip editor for Touch (style 1; `editors/sharit/sharit_clip_editor.mm`)
    * shows the Dopesheet's channel list as a native list over this region when it covers it;
    * otherwise Blender draws as always. */

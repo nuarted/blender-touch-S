@@ -111,7 +111,7 @@ final class SharitChannels {
 
   private static final class Row {
     int index, top, height, indent;
-    boolean expandable, expanded, selected, renaming;
+    boolean expandable, expanded, selected, renaming, dim;
     String name;
     int color = 0, band = 0;
     boolean hasColor, hasBand;
@@ -278,6 +278,8 @@ final class SharitChannels {
       fp.leftMargin = pad;
       fp.topMargin = pad;
       filter.setLayoutParams(fp);
+      /* (No search field over a list without one: the Movie Clip editor's tracks.) */
+      filter.setVisibility(bandPx > 0 ? View.VISIBLE : View.GONE);
       filter.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(bandPx * 0.5f, dp(9)));
       List<Row> rows = new ArrayList<>();
       Row renaming = null;
@@ -295,6 +297,7 @@ final class SharitChannels {
         r.expanded = p[5].contains("E");
         r.selected = p[5].contains("s");
         r.renaming = p[5].contains("r");
+        r.dim = p[5].contains("d");
         r.name = p[6];
         if (!p[7].equals("-")) {
           r.hasColor = true;
@@ -486,7 +489,7 @@ final class SharitChannels {
         }
         if (!row.renaming) {
           text.setTypeface(row.selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-          text.setColor(row.selected ? 0xFFFFFFFF : 0xFFD1D1D6);
+          text.setColor(row.selected ? 0xFFFFFFFF : row.dim ? 0xFF8E8E93 : 0xFFD1D1D6);
           float nx = nameX(row), avail = nameEnd(row) - nx;
           if (avail > dp(8)) {
             CharSequence s = TextUtils.ellipsize(row.name, new android.text.TextPaint(text),

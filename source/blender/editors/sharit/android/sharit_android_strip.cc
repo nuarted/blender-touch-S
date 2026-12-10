@@ -186,6 +186,12 @@ Slot slot_of(bContext *C, const char slot)
     }
   }
   s.region = s.area ? BKE_area_find_region_type(s.area, RGN_TYPE_WINDOW) : nullptr;
+  if (s.area && s.area->spacetype == SPACE_CLIP &&
+      reinterpret_cast<const SpaceClip *>(s.area->spacedata.first())->view != SC_VIEW_CLIP)
+  {
+    /* (The Graph and Dopesheet views are the preview region's.) */
+    s.region = BKE_area_find_region_type(s.area, RGN_TYPE_PREVIEW);
+  }
   if (s.region && BLI_rcti_size_x(&s.region->winrct) < 2) {
     s.region = nullptr;
   }
@@ -272,9 +278,36 @@ bool image_strip(bContext &C, SpaceImage *sima, FrameStrip &strip)
   return true;
 }
 
+/** The time ruler of the Movie Clip editor's Graph and Dopesheet views (in place of
+ * `ED_time_scrub_draw` along the region's top; no markers there in Blender either). */
+bool clip_time_ruler(bContext &C, SpaceClip *sc, FrameStrip &strip)
+{
+  const Scene *scene = CTX_data_scene(&C);
+  const ARegion *region = CTX_wm_region(&C);
+  if (region == nullptr || region->regiontype != RGN_TYPE_PREVIEW ||
+      region->winy <= HEADERY * UI_SCALE_FAC * 1.1f)
+  {
+    return false;
+  }
+  strip.sfra = scene->r.sfra;
+  strip.efra = scene->r.efra;
+  strip.cfra = scene->r.cfra;
+  strip.change_frame_operator = "CLIP_OT_change_frame";
+  float y_unused;
+  ui::view2d_region_to_view(&region->v2d, 0.0f, 0.0f, &strip.view_from, &y_unused);
+  ui::view2d_region_to_view(
+      &region->v2d, float(region->winx), 0.0f, &strip.view_to, &y_unused);
+  strip.seconds = (sc->flag & SC_SHOW_SECONDS) != 0;
+  strip.fps = float(scene->frames_per_second());
+  return strip.is_ruler();
+}
+
 /** The Movie Clip editor's strip (`draw_movieclip_cache`'s). */
 bool clip_strip(bContext &C, SpaceClip *sc, FrameStrip &strip)
 {
+  if (ELEM(sc->view, SC_VIEW_GRAPH, SC_VIEW_DOPESHEET)) {
+    return clip_time_ruler(C, sc, strip);
+  }
   MovieClip *clip = ED_space_clip_get_clip(sc);
   const Scene *scene = CTX_data_scene(&C);
   if (clip == nullptr || scene == nullptr || sc->view != SC_VIEW_CLIP) {
@@ -493,21 +526,43 @@ int g_scrub_key = 0;
 
 void strip_tick(bContext *C)
 {
+  static std::string stat_sent[2];
   for (int i = 0; i < 2; i++) {
     const char slot = i == 0 ? 'm' : 'd';
     const Slot s = slot_of(C, slot);
     std::string msg = std::string("strip\t") + slot + "\t0";
+    std::string stat = std::string("cstat\t") + slot + "\t0";
     if (s.region != nullptr) {
       door::read(door::Where::region_of(s.win, s.area, s.region), [&](bContext *C2) {
         FrameStrip strip;
         if (strip_of(*C2, strip)) {
           msg = message_of(slot, s, strip);
         }
+        /* The Clip view's status line (`draw_movieclip_notes`'s): the tracking job's message,
+         * or "Locked" while the view follows the selection. */
+        SpaceClip *sc = CTX_wm_space_clip(C2);
+        MovieClip *clip = sc ? ED_space_clip_get_clip(sc) : nullptr;
+        if (clip && sc->view == SC_VIEW_CLIP) {
+          const char *text = clip->tracking.stats ? clip->tracking.stats->message :
+                             (sc->flag & SC_LOCK_SELECTION) ? "Locked" :
+                                                               nullptr;
+          if (text && text[0]) {
+            const int win_h = WM_window_native_pixel_y(s.win);
+            const rcti &r = s.region->winrct;
+            stat = std::string("cstat\t") + slot + "\t1\t" + std::to_string(r.xmin) + '\t' +
+                   std::to_string(win_h - r.ymax - 1) + '\t' +
+                   std::to_string(BLI_rcti_size_x(&r) + 1) + '\t' + clean(text);
+          }
+        }
       });
     }
     if (msg != g_sent[i]) {
       g_sent[i] = msg;
       GHOST_android_sharit_ui(msg.c_str());
+    }
+    if (stat != stat_sent[i]) {
+      stat_sent[i] = stat;
+      GHOST_android_sharit_ui(stat.c_str());
     }
   }
 }

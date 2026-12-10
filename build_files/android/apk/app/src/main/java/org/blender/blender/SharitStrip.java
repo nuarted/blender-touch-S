@@ -11,6 +11,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
@@ -19,6 +20,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.PopupWindow;
+import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -49,6 +51,65 @@ final class SharitStrip {
   private float dp(float v) {
     return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
                                      activity.getResources().getDisplayMetrics());
+  }
+
+  /** The Clip view's status line (the iPad's `SHCanvasStatus`): one line in a capsule along the
+   * canvas's top, the tracking job's message or "Locked".
+   * `cstat\t<slot>\t<shown>\t<x>\t<y>\t<w>\t<text>`. */
+  private final PopupWindow[] stats = new PopupWindow[2];
+
+  void status(String message) {
+    String[] f = message.split("\t", -1);
+    if (f.length < 3) {
+      return;
+    }
+    int i = f[1].equals("m") ? 0 : 1;
+    if (!f[2].equals("1") || f.length < 7) {
+      if (stats[i] != null && stats[i].isShowing()) {
+        stats[i].dismiss();
+      }
+      return;
+    }
+    if (stats[i] == null) {
+      TextView label = new TextView(activity);
+      label.setTextColor(0xFFFFFFFF);
+      label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+      label.setTypeface(Typeface.DEFAULT);
+      label.setSingleLine(true);
+      label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+      label.setIncludeFontPadding(false);
+      label.setPadding(Math.round(dp(16)), Math.round(dp(8)), Math.round(dp(16)),
+                       Math.round(dp(8)));
+      GradientDrawable bg = new GradientDrawable();
+      bg.setColor(0xD92C2C2E);
+      bg.setCornerRadius(dp(100));
+      bg.setStroke(Math.max(1, Math.round(dp(0.5f))), 0x33FFFFFF);
+      label.setBackground(bg);
+      stats[i] = new PopupWindow(label, 1, 1, false);
+      stats[i].setTouchable(false);
+      stats[i].setClippingEnabled(false);
+    }
+    PopupWindow win = stats[i];
+    TextView label = (TextView) win.getContentView();
+    label.setText(f[6]);
+    int rx = Integer.parseInt(f[3]), ry = Integer.parseInt(f[4]), rw = Integer.parseInt(f[5]);
+    label.measure(View.MeasureSpec.makeMeasureSpec(Math.max(rw - Math.round(dp(32)), 1),
+                                                   View.MeasureSpec.AT_MOST),
+                  View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+    int w = label.getMeasuredWidth(), h = label.getMeasuredHeight();
+    int x = rx + (rw - w) / 2, y = ry + Math.round(dp(12));
+    View anchor = activity.getWindow().getDecorView();
+    if (!win.isShowing()) {
+      if (anchor.getWindowToken() == null) {
+        return;
+      }
+      win.setWidth(w);
+      win.setHeight(h);
+      win.showAtLocation(anchor, Gravity.LEFT | Gravity.TOP, x, y);
+    }
+    else {
+      win.update(x, y, w, h);
+    }
   }
 
   void handle(String message) {

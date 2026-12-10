@@ -25,6 +25,8 @@
 #include <vector>
 
 #include "DNA_anim_types.h"
+#include "DNA_movieclip_types.h"
+#include "DNA_tracking_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_screen_types.h"
 #include "DNA_space_types.h"
@@ -38,8 +40,12 @@
 #include "BKE_global.hh"
 #include "BKE_main.hh"
 #include "BKE_screen.hh"
+#include "BKE_tracking.hh"
 
 #include "ED_anim_api.hh"
+#include "ED_clip.hh"
+#include "ED_sharit_clip.hh"
+#include "ED_undo.hh"
 #include "ED_markers.hh"
 #include "ED_screen.hh"
 #include "ED_sharit_action.hh"
@@ -56,6 +62,7 @@
 #include "../space_action/action_intern.hh"
 #include "../space_graph/graph_intern.hh"
 #include "../space_nla/nla_intern.hh"
+#include "../space_clip/clip_intern.hh"
 
 #include "interface_intern.hh"
 
@@ -354,6 +361,63 @@ int slot_index(const char slot)
   return slot == 'm' ? 0 : 1;
 }
 
+/** The Movie Clip editor's Dopesheet channels (`clip_draw_dopesheet_channels` without its
+ * drawing): one row a track, its name (dim when hidden), selected as in the Dopesheet, and the
+ * track's lock at the row's right end; Blender's own place for each row. */
+bool clip_channels_draw(const bContext *C, ARegion *region)
+{
+  if (!frame_active()) {
+    return false;
+  }
+  ui::theme::frame_buffer_clear(TH_BACK);
+  ScrArea *area = CTX_wm_area(C);
+  SpaceClip *sc = CTX_wm_space_clip(C);
+  const char slot = slot_of_area(area);
+  if (slot == 0 || sc == nullptr) {
+    return true;
+  }
+  wmWindow *win = CTX_wm_window(C);
+  const int win_h = win ? WM_window_native_pixel_y(win) : 0;
+  std::ostringstream rows;
+  if (MovieClip *clip = ED_space_clip_get_clip(sc)) {
+    View2D *v2d = &region->v2d;
+    BKE_tracking_dopesheet_update(&clip->tracking);
+    MovieTrackingDopesheet *dopesheet = &clip->tracking.dopesheet;
+    const int height = (dopesheet->tot_channel * CHANNEL_STEP) + CHANNEL_HEIGHT;
+    if (height > BLI_rcti_size_y(&v2d->mask)) {
+      v2d->tot.ymin = float(-height);
+    }
+    ui::view2d_sync(nullptr, area, v2d, V2D_LOCK_COPY);
+    float y = CHANNEL_FIRST;
+    int row_index = -1;
+    for (MovieTrackingDopesheetChannel &channel : dopesheet->channels) {
+      row_index++;
+      const float top_px = ui::view2d_view_to_region_y(v2d, y + CHANNEL_HEIGHT_HALF);
+      const float bottom_px = ui::view2d_view_to_region_y(v2d, y - CHANNEL_HEIGHT_HALF);
+      y -= CHANNEL_STEP;
+      if (top_px < 0.0f || bottom_px > float(region->winy)) {
+        continue;
+      }
+      const MovieTrackingTrack *track = channel.track;
+      const bool selected = track && (track->flag & TRACK_DOPE_SEL);
+      const bool locked = track && (track->flag & TRACK_LOCKED);
+      const bool dim = track && (track->flag & TRACK_HIDDEN);
+      rows << "\nR\t" << row_index << '\t' << int(float(region->winy) - top_px) << '\t'
+           << int(top_px - bottom_px) << "\t0\t" << (selected ? "s" : "") << (dim ? "d" : "")
+           << '\t' << clean(channel.name) << "\t-\t-\tR:0:" << (locked ? 1 : 0) << ':'
+           << android::icon_png_id(locked ? ICON_LOCKED : ICON_UNLOCKED);
+    }
+  }
+  const rcti &r = region->winrct;
+  std::ostringstream head;
+  head << "chan\t" << slot << "\t1\t" << r.xmin << '\t' << (win_h - r.ymax - 1) << '\t'
+       << (BLI_rcti_size_x(&r) + 1) << '\t' << (BLI_rcti_size_y(&r) + 1) << "\t0\t"
+       << int(UI_SCALE_FAC * 100.0f) << '\t';
+  g_list[slot_index(slot)] = head.str() + rows.str();
+  g_list_region[slot_index(slot)] = region;
+  return true;
+}
+
 /** As Blender's channels draw without its drawing: the View2D's height for the channels, then
  * the rows said to Java, each at Blender's own place for it. */
 bool channels_draw(const bContext *C, ARegion *region, const short spacetype)
@@ -543,7 +607,12 @@ Place place_of(const char slot)
       area = drawer;
     }
   }
-  if (area == nullptr || !ELEM(area->spacetype, SPACE_ACTION, SPACE_GRAPH, SPACE_NLA)) {
+  if (area == nullptr || !ELEM(area->spacetype, SPACE_ACTION, SPACE_GRAPH, SPACE_NLA, SPACE_CLIP)) {
+    return p;
+  }
+  if (area->spacetype == SPACE_CLIP &&
+      reinterpret_cast<const SpaceClip *>(area->spacedata.first())->view != SC_VIEW_DOPESHEET)
+  {
     return p;
   }
   ARegion *region = BKE_area_find_region_type(area, RGN_TYPE_CHANNELS);
@@ -574,6 +643,22 @@ bool graph_channels_region_draw(const bContext *C, ARegion *region)
 bool nla_tracks_region_draw(const bContext *C, ARegion *region)
 {
   return channels_draw(C, region, SPACE_NLA);
+}
+
+bool clip_editor_channels_region_draw(const bContext *C, ARegion *region)
+{
+  return clip_channels_draw(C, region);
+}
+
+/* (Android: Blender draws the Clip view and its Graph and Dopesheet views itself.) */
+bool clip_editor_region_draw(const bContext * /*C*/, ARegion * /*region*/)
+{
+  return false;
+}
+
+bool clip_editor_preview_region_draw(const bContext * /*C*/, ARegion * /*region*/)
+{
+  return false;
 }
 
 namespace android {
@@ -645,6 +730,57 @@ bool channels_command(bContext *C, const std::string &command)
           ED_area_tag_redraw(area);
         },
         &g_scroll_key);
+    return true;
+  }
+  if (p.area->spacetype == SPACE_CLIP) {
+    /* `set <index> <0>`: the track's lock; `click <x> <y> <extend>`: select the row's track. */
+    const int a = num(3), b = num(4), c = num(5);
+    if (verb == "set") {
+      door::run(where, [a](bContext *C2) {
+        SpaceClip *sc = CTX_wm_space_clip(C2);
+        MovieClip *clip = sc ? ED_space_clip_get_clip(sc) : nullptr;
+        if (clip == nullptr) {
+          return;
+        }
+        MovieTrackingDopesheetChannel *channel = static_cast<MovieTrackingDopesheetChannel *>(
+            BLI_findlink(reinterpret_cast<ListBase *>(&clip->tracking.dopesheet.channels), a));
+        if (channel == nullptr || channel->track == nullptr) {
+          return;
+        }
+        /* Through RNA, as Blender's own lock button in this list: its update, then an undo
+         * step. */
+        PointerRNA ptr = RNA_pointer_create_discrete(
+            &clip->id, RNA_MovieTrackingTrack, channel->track);
+        if (PropertyRNA *prop = RNA_struct_find_property(&ptr, "lock")) {
+          const bool lock = !RNA_property_boolean_get(&ptr, prop);
+          RNA_property_boolean_set(&ptr, prop, lock);
+          RNA_property_update(C2, &ptr, prop);
+          ED_undo_push(C2, lock ? "Lock Track" : "Unlock Track");
+          ED_area_tag_redraw(CTX_wm_area(C2));
+        }
+      });
+    }
+    else if (verb == "click" || verb == "menu") {
+      door::run(where, [a, b, c](bContext *C2) {
+        ARegion *region = CTX_wm_region(C2);
+        if (region == nullptr) {
+          return;
+        }
+        float view_x, view_y;
+        ui::view2d_region_to_view(
+            &region->v2d, float(a), float(region->winy - b), &view_x, &view_y);
+        if (wmOperatorType *ot = WM_operatortype_find("CLIP_OT_dopesheet_select_channel", true))
+        {
+          PointerRNA ptr = WM_operator_properties_create_ptr(ot);
+          const float location[2] = {view_x, view_y};
+          RNA_float_set_array(&ptr, "location", location);
+          RNA_boolean_set(&ptr, "extend", c != 0);
+          WM_operator_name_call_ptr(C2, ot, wm::OpCallContext::ExecDefault, &ptr, nullptr);
+          WM_operator_properties_free(&ptr);
+        }
+        ED_area_tag_redraw(CTX_wm_area(C2));
+      });
+    }
     return true;
   }
   if (verb == "filter") {

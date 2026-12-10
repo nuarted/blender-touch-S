@@ -183,6 +183,9 @@ final class SharitTouchUi {
     else if (message.startsWith("strip\t")) {
       strip.handle(message);
     }
+    else if (message.startsWith("cstat\t")) {
+      strip.status(message);
+    }
     else if (message.startsWith("drag\t")) {
       drag.show(message);
     }
