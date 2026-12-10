@@ -74,6 +74,11 @@ void shelf_tick(bContext *C);
 void drag_tick(bContext *C);
 /** `sharit_android_view_text.cc`: no readouts left over another editor. */
 void view_text_tick();
+/** The pane bars (`sharit_android_editors.cc`): the drawer's and a full screen editor's. */
+void pane_bar_tick(bContext *C);
+/** The drawer's pane bar shows the described header of an editor of `spacetype` (0: none):
+ * false when that editor has none (`sharit_android_panels.cc`). */
+bool drawer_header_set(short spacetype);
 /** `sharit_android_files.cc`: the native file sheet's answers. */
 bool files_command(bContext *C, const std::string &command);
 bool shelf_command(bContext *C, const std::string &command);

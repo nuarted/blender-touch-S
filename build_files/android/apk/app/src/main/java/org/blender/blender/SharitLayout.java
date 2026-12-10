@@ -125,6 +125,15 @@ final class SharitLayout {
   private Floating gradient, topLeft, topCentre, topRight;
   private Floating gMode, gModeGroup, gModeOpts, gTransform, gView;
   private Floating tools, undo, right;
+  /** The pane bars (the iPad's `sharit_pane_bar.mm`): along the drawer's top, and along the top
+   * of an editor put full screen. */
+  private Floating drawerBar, mainBar;
+  private String[] paneFields, mainFields;
+  private String drawerGen = "", drawerShown = "";
+  private final List<List<String[]>> drawerSections = new ArrayList<>();
+  /** The 3D view put full screen: Exit Full Screen in its mode group. */
+  private boolean v3dExit = false;
+  private static final int PANE_BAR = 46, PANE_BUTTON = 44;
 
   /* Fold states of the first row (#fitFirstRow). */
   private boolean optsFolded = false, viewFolded = false;
@@ -186,7 +195,13 @@ final class SharitLayout {
   }
 
   private void send(String verb, String id, String arg) {
-    sender.send("p\t" + verb + "\t" + headerGen + "\t" + id + "\t" + arg);
+    String gen = headerGen;
+    if (id.startsWith("D")) {
+      /* A row of the drawer's header (#drawerHeader): its own rows' generation. */
+      gen = drawerGen;
+      id = id.substring(1);
+    }
+    sender.send("p\t" + verb + "\t" + gen + "\t" + id + "\t" + arg);
   }
 
   /** "x,y": a view's bottom left in Blender's window pixels (top-left origin). */
@@ -294,7 +309,8 @@ final class SharitLayout {
     sender.send("p\theader\t0\t-1\t1");
     sender.send("p\ttools\t0\t-1\t1");
     sender.send("p\ticonreq\t0\t-1\tPROPERTIES,OUTLINER,TIME,WINDOW,COLLAPSEMENU,SHARIT_TOOLBOX," +
-                "WORKSPACE,OVERLAY,MOD_MIRROR,SCENE_DATA,DOWNARROW_HLT,CANCEL,ERROR,INFO,PANEL_CLOSE");
+                "WORKSPACE,OVERLAY,MOD_MIRROR,SCENE_DATA,DOWNARROW_HLT,CANCEL,ERROR,INFO,PANEL_CLOSE," +
+                "FULLSCREEN_ENTER,FULLSCREEN_EXIT");
 
     gradient = new Floating(false);
     View shade = new View(activity);
@@ -313,6 +329,11 @@ final class SharitLayout {
     tools = new Floating(true);
     undo = new Floating(true);
     right = new Floating(true);
+    drawerBar = new Floating(true);
+    mainBar = new Floating(true);
+    for (int i = 0; i < 5; i++) {
+      drawerSections.add(new ArrayList<>());
+    }
     for (int i = 0; i < S_NUM; i++) {
       sections.add(new ArrayList<>());
     }
@@ -330,7 +351,243 @@ final class SharitLayout {
     buildGroups();
     buildUndo();
     buildRight();
+    buildPaneBars();
     relayout();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* The pane bars (`panebar`, `mainbar`, `dhd`: `sharit_android_editors.cc`). */
+
+  /** `dhd\t<gen>\t<spacetype>` and its rows: the drawer editor's described header. */
+  void drawerHeader(String message) {
+    if (!started || message.equals(drawerShown)) {
+      return;
+    }
+    drawerShown = message;
+    String[] lines = message.split("\n");
+    String[] head = lines[0].split("\t", -1);
+    drawerGen = head.length > 1 ? head[1] : "";
+    for (List<String[]> s : drawerSections) {
+      s.clear();
+    }
+    int section = 0;
+    for (int i = 1; i < lines.length; i++) {
+      String[] f = lines[i].split("\t", -1);
+      if (f[0].equals("G")) {
+        section = Math.min(drawerSections.size() - 1, Integer.parseInt(f[1]));
+        continue;
+      }
+      if (f.length >= 7 && f[0].equals("R")) {
+        f[1] = "D" + f[1];
+        drawerSections.get(section).add(f);
+      }
+    }
+    buildPaneBars();
+  }
+
+  /** `panebar\t<0|1>\t<x>\t<y>\t<w>\t<name>\t<icon>\t<native>\t<tabs>` */
+  void paneBar(String message) {
+    String[] f = message.split("\t", -1);
+    paneFields = f.length >= 9 && f[1].equals("1") ? f : null;
+    if (started) {
+      buildPaneBars();
+    }
+  }
+
+  /** `mainbar\t<0|1>\t<3D view exit 0|1>\t<x>\t<y>\t<w>\t<name>\t<icon>` */
+  void mainBar(String message) {
+    String[] f = message.split("\t", -1);
+    mainFields = f.length >= 8 && f[1].equals("1") ? f : null;
+    boolean exit = f.length > 2 && f[2].equals("1");
+    if (exit != v3dExit) {
+      v3dExit = exit;
+      if (started) {
+        rebuild();
+        return;
+      }
+    }
+    if (started) {
+      buildPaneBars();
+    }
+  }
+
+  private static int num(String s) {
+    try {
+      return Integer.parseInt(s);
+    }
+    catch (NumberFormatException e) {
+      return 0;
+    }
+  }
+
+  /** The editor's name in the bar's glass: its icon and name, not a control. */
+  private View paneName(String name, String icon) {
+    LinearLayout c = row(false);
+    c.setBackground(rounded(COLOR_GLASS, PANE_BUTTON / 2f));
+    c.setPadding(dp(12), 0, dp(16), 0);
+    Bitmap bm = bitmap(icon);
+    if (bm != null) {
+      ImageView img = new ImageView(activity);
+      img.setImageBitmap(bm);
+      img.setColorFilter(COLOR_TEXT, PorterDuff.Mode.SRC_IN);
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(20), dp(20));
+      lp.setMargins(0, 0, dp(8), 0);
+      c.addView(img, lp);
+    }
+    TextView t = new TextView(activity);
+    t.setText(name);
+    t.setTextColor(COLOR_TEXT);
+    t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+    t.setSingleLine(true);
+    c.addView(t);
+    c.setContentDescription(name);
+    return c;
+  }
+
+  /** The pane's editors as tabs (a segmented control in glass), the showing one lit; by icon
+   * alone when `iconsOnly`. */
+  private View paneTabs(String[] items, boolean iconsOnly) {
+    LinearLayout c = row(false);
+    c.setBackground(rounded(COLOR_GLASS, PANE_BUTTON / 2f));
+    c.setPadding(dp(3), dp(3), dp(3), dp(3));
+    for (String item : items) {
+      final String[] p = item.split("\u001f", -1);
+      if (p.length < 4) {
+        continue;
+      }
+      LinearLayout seg = row(false);
+      seg.setPadding(dp(iconsOnly ? 8 : 10), 0, dp(iconsOnly ? 8 : 12), 0);
+      seg.setBackground(rounded(p[3].equals("1") ? COLOR_ON : COLOR_BUTTON, 19));
+      Bitmap bm = bitmap(p[2]);
+      if (bm != null) {
+        ImageView img = new ImageView(activity);
+        img.setImageBitmap(bm);
+        img.setColorFilter(COLOR_TEXT, PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(20), dp(20));
+        if (!iconsOnly) {
+          lp.setMargins(0, 0, dp(6), 0);
+        }
+        seg.addView(img, lp);
+      }
+      if (!iconsOnly || bm == null) {
+        TextView t = new TextView(activity);
+        t.setText(p[1]);
+        t.setTextColor(COLOR_TEXT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        t.setSingleLine(true);
+        seg.addView(t);
+      }
+      seg.setContentDescription(p[1]);
+      if (!p[3].equals("1")) {
+        seg.setOnClickListener(v -> sender.send("editors_pick " + p[0]));
+      }
+      c.addView(seg, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                                                   dp(PANE_BUTTON - 6)));
+    }
+    return c;
+  }
+
+  /** The bar's one button, always in reach: Fill Screen, or Exit Full Screen. */
+  private View paneButton(boolean exits) {
+    String name = exits ? "Exit Full Screen" : "Fill Screen";
+    String path = iconOf(exits ? "FULLSCREEN_EXIT" : "FULLSCREEN_ENTER");
+    View b = icon(path, exits ? "\u2921" : "\u2922", false, PANE_BUTTON, 22);
+    b.setBackground(rounded(COLOR_GLASS, PANE_BUTTON / 2f));
+    b.setContentDescription(name);
+    b.setOnClickListener(v -> sender.send(exits ? "pane_exit" : "pane_fill"));
+    return b;
+  }
+
+  /** A bar `w` wide: `lead` at its start, `middle` (scrolling) between, the button at its end. */
+  private View paneRow(int w, View lead, View middle, boolean exits) {
+    LinearLayout r = row(false);
+    r.setGravity(Gravity.CENTER_VERTICAL);
+    r.setPadding(dp(8), 0, dp(8), 0);
+    r.setLayoutParams(new FrameLayout.LayoutParams(w, dp(PANE_BAR)));
+    r.addView(lead, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                                                  dp(PANE_BUTTON)));
+    LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, dp(PANE_BAR), 1f);
+    mp.setMargins(dp(8), 0, dp(8), 0);
+    r.addView(middle != null ? middle : new View(activity), mp);
+    add(r, paneButton(exits), PANE_BUTTON, PANE_BUTTON);
+    return r;
+  }
+
+  private void buildPaneBars() {
+    if (!started) {
+      return;
+    }
+    final String[] f = paneFields;
+    if (f == null) {
+      drawerBar.set(null);
+      drawerBar.place(0, 0, false);
+    }
+    else {
+      int w = num(f[4]);
+      String[] tabs = f[8].isEmpty() ? new String[0] : f[8].split("\u001e");
+      View lead;
+      if (tabs.length > 1) {
+        lead = paneTabs(tabs, false);
+        lead.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        if (lead.getMeasuredWidth() > w * 0.45f) {
+          lead = paneTabs(tabs, true); /* A narrow pane: the editors by their icons. */
+        }
+      }
+      else {
+        lead = paneName(f[5], f[6]);
+      }
+      View middle = null;
+      if (f[7].equals("1")) {
+        /* The editor's own groups, scrolling when the pane is too narrow for all of them. */
+        LinearLayout groups = row(false);
+        groups.setGravity(Gravity.CENTER_VERTICAL);
+        for (int i = 0; i < drawerSections.size(); i++) {
+          LinearLayout g = glass(false);
+          if (i == 0) {
+            for (final String[] row : drawerSections.get(0)) {
+              View c = control(row, 38, 22);
+              if (c == null) {
+                continue;
+              }
+              if (row[2].charAt(0) == 'O') {
+                /* ≡ the editor's menus (Blender's `*_MT_editor_menus`) as a native list. */
+                c = icon(iconOf("COLLAPSEMENU"), row[3], false, 38, 22);
+                c.setOnClickListener(v -> send("op", row[1], below(v)));
+              }
+              add(g, c, 38, 38);
+            }
+          }
+          else {
+            fill(g, drawerSections.get(i), 38, 22);
+          }
+          if (g.getChildCount() == 0) {
+            continue;
+          }
+          LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+              ViewGroup.LayoutParams.WRAP_CONTENT, dp(GROUP));
+          lp.setMargins(groups.getChildCount() > 0 ? dp(GAP) : 0, 0, 0, 0);
+          groups.addView(g, lp);
+        }
+        android.widget.HorizontalScrollView scroll =
+            new android.widget.HorizontalScrollView(activity);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setFillViewport(false);
+        scroll.addView(groups, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                                                            dp(PANE_BAR), Gravity.CENTER_VERTICAL));
+        middle = scroll;
+      }
+      drawerBar.set(paneRow(w, lead, middle, false));
+      drawerBar.place(num(f[2]), num(f[3]), true);
+    }
+    final String[] m = mainFields;
+    if (m == null) {
+      mainBar.set(null);
+      mainBar.place(0, 0, false);
+    }
+    else {
+      mainBar.set(paneRow(num(m[5]), paneName(m[6], m[7]), null, true));
+      mainBar.place(num(m[3]), num(m[4]) - dp(PANE_BAR), true);
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -681,7 +938,8 @@ final class SharitLayout {
     final String[] f = pickRow;
     pickRow = null;
     String[] m = message.split("\t", -1);
-    if (m.length < 3 || !m[1].equals(f[1]) || pickSource == null) {
+    String own = f[1].startsWith("D") ? f[1].substring(1) : f[1];
+    if (m.length < 3 || !m[1].equals(own) || pickSource == null) {
       return true;
     }
     String[] names = m[2].isEmpty() ? new String[0] : m[2].split("\u001e");
@@ -700,6 +958,12 @@ final class SharitLayout {
   private void buildGroups() {
     /* The mode (its icon, a tap lists the object's modes) and ≡ the editor's menus. */
     LinearLayout m = glass(false);
+    if (v3dExit) {
+      /* The 3D view put full screen: the way back first in its row (the iPad's `_view3d_exit`). */
+      View exit = icon(iconOf("FULLSCREEN_EXIT"), "Exit Full Screen", false, 38, 22);
+      exit.setOnClickListener(v -> sender.send("pane_exit"));
+      add(m, exit, 38, 38);
+    }
     for (final String[] f : sections.get(S_MODE)) {
       View c = control(f, 38, 22);
       if (c != null) {

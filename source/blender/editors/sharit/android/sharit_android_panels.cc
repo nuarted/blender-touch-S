@@ -1445,8 +1445,12 @@ enum Host {
   HOST_PREFS = 3,
   /** A file sheet's options: the operator's own properties (`sharit_android_files.cc`). */
   HOST_FILES = 4,
+  /** The drawer editor's described header, in its pane bar (`sharit_android_editors.cc`). */
+  HOST_DRAWER = 5,
   HOST_NUM
 };
+/** The drawer editor's type while its pane bar shows its header (#HOST_DRAWER), else 0. */
+static short g_drawer_spacetype = 0;
 /** The file sheet's operator properties, the `node` root of #HOST_FILES. */
 static PointerRNA g_files_node = {};
 /** The Preferences sheet's section set (`prefs_<section>`), shown by #HOST_PREFS. */
@@ -1946,8 +1950,51 @@ static const char *header_set_name(const short spacetype)
   return (names[spacetype] = name).c_str();
 }
 
+/** The drawer's header set for an editor: its middle groups alone (registered once). */
+static const char *drawer_set_name(const short spacetype)
+{
+  const char *middle = header_middle(spacetype);
+  if (middle == nullptr) {
+    return nullptr;
+  }
+  static std::map<short, std::string> names;
+  auto it = names.find(spacetype);
+  if (it != names.end()) {
+    return it->second.c_str();
+  }
+  std::string mid = middle;
+  const size_t playback = mid.find("@PLAYBACK@");
+  if (playback != std::string::npos) {
+    mid.replace(playback, 10, k_playback_rows);
+  }
+  const size_t last = mid.find_last_of(',');
+  if (last != std::string::npos) {
+    mid.erase(last, 1); /* The fragment's trailing comma. */
+  }
+  const std::string json = "{\n  \"root\": \"scene\", \"needs\": \"\",\n  \"sections\": [" +
+                           mid + "]\n}";
+  const std::string name = "android_drawer_" + std::to_string(spacetype);
+  panel_set_register(name.c_str(), json.c_str());
+  return (names[spacetype] = name).c_str();
+}
+
+bool drawer_header_set(const short spacetype)
+{
+  const short st = header_middle(spacetype) != nullptr ? spacetype : short(0);
+  HostState &h = g_hosts[HOST_DRAWER];
+  if (st != g_drawer_spacetype || h.shown != (st != 0)) {
+    g_drawer_spacetype = st;
+    h.shown = st != 0;
+    h.sent.clear();
+  }
+  return st != 0;
+}
+
 static Host host_of_gen(const uint64_t gen)
 {
+  if (gen != 0 && gen == g_hosts[HOST_DRAWER].gen) {
+    return HOST_DRAWER;
+  }
   if (gen != 0 && gen == g_hosts[HOST_HEADER].gen) {
     return HOST_HEADER;
   }
@@ -1980,6 +2027,9 @@ static void build(bContext *C, Built &out, const Host host)
     const short spacetype = main_spacetype(C);
     set = header_set_name(spacetype);
     frame_main_header_native_set(header_middle(spacetype) != nullptr);
+  }
+  else if (host == HOST_DRAWER) {
+    set = drawer_set_name(g_drawer_spacetype);
   }
   else if (host == HOST_POPOVER) {
     set = g_popover_set.empty() ? nullptr : g_popover_set.c_str();
@@ -2055,6 +2105,9 @@ static void build(bContext *C, Built &out, const Host host)
   if (host == HOST_HEADER) {
     head << "hdr\t" << out.gen << '\n';
   }
+  else if (host == HOST_DRAWER) {
+    head << "dhd\t" << out.gen << '\t' << g_drawer_spacetype << '\n';
+  }
   else if (host == HOST_POPOVER) {
     head << "pop\t" << out.gen << '\t' << g_popover_set << '\n';
   }
@@ -2099,6 +2152,9 @@ static door::Where where_for(bContext *C, const Host host)
     if (find_properties(win, nullptr)) {
       return door::Where::editor(SPACE_PROPERTIES);
     }
+  }
+  if (host == HOST_DRAWER) {
+    return door::Where::editor(g_drawer_spacetype, door::Role::Drawer);
   }
   if (host == HOST_HEADER) {
     const short spacetype = main_spacetype(C);

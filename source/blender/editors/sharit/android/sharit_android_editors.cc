@@ -29,6 +29,7 @@
 #include "DNA_windowmanager_types.h"
 
 #include "BLI_listbase.hh"
+#include "BLI_rect.hh"
 #include "BLI_vector.hh"
 
 #include "BKE_context.hh"
@@ -446,6 +447,82 @@ void editors_pick(bContext *C, const std::string &id)
 
 }  // namespace
 
+/* -------------------------------------------------------------------- */
+/** \name The pane bar (the iPad's `sharit_pane_bar.mm`)
+ *
+ * The native bar along the drawer's top: the editor's name, or the workspace's drawer editors as
+ * tabs; its described header where it has one (Blender's own hidden); Fill Screen. And along the
+ * top of an editor the user put full screen: its name and Exit Full Screen (a 3D view has the
+ * button in its own row).
+ * \{ */
+
+/** The bar's height in dp (the iPad's `k_drawer_header_pt`). */
+static constexpr float k_pane_bar_dp = 46.0f;
+
+void pane_bar_tick(bContext *C)
+{
+  static std::string sent_drawer, sent_main;
+  const View mv = main_view(C);
+  if (mv.win == nullptr || mv.screen == nullptr) {
+    return;
+  }
+  const int win_h = WM_window_native_pixel_y(mv.win);
+  ScrArea *drawer = frame_drawer_area(mv.screen, nullptr);
+  rcti rect;
+  const bool shown = drawer && frame_drawer_rect(&rect) && !frame_shelf_shown() &&
+                     !frame_drawer_filled();
+  const bool native = drawer_header_set(shown ? drawer->spacetype : short(0));
+  frame_set_drawer_header(shown ? k_pane_bar_dp : 0.0f, native);
+  std::string msg = "panebar\t0";
+  if (shown) {
+    const OtherEditor e = editor_of(C, mv.screen, drawer);
+    std::string tabs;
+    int count = 0;
+    const std::vector<OtherEditor> editors = other_editors(C, mv);
+    for (size_t i = 0; i < editors.size(); i++) {
+      if (!editors[i].drawer_ok) {
+        continue;
+      }
+      if (count++) {
+        tabs += '\x1e';
+      }
+      tabs += "d:" + std::to_string(i) + '\x1f' + clean(editors[i].name) + '\x1f' +
+              (editors[i].icon ? icon_png_id(editors[i].icon) : std::string()) + '\x1f' +
+              (editors[i].in_drawer ? "1" : "0");
+    }
+    std::ostringstream o;
+    o << "panebar\t1\t" << rect.xmin << '\t' << (win_h - rect.ymax - 1) << '\t'
+      << (BLI_rcti_size_x(&rect) + 1) << '\t' << clean(e.name) << '\t'
+      << (e.icon ? icon_png_id(e.icon) : std::string()) << '\t' << (native ? 1 : 0) << '\t'
+      << tabs;
+    msg = o.str();
+  }
+  if (msg != sent_drawer) {
+    sent_drawer = msg;
+    GHOST_android_sharit_ui(msg.c_str());
+  }
+
+  const bool picked = mv.area && frame_main_area_picked(mv.screen);
+  const bool main_bar = picked && !mv.v3d;
+  frame_set_main_bar(main_bar ? k_pane_bar_dp : 0.0f);
+  std::string m = std::string("mainbar\t0\t") + (picked && mv.v3d ? "1" : "0");
+  if (main_bar) {
+    const OtherEditor e = editor_of(C, mv.screen, mv.area);
+    const rcti &r = mv.area->totrct;
+    std::ostringstream o;
+    o << "mainbar\t1\t0\t" << r.xmin << '\t' << (win_h - r.ymax - 1) << '\t'
+      << (BLI_rcti_size_x(&r) + 1) << '\t' << clean(e.name) << '\t'
+      << (e.icon ? icon_png_id(e.icon) : std::string());
+    m = o.str();
+  }
+  if (m != sent_main) {
+    sent_main = m;
+    GHOST_android_sharit_ui(m.c_str());
+  }
+}
+
+/** \} */
+
 bool editors_command(bContext *C, const std::string &command)
 {
   std::istringstream in(command);
@@ -455,12 +532,20 @@ bool editors_command(bContext *C, const std::string &command)
     editors_send(C);
     return true;
   }
-  if (verb != "editors_pick") {
+  if (verb == "pane_fill" || verb == "pane_exit") {
+    /* The pane bar's button: the drawer's editor fills the screen (Blender's Ctrl Space), or
+     * the editor put full screen gives way again. */
+    const View mv = main_view(C);
+    frame_drawer_fill_set(mv.screen, verb == "pane_fill");
+  }
+  else if (verb == "editors_pick") {
+    std::string id;
+    in >> id;
+    editors_pick(C, id);
+  }
+  else {
     return false;
   }
-  std::string id;
-  in >> id;
-  editors_pick(C, id);
   const View mv = main_view(C);
   if (mv.screen) {
     mv.screen->do_refresh = true;

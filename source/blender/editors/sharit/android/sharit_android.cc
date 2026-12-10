@@ -427,6 +427,7 @@ void tick(bContext *C)
   shelf_tick(C);
   drag_tick(C);
   view_text_tick();
+  pane_bar_tick(C);
 }
 
 }  // namespace blender::ed::sharit::android

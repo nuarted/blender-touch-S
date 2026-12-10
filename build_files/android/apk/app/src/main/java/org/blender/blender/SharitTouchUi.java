@@ -139,6 +139,15 @@ final class SharitTouchUi {
     if (message.startsWith("hdr\t")) {
       layout.header(message);
     }
+    else if (message.startsWith("dhd\t")) {
+      layout.drawerHeader(message);
+    }
+    else if (message.startsWith("panebar\t")) {
+      layout.paneBar(message);
+    }
+    else if (message.startsWith("mainbar\t")) {
+      layout.mainBar(message);
+    }
     else if (message.startsWith("tools\t")) {
       layout.tools(message);
     }
