@@ -1618,6 +1618,334 @@ static const char *k_header_view3d = R"JSON({
   ]
 })JSON";
 
+/* Other main editors' headers (the iPad's described headers, `sharit_header.mm` and
+ * `sharit_header_builtin.cc`, in the Android header's own row forms): the 3D view's description
+ * with its middle groups (mode, mode_group, mode_opts, transform, view) replaced by the editor's,
+ * the top row, undo and the right column kept. Always five sections, in this order (the Java
+ * layout places a group by its index). */
+static const char *k_middle_image = R"JSON(
+    {"id": "mode", "hide_header": true, "rows": [
+      {"prop": "space.ui_mode", "text": "Mode", "when": "space.mode != 'UV'"},
+      {"menu": "IMAGE_MT_editor_menus", "text": "View, Image, UV", "icon": "COLLAPSEMENU"}
+    ]},
+    {"id": "mode_group", "hide_header": true, "rows": [
+      {"prop": "tool_settings.use_uv_select_sync", "text": "UV Sync Selection", "icon": "UV_SYNC_SELECT", "when": "space.show_uvedit"},
+      {"kind": "operator", "operator": "uv.select_mode", "text": "Vertex", "icon": "UV_VERTEXSEL", "props": {"type": "VERTEX"}, "depress": "tool_settings.uv_select_mode == 'VERTEX'", "when": "space.show_uvedit and not tool_settings.use_uv_select_sync"},
+      {"kind": "operator", "operator": "uv.select_mode", "text": "Edge", "icon": "UV_EDGESEL", "props": {"type": "EDGE"}, "depress": "tool_settings.uv_select_mode == 'EDGE'", "when": "space.show_uvedit and not tool_settings.use_uv_select_sync"},
+      {"kind": "operator", "operator": "uv.select_mode", "text": "Face", "icon": "UV_FACESEL", "props": {"type": "FACE"}, "depress": "tool_settings.uv_select_mode == 'FACE'", "when": "space.show_uvedit and not tool_settings.use_uv_select_sync"},
+      {"kind": "operator", "operator": "mesh.select_mode", "text": "Vertex", "icon": "VERTEXSEL", "props": {"type": "VERT"}, "depress": "tool_settings.mesh_select_mode[0]", "when": "space.show_uvedit and tool_settings.use_uv_select_sync"},
+      {"kind": "operator", "operator": "mesh.select_mode", "text": "Edge", "icon": "EDGESEL", "props": {"type": "EDGE"}, "depress": "tool_settings.mesh_select_mode[1]", "when": "space.show_uvedit and tool_settings.use_uv_select_sync"},
+      {"kind": "operator", "operator": "mesh.select_mode", "text": "Face", "icon": "FACESEL", "props": {"type": "FACE"}, "depress": "tool_settings.mesh_select_mode[2]", "when": "space.show_uvedit and tool_settings.use_uv_select_sync"},
+      {"prop": "tool_settings.use_uv_select_island", "text": "Island Selection", "icon": "UV_ISLANDSEL", "when": "space.show_uvedit"}
+    ]},
+    {"id": "mode_opts", "hide_header": true, "rows": [
+      {"prop": "space.image", "text": "Image", "icon": "IMAGE_DATA"},
+      {"operator": "image.new", "text": "New Image", "icon": "ADD"},
+      {"operator": "image.open", "text": "Open Image", "icon": "FILE_FOLDER"},
+      {"prop": "space.use_image_pin", "text": "Pin", "icon": "PINNED", "when": "not space.show_render"}
+    ]},
+    {"id": "transform", "hide_header": true, "rows": [
+      {"prop": "space.pivot_point", "text": "Pivot Point", "when": "space.show_uvedit or space.show_maskedit"},
+      {"prop": "tool_settings.use_snap_uv", "text": "Snap", "icon": "SNAP_OFF", "when": "space.show_uvedit"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "IMAGE_PT_snapping", "keep_open": true}, "when": "space.show_uvedit"},
+      {"prop": "tool_settings.use_proportional_edit", "text": "Proportional Editing", "icon": "PROP_OFF", "when": "space.show_uvedit"},
+      {"prop": "tool_settings.proportional_edit_falloff", "text": "@hold", "when": "space.show_uvedit"}
+    ]},
+    {"id": "view", "hide_header": true, "rows": [
+      {"prop": "space.show_gizmo", "text": "Show Gizmo", "icon": "GIZMO"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "IMAGE_PT_gizmo_display", "keep_open": true}},
+      {"prop": "space.overlay.show_overlays", "text": "Show Overlays", "icon": "OVERLAY"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "IMAGE_PT_overlay", "keep_open": true}},
+      {"prop": "space.display_channels", "text": "Display Channels"}
+    ]},
+)JSON";
+
+static const char *k_playback_rows = R"JSON(
+      {"prop": "tool_settings.use_keyframe_insert_auto", "text": "Auto Keying", "icon": "RECORD_OFF"},
+      {"operator": "screen.frame_jump", "text": "Jump to Start", "icon": "REW", "props": {"end": false}},
+      {"operator": "screen.keyframe_jump", "text": "Previous Keyframe", "icon": "PREV_KEYFRAME", "props": {"next": false}},
+      {"operator": "screen.animation_play", "text": "Play Backwards", "icon": "PLAY_REVERSE", "props": {"reverse": true}},
+      {"operator": "screen.animation_play", "text": "Play", "icon": "PLAY"},
+      {"operator": "screen.keyframe_jump", "text": "Next Keyframe", "icon": "NEXT_KEYFRAME", "props": {"next": true}},
+      {"operator": "screen.frame_jump", "text": "Jump to End", "icon": "FF", "props": {"end": true}}
+)JSON";
+
+static const char *k_middle_dopesheet = R"JSON(
+    {"id": "mode", "hide_header": true, "rows": [
+      {"prop": "space.ui_mode", "text": "Mode", "when": "space.mode != 'TIMELINE'"},
+      {"menu": "DOPESHEET_MT_editor_menus", "text": "View, Select, Marker, Channel, Key", "icon": "COLLAPSEMENU"}
+    ]},
+    {"id": "mode_group", "hide_header": true, "rows": [
+@PLAYBACK@,
+      {"prop": "frame_current", "text": "Frame", "slider": false}
+    ]},
+    {"id": "mode_opts", "hide_header": true, "rows": [
+      {"prop": "use_preview_range", "text": "Preview Range", "icon": "PREVIEW_RANGE"},
+      {"prop": "frame_start", "text": "Start", "slider": false, "when": "not use_preview_range"},
+      {"prop": "frame_end", "text": "End", "slider": false, "when": "not use_preview_range"},
+      {"prop": "frame_preview_start", "text": "Start", "slider": false, "when": "use_preview_range"},
+      {"prop": "frame_preview_end", "text": "End", "slider": false, "when": "use_preview_range"}
+    ]},
+    {"id": "transform", "hide_header": true, "rows": [
+      {"prop": "tool_settings.use_snap_anim", "text": "Snap", "icon": "SNAP_OFF"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "DOPESHEET_PT_snapping", "keep_open": true}},
+      {"prop": "tool_settings.use_proportional_action", "text": "Proportional Editing", "icon": "PROP_OFF", "when": "space.mode != 'TIMELINE'"},
+      {"prop": "tool_settings.proportional_edit_falloff", "text": "@hold", "when": "space.mode != 'TIMELINE'"}
+    ]},
+    {"id": "view", "hide_header": true, "rows": [
+      {"prop": "space.dopesheet.show_only_selected", "text": "Only Show Selected", "icon": "RESTRICT_SELECT_OFF", "when": "space.mode != 'TIMELINE'"},
+      {"prop": "space.dopesheet.show_hidden", "text": "Show Hidden", "icon": "OBJECT_HIDDEN", "when": "space.mode != 'TIMELINE'"},
+      {"operator": "wm.call_panel", "text": "Filters", "icon": "FILTER", "props": {"name": "DOPESHEET_PT_filters", "keep_open": true}, "when": "space.mode != 'TIMELINE'"},
+      {"prop": "space.show_overlays", "text": "Show Overlays", "icon": "OVERLAY"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "DOPESHEET_PT_overlay", "keep_open": true}}
+    ]},
+)JSON";
+
+static const char *k_middle_graph = R"JSON(
+    {"id": "mode", "hide_header": true, "rows": [
+      {"prop": "space.mode", "text": "Mode"},
+      {"menu": "GRAPH_MT_editor_menus", "text": "View, Select, Marker, Channel, Key", "icon": "COLLAPSEMENU"}
+    ]},
+    {"id": "mode_group", "hide_header": true, "rows": [
+@PLAYBACK@
+    ]},
+    {"id": "mode_opts", "hide_header": true, "rows": [
+      {"prop": "space.use_normalization", "text": "Normalize", "icon": "NORMALIZE_FCURVES"},
+      {"prop": "space.use_auto_normalization", "text": "Auto", "when": "space.use_normalization"}
+    ]},
+    {"id": "transform", "hide_header": true, "rows": [
+      {"prop": "space.pivot_point", "text": "Pivot Point"},
+      {"prop": "tool_settings.use_snap_anim", "text": "Snap", "icon": "SNAP_OFF"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "GRAPH_PT_snapping", "keep_open": true}},
+      {"prop": "tool_settings.use_proportional_fcurve", "text": "Proportional Editing", "icon": "PROP_OFF"},
+      {"prop": "tool_settings.proportional_edit_falloff", "text": "@hold"}
+    ]},
+    {"id": "view", "hide_header": true, "rows": [
+      {"prop": "space.dopesheet.show_only_selected", "text": "Only Show Selected", "icon": "RESTRICT_SELECT_OFF"},
+      {"prop": "space.dopesheet.show_hidden", "text": "Show Hidden", "icon": "OBJECT_HIDDEN"},
+      {"operator": "wm.call_panel", "text": "Filters", "icon": "FILTER", "props": {"name": "GRAPH_PT_filters", "keep_open": true}}
+    ]},
+)JSON";
+
+static const char *k_middle_nla = R"JSON(
+    {"id": "mode", "hide_header": true, "rows": [
+      {"menu": "NLA_MT_editor_menus", "text": "View, Select, Marker, Add, Track, Strip", "icon": "COLLAPSEMENU"}
+    ]},
+    {"id": "mode_group", "hide_header": true, "rows": [
+@PLAYBACK@
+    ]},
+    {"id": "mode_opts", "hide_header": true, "rows": [
+    ]},
+    {"id": "transform", "hide_header": true, "rows": [
+      {"prop": "tool_settings.use_snap_anim", "text": "Snap", "icon": "SNAP_OFF"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "NLA_PT_snapping", "keep_open": true}}
+    ]},
+    {"id": "view", "hide_header": true, "rows": [
+      {"prop": "space.dopesheet.show_only_selected", "text": "Only Show Selected", "icon": "RESTRICT_SELECT_OFF"},
+      {"prop": "space.dopesheet.show_hidden", "text": "Show Hidden", "icon": "OBJECT_HIDDEN"},
+      {"operator": "wm.call_panel", "text": "Filters", "icon": "FILTER", "props": {"name": "NLA_PT_filters", "keep_open": true}}
+    ]},
+)JSON";
+
+static const char *k_middle_node = R"JSON(
+    {"id": "mode", "hide_header": true, "rows": [
+      {"prop": "space.tree_type", "text": "Node Tree Type"},
+      {"menu": "NODE_MT_editor_menus", "text": "View, Select, Add, Node", "icon": "COLLAPSEMENU"}
+    ]},
+    {"id": "mode_group", "hide_header": true, "rows": [
+      {"prop": "space.shader_type", "text": "Shader Type", "when": "space.tree_type == 'ShaderNodeTree'"},
+      {"prop": "space.texture_type", "text": "Texture Type", "when": "space.tree_type == 'TextureNodeTree'"},
+      {"prop": "space.geometry_nodes_type", "text": "Geometry Nodes Type", "when": "space.tree_type == 'GeometryNodeTree'"}
+    ]},
+    {"id": "mode_opts", "hide_header": true, "rows": [
+      {"prop": "object.active_material", "text": "Material", "icon": "MATERIAL", "when": "space.tree_type == 'ShaderNodeTree' and space.shader_type == 'OBJECT' and object"},
+      {"prop": "world", "text": "World", "icon": "WORLD", "when": "space.tree_type == 'ShaderNodeTree' and space.shader_type == 'WORLD'"},
+      {"prop": "space.node_tree", "text": "Node Tree", "icon": "NODETREE", "when": "space.tree_type != 'ShaderNodeTree'"},
+      {"prop": "space.pin", "text": "Pin", "icon": "PINNED"}
+    ]},
+    {"id": "transform", "hide_header": true, "rows": [
+      {"prop": "tool_settings.use_snap_node", "text": "Snap", "icon": "SNAP_OFF"}
+    ]},
+    {"id": "view", "hide_header": true, "rows": [
+      {"prop": "space.show_gizmo", "text": "Show Gizmo", "icon": "GIZMO"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "NODE_PT_gizmo_display", "keep_open": true}},
+      {"prop": "space.overlay.show_overlays", "text": "Show Overlays", "icon": "OVERLAY"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "NODE_PT_overlay", "keep_open": true}}
+    ]},
+)JSON";
+
+static const char *k_middle_sequencer = R"JSON(
+    {"id": "mode", "hide_header": true, "rows": [
+      {"prop": "space.view_type", "text": "View Type"},
+      {"menu": "SEQUENCER_MT_editor_menus", "text": "View, Select, Marker, Add, Strip", "icon": "COLLAPSEMENU"}
+    ]},
+    {"id": "mode_group", "hide_header": true, "rows": [
+@PLAYBACK@
+    ]},
+    {"id": "mode_opts", "hide_header": true, "rows": [
+      {"prop": "space.display_mode", "text": "Display Mode", "when": "space.view_type != 'SEQUENCER'"},
+      {"prop": "space.preview_channels", "text": "Channels", "when": "space.view_type != 'SEQUENCER'"}
+    ]},
+    {"id": "transform", "hide_header": true, "rows": [
+      {"prop": "tool_settings.use_snap_sequencer", "text": "Snap", "icon": "SNAP_OFF"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "SEQUENCER_PT_snapping", "keep_open": true}}
+    ]},
+    {"id": "view", "hide_header": true, "rows": [
+      {"prop": "space.show_gizmo", "text": "Show Gizmo", "icon": "GIZMO", "when": "space.view_type != 'SEQUENCER'"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "SEQUENCER_PT_gizmo_display", "keep_open": true}, "when": "space.view_type != 'SEQUENCER'"},
+      {"prop": "space.show_overlays", "text": "Show Overlays", "icon": "OVERLAY"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "SEQUENCER_PT_overlay", "keep_open": true}}
+    ]},
+)JSON";
+
+static const char *k_middle_clip = R"JSON(
+    {"id": "mode", "hide_header": true, "rows": [
+      {"prop": "space.mode", "text": "Mode"},
+      {"menu": "CLIP_MT_tracking_editor_menus", "text": "View, Clip, Track, Reconstruction", "icon": "COLLAPSEMENU", "when": "space.mode == 'TRACKING'"},
+      {"menu": "CLIP_MT_masking_editor_menus", "text": "View, Select, Clip, Add, Mask", "icon": "COLLAPSEMENU", "when": "space.mode == 'MASK'"}
+    ]},
+    {"id": "mode_group", "hide_header": true, "rows": [
+@PLAYBACK@
+    ]},
+    {"id": "mode_opts", "hide_header": true, "rows": [
+      {"prop": "space.clip", "text": "Clip", "icon": "SEQUENCE"},
+      {"operator": "clip.open", "text": "Open Clip", "icon": "FILE_FOLDER"},
+      {"prop": "space.mask", "text": "Mask", "icon": "MOD_MASK", "when": "space.mode == 'MASK'"}
+    ]},
+    {"id": "transform", "hide_header": true, "rows": [
+      {"prop": "space.pivot_point", "text": "Pivot Point"}
+    ]},
+    {"id": "view", "hide_header": true, "rows": [
+      {"prop": "space.show_gizmo", "text": "Show Gizmo", "icon": "GIZMO"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "CLIP_PT_gizmo_display", "keep_open": true}},
+      {"prop": "space.overlay.show_overlays", "text": "Show Overlays", "icon": "OVERLAY"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "CLIP_PT_overlay", "keep_open": true}}
+    ]},
+)JSON";
+
+static const char *k_middle_text = R"JSON(
+    {"id": "mode", "hide_header": true, "rows": [
+      {"menu": "TEXT_MT_editor_menus", "text": "View, Text, Edit, Select, Format", "icon": "COLLAPSEMENU"}
+    ]},
+    {"id": "mode_group", "hide_header": true, "rows": [
+      {"prop": "space.text", "text": "Text", "icon": "TEXT"},
+      {"operator": "text.new", "text": "New Text", "icon": "ADD"},
+      {"operator": "text.open", "text": "Open Text", "icon": "FILE_FOLDER"}
+    ]},
+    {"id": "mode_opts", "hide_header": true, "rows": [
+      {"operator": "text.run_script", "text": "Run Script", "icon": "PLAY", "when": "space.text"}
+    ]},
+    {"id": "transform", "hide_header": true, "rows": [
+    ]},
+    {"id": "view", "hide_header": true, "rows": [
+      {"prop": "space.show_line_numbers", "text": "Line Numbers", "icon": "LINENUMBERS_ON"},
+      {"prop": "space.show_word_wrap", "text": "Word Wrap", "icon": "WORDWRAP_ON"},
+      {"prop": "space.show_syntax_highlight", "text": "Syntax Highlight", "icon": "SYNTAX_ON"}
+    ]},
+)JSON";
+
+static const char *k_middle_console = R"JSON(
+    {"id": "mode", "hide_header": true, "rows": [
+      {"menu": "CONSOLE_MT_editor_menus", "text": "View, Console", "icon": "COLLAPSEMENU"}
+    ]},
+    {"id": "mode_group", "hide_header": true, "rows": []},
+    {"id": "mode_opts", "hide_header": true, "rows": []},
+    {"id": "transform", "hide_header": true, "rows": []},
+    {"id": "view", "hide_header": true, "rows": []},
+)JSON";
+
+static const char *k_middle_info = R"JSON(
+    {"id": "mode", "hide_header": true, "rows": [
+      {"menu": "INFO_MT_editor_menus", "text": "View, Info", "icon": "COLLAPSEMENU"}
+    ]},
+    {"id": "mode_group", "hide_header": true, "rows": []},
+    {"id": "mode_opts", "hide_header": true, "rows": []},
+    {"id": "transform", "hide_header": true, "rows": []},
+    {"id": "view", "hide_header": true, "rows": []},
+)JSON";
+
+static const char *k_middle_spreadsheet = R"JSON(
+    {"id": "mode", "hide_header": true, "rows": [
+      {"menu": "SPREADSHEET_MT_editor_menus", "text": "View", "icon": "COLLAPSEMENU"}
+    ]},
+    {"id": "mode_group", "hide_header": true, "rows": [
+      {"prop": "space.object_eval_state", "text": "Evaluation"}
+    ]},
+    {"id": "mode_opts", "hide_header": true, "rows": [
+      {"prop": "space.show_only_selected", "text": "Selected Only", "icon": "RESTRICT_SELECT_OFF"}
+    ]},
+    {"id": "transform", "hide_header": true, "rows": []},
+    {"id": "view", "hide_header": true, "rows": []},
+)JSON";
+
+/** The middle groups of the main editor's header, or null for the 3D view's own. */
+static const char *header_middle(const short spacetype)
+{
+  switch (spacetype) {
+    case SPACE_IMAGE:
+      return k_middle_image;
+    case SPACE_ACTION:
+      return k_middle_dopesheet;
+    case SPACE_GRAPH:
+      return k_middle_graph;
+    case SPACE_NLA:
+      return k_middle_nla;
+    case SPACE_NODE:
+      return k_middle_node;
+    case SPACE_SEQ:
+      return k_middle_sequencer;
+    case SPACE_CLIP:
+      return k_middle_clip;
+    case SPACE_TEXT:
+      return k_middle_text;
+    case SPACE_CONSOLE:
+      return k_middle_console;
+    case SPACE_INFO:
+      return k_middle_info;
+    case SPACE_SPREADSHEET:
+      return k_middle_spreadsheet;
+    default:
+      return nullptr;
+  }
+}
+
+/** The window's main editor's type (the frame's main area), 0 without one. */
+static short main_spacetype(bContext *C)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first()) : nullptr;
+  bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  ScrArea *area = screen ? frame_main_area(screen) : nullptr;
+  return area ? area->spacetype : 0;
+}
+
+/** The header's set for the main editor: the 3D view's, or the 3D view's with the editor's
+ * middle (registered once per editor). */
+static const char *header_set_name(const short spacetype)
+{
+  const char *middle = header_middle(spacetype);
+  if (middle == nullptr) {
+    return "android_header_view3d";
+  }
+  static std::map<short, std::string> names;
+  auto it = names.find(spacetype);
+  if (it != names.end()) {
+    return it->second.c_str();
+  }
+  const std::string view3d = k_header_view3d;
+  const size_t mode_at = view3d.find("{\"id\": \"mode\"");
+  const size_t undo_at = view3d.find("{\"id\": \"undo\"");
+  std::string mid = middle;
+  const size_t playback = mid.find("@PLAYBACK@");
+  if (playback != std::string::npos) {
+    mid.replace(playback, 10, k_playback_rows);
+  }
+  const std::string json = view3d.substr(0, mode_at) + mid + view3d.substr(undo_at);
+  const std::string name = "android_header_" + std::to_string(spacetype);
+  panel_set_register(name.c_str(), json.c_str());
+  return (names[spacetype] = name).c_str();
+}
+
 static Host host_of_gen(const uint64_t gen)
 {
   if (gen != 0 && gen == g_hosts[HOST_HEADER].gen) {
@@ -1648,7 +1976,10 @@ static void build(bContext *C, Built &out, const Host host)
       registered = true;
       panel_set_register("android_header_view3d", k_header_view3d);
     }
-    set = "android_header_view3d";
+    /* Another main editor: its described header in place of Blender's (hidden by the frame). */
+    const short spacetype = main_spacetype(C);
+    set = header_set_name(spacetype);
+    frame_main_header_native_set(header_middle(spacetype) != nullptr);
   }
   else if (host == HOST_POPOVER) {
     set = g_popover_set.empty() ? nullptr : g_popover_set.c_str();
@@ -1769,6 +2100,12 @@ static door::Where where_for(bContext *C, const Host host)
       return door::Where::editor(SPACE_PROPERTIES);
     }
   }
+  if (host == HOST_HEADER) {
+    const short spacetype = main_spacetype(C);
+    if (header_middle(spacetype) != nullptr) {
+      return door::Where::main_view(spacetype);
+    }
+  }
   return door::Where::main_view(SPACE_VIEW3D);
 }
 
@@ -1848,9 +2185,31 @@ static std::chrono::steady_clock::time_point g_tools_last;
 
 /** The main 3D view's tools for its mode, as Blender's toolbar lists them
  * (`VIEW3D_PT_tools_active.tools_from_context`, as the iPad's tool column reads them). */
-static std::string tools_message(bContext *C)
+/** The tool panel of the main editor's kind (its tools, Blender's toolbar's), or null. */
+static const char *tools_panel(const short spacetype)
 {
-  static const char *expr =
+  switch (spacetype) {
+    case SPACE_VIEW3D:
+      return "VIEW3D_PT_tools_active";
+    case SPACE_IMAGE:
+      return "IMAGE_PT_tools_active";
+    case SPACE_NODE:
+      return "NODE_PT_tools_active";
+    case SPACE_SEQ:
+      return "SEQUENCER_PT_tools_active";
+    default:
+      return nullptr;
+  }
+}
+
+static std::string tools_message(bContext *C, const short spacetype)
+{
+  const char *panel = tools_panel(spacetype);
+  if (panel == nullptr) {
+    /* No tools for this editor: the column empty. */
+    return std::string("tools\t") + CTX_data_mode_string(C) + "\t\n";
+  }
+  std::string expr_text =
       "(lambda T, H, ctx: '\\n'.join("
       "'-' if g is None else '\\n'.join("
       "'%d\\t%s\\t%s\\t%d' % (i, t.idname, t.label, "
@@ -1858,9 +2217,11 @@ static std::string tools_message(bContext *C)
       "for t in (g if type(g) in (tuple, list) else (g,)) if hasattr(t, 'idname')) "
       "for i, g in enumerate(T.tools_from_context(ctx))))("
       "__import__('bl_ui.space_toolsystem_toolbar').space_toolsystem_toolbar."
-      "VIEW3D_PT_tools_active, "
+      "@PANEL@, "
       "__import__('bl_ui.space_toolsystem_common').space_toolsystem_common."
       "ToolSelectPanelHelper, __import__('bpy').context)";
+  expr_text.replace(expr_text.find("@PANEL@"), 7, panel);
+  const char *expr = expr_text.c_str();
   char *result = nullptr;
   if (!BPY_run_string_as_string(C, nullptr, expr, nullptr, &result) || result == nullptr) {
     return "";
@@ -1900,8 +2261,10 @@ static void tools_tick(bContext *C)
     return;
   }
   g_tools_last = now;
-  door::read(door::Where::main_view(SPACE_VIEW3D), [](bContext *C) {
-    const std::string msg = tools_message(C);
+  const short spacetype = main_spacetype(C);
+  const short where = tools_panel(spacetype) ? spacetype : short(SPACE_VIEW3D);
+  door::read(door::Where::main_view(where), [spacetype](bContext *C) {
+    const std::string msg = tools_message(C, spacetype);
     if (!msg.empty() && msg != g_tools_sent) {
       g_tools_sent = msg;
       GHOST_android_sharit_ui(msg.c_str());
@@ -1982,7 +2345,9 @@ bool panels_command(bContext *C, const std::string &command)
   }
   if (verb == "tool") {
     /* `p tool 0 -1 <idname>`: the tool picked in the column. */
-    door::run(door::Where::main_view(SPACE_VIEW3D), [arg](bContext *C) {
+    const short spacetype = main_spacetype(C);
+    door::run(door::Where::main_view(tools_panel(spacetype) ? spacetype : short(SPACE_VIEW3D)),
+              [arg](bContext *C) {
       WM_toolsystem_ref_set_by_id(C, arg.c_str());
       g_tools_sent.clear();
       g_hosts[HOST_PROPERTIES].sent.clear();
