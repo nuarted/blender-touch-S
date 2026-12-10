@@ -2898,7 +2898,7 @@ static eHandlerActionFlag wm_handler_fileselect_do(bContext *C,
 
   switch (val) {
     case EVT_FILESELECT_FULL_OPEN: {
-#if (WITH_APPLE_CROSSPLATFORM)
+#if (WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
       /* SHARiT, Touch: the system's document picker in place of the File Browser. Its answer
        * comes back as #EVT_FILESELECT_EXEC or #EVT_FILESELECT_CANCEL for this operator. */
       if (ed::sharit::fileselect_native(C, handler->op)) {
@@ -2955,14 +2955,14 @@ static eHandlerActionFlag wm_handler_fileselect_do(bContext *C,
         ScrArea *ctx_area = CTX_wm_area(C);
 
         wmWindow *temp_win = nullptr;
-#if (WITH_APPLE_CROSSPLATFORM)
+#if (WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
         /* SHARiT: a selector shown natively (the system's document picker) opened no File
          * Browser: nothing of this step applies, neither a temporary window's nor the context
          * area's. */
         const bool native_selector = ed::sharit::fileselect_native_take(handler->op);
 #endif
         for (wmWindow &win : wm->windows) {
-#if (WITH_APPLE_CROSSPLATFORM)
+#if (WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
           if (native_selector) {
             break;
           }

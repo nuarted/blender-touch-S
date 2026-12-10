@@ -4043,7 +4043,17 @@ static void textedit_begin(bContext *C, Button *but, HandleButtonData *data)
   /* While Blender's own on-screen keyboard is up it is the keyboard: raising the platform one as
    * well would cover the field twice and leave two of them typing into it. Closing it hands
    * typing back, and the next field opened brings the platform keyboard up as before. */
-  if (!WM_virtual_keyboard_is_open(win)) {
+  bool sharit_number_pad = false;
+#ifdef WITH_GHOST_ANDROID
+  /* -=S=- on Android: a number is typed on the native number pad, beside the field. */
+  sharit_number_pad = is_num_but && ed::sharit::android::number_pad_begin(
+                                        C,
+                                        data->region ? data->region : CTX_wm_region(C),
+                                        but,
+                                        text_edit.edit_string,
+                                        text_edit.max_string_size);
+#endif
+  if (!sharit_number_pad && !WM_virtual_keyboard_is_open(win)) {
     ghost_system->popupOnScreenKeyboard(static_cast<GHOST_IWindow *>(win->runtime->ghostwin));
   }
 
@@ -4135,6 +4145,9 @@ static void textedit_end(bContext *C, Button *but, HandleButtonData *data)
   ghost_system->hideOnScreenKeyboard(static_cast<GHOST_IWindow *>(win->runtime->ghostwin));
 
   WM_virtual_keyboard_text_edit_end(win);
+#ifdef WITH_GHOST_ANDROID
+  ed::sharit::android::number_pad_end(but);
+#endif
 
   /* Free text undo history text blocks. */
   textedit_undo_stack_destroy(text_edit.undo_stack_text);

@@ -99,7 +99,24 @@ final class SharitTouchUi {
     };
     this.popover = new SharitPanels(activity, sender, true);
     this.popover.menus = menus;
+    this.prefs = new SharitPanels(activity, sender, false, true);
+    this.prefs.menus = menus;
+    this.welcome = new SharitWelcome(activity, sender);
+    this.files = new SharitFiles(activity, sender);
+    this.shelf = new SharitShelf(activity, sender);
   }
+
+  /** The asset shelf (brushes) at the bottom. */
+  private final SharitShelf shelf;
+
+  /** The file sheet standing in for Blender's File Browser as a selector. */
+  private final SharitFiles files;
+
+  /** The welcome sheet standing in for Blender's splash. */
+  private final SharitWelcome welcome;
+
+  /** Touch's Preferences sheet (`prefs_open`, `prefs_state`, `prf` rows). */
+  private final SharitPanels prefs;
 
   /** From Blender's thread (BlenderActivity.sharitUi). */
   void post(final String message) {
@@ -130,6 +147,12 @@ final class SharitTouchUi {
     else if (message.startsWith("alert\t")) {
       alertShow(message);
     }
+    else if (message.startsWith("numpad\t")) {
+      SharitNumberPad.showForBlender(activity, message, sender);
+    }
+    else if (message.equals("numpad_close")) {
+      SharitNumberPad.closeQuietly();
+    }
     else if (message.startsWith("pie\t")) {
       pie.open(message);
     }
@@ -148,6 +171,36 @@ final class SharitTouchUi {
     }
     else if (message.startsWith("pop\t")) {
       popover.handle(message);
+    }
+    else if (message.startsWith("shelf\t")) {
+      shelf.handle(message);
+    }
+    else if (message.equals("shelf_hide")) {
+      shelf.hide();
+    }
+    else if (message.startsWith("files\t")) {
+      files.open(message);
+    }
+    else if (message.startsWith("files_lib\t")) {
+      files.library(message);
+    }
+    else if (message.equals("files_close")) {
+      files.close();
+    }
+    else if (message.startsWith("welcome\t")) {
+      welcome.open(message);
+    }
+    else if (message.equals("welcome_close")) {
+      welcome.close();
+    }
+    else if (message.startsWith("prefs_open\t")) {
+      prefs.prefsOpen(message);
+    }
+    else if (message.startsWith("prefs_state\t")) {
+      prefs.prefsState(message);
+    }
+    else if (message.startsWith("prf\t")) {
+      prefs.handle(message);
     }
     else if (message.startsWith("status\t")) {
       statusShow(message);
@@ -176,6 +229,9 @@ final class SharitTouchUi {
     }
     else if (message.startsWith("pick\t") && layout.pick(message)) {
       /* The header's picker (the workspace, the scene). */
+    }
+    else if (message.startsWith("pick\t") && prefs.popoverShown()) {
+      prefs.handle(message);
     }
     else if (message.startsWith("pan") || message.startsWith("pick\t")) {
       panels.handle(message);

@@ -43,6 +43,9 @@
 #ifdef WITH_APPLE_CROSSPLATFORM
 #  include "ED_sharit_dialogs.hh" /* SHARiT (Touch): the splash as a native welcome sheet. */
 #endif
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_android.hh" /* -=S=- on Android: the welcome sheet, native. */
+#endif
 
 #include "RNA_access.hh"
 
@@ -642,6 +645,11 @@ static wmOperatorStatus wm_splash_invoke(bContext *C,
    * file templates, recent files, Open, Recover Last Session), each run through Blender's own
    * operators. False in every other interface: the splash below. */
   if (ed::sharit::splash_native(C)) {
+    return OPERATOR_FINISHED;
+  }
+#endif
+#ifdef WITH_GHOST_ANDROID
+  if (ed::sharit::android::splash_native(C)) {
     return OPERATOR_FINISHED;
   }
 #endif

@@ -116,12 +116,19 @@ final class SharitPanels {
 
   /** `popover`: a header popover's card (`pop` rows: Blender's popover kept open, hidden). */
   SharitPanels(Activity activity, SharitTouchUi.Sender sender, boolean popover) {
+    this(activity, sender, popover, false);
+  }
+
+  /** `prefs`: Touch's Preferences sheet (`prf` rows, the sections in a sidebar). */
+  SharitPanels(Activity activity, SharitTouchUi.Sender sender, boolean popover, boolean prefs) {
     this.activity = activity;
     this.sender = sender;
     this.popover = popover;
+    this.prefs = prefs;
   }
 
   private final boolean popover;
+  private final boolean prefs;
   private int popId = 0, popX = 0, popY = 0;
   private boolean popAbove = false;
   private boolean quiet = false;
@@ -464,10 +471,10 @@ final class SharitPanels {
       pickShow(message);
       return;
     }
-    if (!open || !message.startsWith(popover ? "pop\t" : "pan\t")) {
+    if (!open || !message.startsWith(popover ? "pop\t" : (prefs ? "prf\t" : "pan\t"))) {
       return;
     }
-    if (!popover) {
+    if (!popover && !prefs) {
       sheetShow();
     }
     String[] lines = message.split("\n");
@@ -476,7 +483,7 @@ final class SharitPanels {
     String tabs = head.length > 3 ? head[3] : "";
     String tab = head.length > 4 ? head[4] : "";
     String icons = head.length > 5 ? head[5] : "";
-    if (!popover &&
+    if (!popover && !prefs &&
         (!tabs.equals(tabsShown) || !tab.equals(activeTab) || !icons.equals(tabIcons))) {
       tabsShown = tabs;
       activeTab = tab;
@@ -519,7 +526,7 @@ final class SharitPanels {
       }
     }
     if (rows.getChildCount() == 0) {
-      TextView t = label("Blender's own panels for this tab", COLOR_DIM);
+      TextView t = label(prefs ? "" : "Blender's own panels for this tab", COLOR_DIM);
       rows.addView(t);
     }
     scroll.post(() -> scroll.scrollTo(0, scrollY));
@@ -1090,7 +1097,7 @@ final class SharitPanels {
               send("end", Integer.toString(id), "");
             }
             else {
-              typeIn(id, f[3], f[4], true);
+              numberPad(v, id, f[3], f[4]);
             }
             return true;
           case MotionEvent.ACTION_CANCEL:
@@ -1103,6 +1110,15 @@ final class SharitPanels {
         return false;
       }
     };
+  }
+
+  /** A number field's typed entry: the pad beside the field (the iPad's `SKNumberPad`). */
+  private void numberPad(View anchor, final int id, String title, String value) {
+    SharitNumberPad.show(activity, anchor, title, value, text -> {
+      if (text != null) {
+        send("text", Integer.toString(id), text);
+      }
+    });
   }
 
   private void typeIn(final int id, String title, String value, boolean number) {
@@ -1170,6 +1186,234 @@ final class SharitPanels {
     }
     menu.setOnMenuItemClickListener(item -> {
       send("ptr", id, Integer.toString(item.getItemId()));
+      return true;
+    });
+    menu.show();
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Touch's Preferences (the iPad's `sharit_preferences.mm`): a sheet with Blender's sections in
+   * a sidebar and the chosen section's rows beside it, Save while the preferences aren't saved
+   * by themselves, a menu (Auto-Save Preferences, Revert to Saved, Load Factory) and Done. */
+
+  private LinearLayout prefsSidebar;
+  private TextView prefsSave, prefsTitle;
+  private String prefsActive = "";
+  private boolean prefsAutosave = true, prefsDirty = false;
+  private final List<String[]> prefsSections = new ArrayList<>();
+
+  /** `prefs_open\t<active>` and per section `<id>\t<name>\t<icon>\t<group start>`. */
+  void prefsOpen(String message) {
+    String[] lines = message.split("\n");
+    String[] head = lines[0].split("\t", -1);
+    prefsActive = head.length > 1 ? head[1] : "";
+    prefsSections.clear();
+    for (int i = 1; i < lines.length; i++) {
+      String[] f = lines[i].split("\t", -1);
+      if (f.length >= 4) {
+        prefsSections.add(f);
+      }
+    }
+    if (sheetWindow == null) {
+      prefsSheetCreate();
+    }
+    open = true;
+    gen = "";
+    prefsSidebarBuild();
+    prefsShow();
+  }
+
+  /** `prefs_state\t<auto-save>\t<unsaved>`. */
+  void prefsState(String message) {
+    String[] f = message.split("\t", -1);
+    if (f.length < 3) {
+      return;
+    }
+    prefsAutosave = f[1].equals("1");
+    prefsDirty = f[2].equals("1");
+    if (prefsSave != null) {
+      prefsSave.setVisibility(!prefsAutosave && prefsDirty ? View.VISIBLE : View.GONE);
+    }
+  }
+
+  private void prefsSidebarBuild() {
+    prefsSidebar.removeAllViews();
+    for (final String[] f : prefsSections) {
+      if (f[3].equals("1") && prefsSidebar.getChildCount() > 0) {
+        View gap = new View(activity);
+        prefsSidebar.addView(gap, new LinearLayout.LayoutParams(1, dp(14)));
+      }
+      LinearLayout item = new LinearLayout(activity);
+      item.setOrientation(LinearLayout.HORIZONTAL);
+      item.setGravity(Gravity.CENTER_VERTICAL);
+      item.setPadding(dp(10), 0, dp(10), 0);
+      boolean on = f[0].equals(prefsActive);
+      item.setBackground(rounded(on ? COLOR_ON : 0x00000000, 10));
+      Bitmap b = bitmap(f[2]);
+      if (b != null) {
+        ImageView img = new ImageView(activity);
+        img.setImageBitmap(b);
+        img.setColorFilter(COLOR_TEXT, PorterDuff.Mode.SRC_IN);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        ilp.setMargins(0, 0, dp(10), 0);
+        item.addView(img, ilp);
+      }
+      TextView t = new TextView(activity);
+      t.setText(f[1]);
+      t.setTextColor(COLOR_TEXT);
+      t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+      t.setSingleLine(true);
+      t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+      item.addView(t);
+      item.setOnClickListener(v -> {
+        if (f[0].equals(prefsActive)) {
+          return;
+        }
+        prefsActive = f[0];
+        prefsTitle.setText(f[1]);
+        gen = "";
+        rows.removeAllViews();
+        prefsSidebarBuild();
+        sender.send("prefs\tsection\t" + f[0]);
+        scroll.scrollTo(0, 0);
+      });
+      if (on) {
+        prefsTitle.setText(f[1]);
+      }
+      prefsSidebar.addView(item, new LinearLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+    }
+  }
+
+  private TextView prefsBarButton(String text, boolean accent) {
+    TextView b = new TextView(activity);
+    b.setText(text);
+    b.setGravity(Gravity.CENTER);
+    b.setTextColor(accent ? 0xFFFFFFFF : COLOR_TEXT);
+    b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+    b.setPadding(dp(16), 0, dp(16), 0);
+    b.setBackground(rounded(accent ? 0xFF4772B3 : 0xFF3A3A40, 17));
+    return b;
+  }
+
+  private void prefsSheetCreate() {
+    /* A dim backdrop over Blender's window (a sheet is modal), the card in its middle. */
+    android.widget.FrameLayout root = new android.widget.FrameLayout(activity);
+    root.setBackgroundColor(0x66000000);
+    root.setClickable(true);
+
+    sheet = new LinearLayout(activity);
+    sheet.setOrientation(LinearLayout.VERTICAL);
+    sheet.setBackground(rounded(COLOR_SHEET, 18));
+    sheet.setPadding(dp(10), dp(10), dp(10), dp(10));
+    sheet.setClickable(true);
+    sheet.setElevation(dp(16));
+
+    /* The bar: the section's name, Save, the menu, Done. */
+    LinearLayout bar = new LinearLayout(activity);
+    bar.setOrientation(LinearLayout.HORIZONTAL);
+    bar.setGravity(Gravity.CENTER_VERTICAL);
+    bar.setPadding(dp(8), 0, 0, dp(8));
+    TextView title = new TextView(activity);
+    title.setText("Preferences");
+    title.setTextColor(COLOR_TEXT);
+    title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+    title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+    bar.addView(title, new LinearLayout.LayoutParams(dp(220), ViewGroup.LayoutParams.WRAP_CONTENT));
+    prefsTitle = new TextView(activity);
+    prefsTitle.setTextColor(COLOR_DIM);
+    prefsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+    prefsTitle.setSingleLine(true);
+    bar.addView(prefsTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    prefsSave = prefsBarButton("Save Preferences", false);
+    prefsSave.setVisibility(View.GONE);
+    prefsSave.setOnClickListener(v -> sender.send("prefs\tsave"));
+    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+    blp.setMargins(dp(6), 0, 0, 0);
+    bar.addView(prefsSave, blp);
+    final TextView more = prefsBarButton("⋯", false);
+    more.setOnClickListener(v -> prefsMenu(more));
+    LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(44), dp(34));
+    mlp.setMargins(dp(6), 0, 0, 0);
+    bar.addView(more, mlp);
+    TextView done = prefsBarButton("Done", true);
+    done.setOnClickListener(v -> prefsClose());
+    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+    dlp.setMargins(dp(6), 0, 0, 0);
+    bar.addView(done, dlp);
+    sheet.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                                                     ViewGroup.LayoutParams.WRAP_CONTENT));
+
+    LinearLayout body = new LinearLayout(activity);
+    body.setOrientation(LinearLayout.HORIZONTAL);
+    ScrollView side = new ScrollView(activity);
+    side.setVerticalScrollBarEnabled(false);
+    prefsSidebar = new LinearLayout(activity);
+    prefsSidebar.setOrientation(LinearLayout.VERTICAL);
+    prefsSidebar.setPadding(0, 0, dp(8), dp(16));
+    side.addView(prefsSidebar);
+    body.addView(side, new LinearLayout.LayoutParams(dp(220), ViewGroup.LayoutParams.MATCH_PARENT));
+
+    scroll = new ScrollView(activity);
+    rows = new LinearLayout(activity);
+    rows.setOrientation(LinearLayout.VERTICAL);
+    rows.setPadding(dp(4), 0, dp(4), dp(24));
+    scroll.addView(rows);
+    scroll.setBackground(rounded(0x22000000, 12));
+    body.addView(scroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+    sheet.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+    root.addView(sheet, new android.widget.FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    sheetWindow = new PopupWindow(root, ViewGroup.LayoutParams.MATCH_PARENT,
+                                  ViewGroup.LayoutParams.MATCH_PARENT, false);
+    sheetWindow.setTouchable(true);
+  }
+
+  private void prefsShow() {
+    final View anchor = activity.getWindow().getDecorView();
+    if (anchor.getWindowToken() == null) {
+      return;
+    }
+    int sw = anchor.getWidth(), sh = anchor.getHeight();
+    int w = Math.min(dp(860), sw - dp(32));
+    int h = Math.min(dp(900), sh - dp(96));
+    android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(w, h);
+    lp.gravity = Gravity.CENTER;
+    sheet.setLayoutParams(lp);
+    if (!sheetWindow.isShowing()) {
+      sheetWindow.showAtLocation(anchor, Gravity.LEFT | Gravity.TOP, 0, 0);
+    }
+  }
+
+  private void prefsClose() {
+    open = false;
+    if (sheetWindow != null && sheetWindow.isShowing()) {
+      sheetWindow.dismiss();
+    }
+    sender.send("prefs\tclose");
+  }
+
+  private void prefsMenu(View anchor) {
+    android.widget.PopupMenu menu = new android.widget.PopupMenu(activity, anchor);
+    menu.getMenu().add(Menu.NONE, 1, 1, "Auto-Save Preferences").setCheckable(true)
+        .setChecked(prefsAutosave);
+    menu.getMenu().add(Menu.NONE, 2, 2, "Revert to Saved Preferences");
+    menu.getMenu().add(Menu.NONE, 3, 3, "Load Factory Preferences");
+    menu.setOnMenuItemClickListener(item -> {
+      switch (item.getItemId()) {
+        case 1:
+          sender.send("prefs\tautosave\t" + (prefsAutosave ? "0" : "1"));
+          break;
+        case 2:
+          sender.send("prefs\trevert");
+          break;
+        case 3:
+          sender.send("prefs\tfactory");
+          break;
+      }
       return true;
     });
     menu.show();

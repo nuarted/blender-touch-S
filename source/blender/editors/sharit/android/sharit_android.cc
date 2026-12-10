@@ -52,6 +52,7 @@ namespace blender::ed::sharit::android {
 
 /* sharit_android_panels.cc: the Properties tabs as native rows. */
 bool panels_command(bContext *C, const std::string &command);
+bool prefs_command(bContext *C, const std::string &command);
 void panels_tick(bContext *C);
 
 /* -------------------------------------------------------------------- */
@@ -237,6 +238,21 @@ static void run_command(bContext *C, const std::string &command)
   if (editors_command(C, command)) {
     return;
   }
+  if (numpad_command(C, command)) {
+    return;
+  }
+  if (prefs_command(C, command)) {
+    return;
+  }
+  if (welcome_command(C, command)) {
+    return;
+  }
+  if (files_command(C, command)) {
+    return;
+  }
+  if (shelf_command(C, command)) {
+    return;
+  }
   std::istringstream in(command);
   std::string verb;
   in >> verb;
@@ -408,6 +424,7 @@ void tick(bContext *C)
   }
   bar_tick(C);
   panels_tick(C);
+  shelf_tick(C);
 }
 
 }  // namespace blender::ed::sharit::android

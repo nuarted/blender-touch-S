@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <string>
 
 namespace blender {
@@ -18,6 +19,7 @@ struct bContext;
 struct wmEvent;
 namespace ui {
 struct Block;
+struct Button;
 struct PopupBlockHandle;
 }  // namespace ui
 }
@@ -49,5 +51,27 @@ void popups_tick(bContext *C);
 bool popups_command(bContext *C, const std::string &command);
 /** `editors` and `editors_pick <id>` from the right column's Editors list. */
 bool editors_command(bContext *C, const std::string &command);
+
+/** A number field's text edit begins (`textedit_begin`): true when the native number pad
+ * (`sharit_android_numpad.cc`) takes it instead of the platform keyboard. */
+bool number_pad_begin(
+    bContext *C, ARegion *region, ui::Button *but, char *edit_string, size_t maxncpy);
+/** The text edit of `but` ended (`textedit_end`): the pad closes if it is still open. */
+void number_pad_end(const ui::Button *but);
+/** `numpad\t<1|0>[\t<text>]` from the Java pad; false for others. */
+bool numpad_command(bContext *C, const std::string &command);
+
+/** `WM_OT_splash`: true when the native welcome sheet stands in for Blender's splash
+ * (`sharit_android_welcome.cc`). */
+bool splash_native(bContext *C);
+/** `welcome\t...` from the Java welcome sheet; false for others. */
+bool welcome_command(bContext *C, const std::string &command);
+
+/** Each tick: the main 3D view's asset shelf for the native shelf (`sharit_android_shelf.cc`). */
+void shelf_tick(bContext *C);
+/** `shelf\t...` from the Java shelf; false for others. */
+/** `sharit_android_files.cc`: the native file sheet's answers. */
+bool files_command(bContext *C, const std::string &command);
+bool shelf_command(bContext *C, const std::string &command);
 
 }  // namespace blender::ed::sharit::android

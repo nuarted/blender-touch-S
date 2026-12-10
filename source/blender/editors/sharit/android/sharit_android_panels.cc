@@ -51,6 +51,9 @@
 
 #include "MEM_guardedalloc.h"
 
+#include "DNA_userdef_types.h"
+#include <cctype>
+
 #include "BKE_callbacks.hh"
 #include "BKE_icons.hh"
 #include "BKE_collection.hh"
@@ -447,6 +450,20 @@ static std::string icon_png(const std::string &name)
   }
   cache[name] = path;
   return path;
+}
+
+/* For the other parts (`sharit_android_welcome.cc`). */
+std::string icon_png_name(const std::string &name)
+{
+  return icon_png(name);
+}
+std::string icons_dir_path()
+{
+  return icons_dir();
+}
+bool png_save(ImBuf *ibuf, const std::string &path)
+{
+  return save_png(ibuf, path);
 }
 
 /** One of Blender's icons by its number (an Outliner row's) as a PNG; "" for none. */
@@ -1415,7 +1432,9 @@ class Builder {
 /** \name Hosts: the Properties sheet and the 3D view's floating header
  * \{ */
 
-enum Host { HOST_PROPERTIES = 0, HOST_HEADER = 1, HOST_POPOVER = 2, HOST_NUM };
+enum Host { HOST_PROPERTIES = 0, HOST_HEADER = 1, HOST_POPOVER = 2, HOST_PREFS = 3, HOST_NUM };
+/** The Preferences sheet's section set (`prefs_<section>`), shown by #HOST_PREFS. */
+static std::string g_prefs_set;
 /** The native popover's panel set (`popover_overlays`...), shown by #HOST_POPOVER. */
 static std::string g_popover_set;
 /** The rows' `node` root for an operator's dialog (its properties); none for a header popover. */
@@ -1591,6 +1610,9 @@ static Host host_of_gen(const uint64_t gen)
   if (gen != 0 && gen == g_hosts[HOST_POPOVER].gen) {
     return HOST_POPOVER;
   }
+  if (gen != 0 && gen == g_hosts[HOST_PREFS].gen) {
+    return HOST_PREFS;
+  }
   return HOST_PROPERTIES;
 }
 
@@ -1611,6 +1633,9 @@ static void build(bContext *C, Built &out, const Host host)
   }
   else if (host == HOST_POPOVER) {
     set = g_popover_set.empty() ? nullptr : g_popover_set.c_str();
+  }
+  else if (host == HOST_PREFS) {
+    set = g_prefs_set.empty() ? nullptr : g_prefs_set.c_str();
   }
   else {
     set = tab_set(C, g_tab);
@@ -1665,6 +1690,9 @@ static void build(bContext *C, Built &out, const Host host)
   }
   else if (host == HOST_POPOVER) {
     head << "pop\t" << out.gen << '\t' << g_popover_set << '\n';
+  }
+  else if (host == HOST_PREFS) {
+    head << "prf\t" << out.gen << '\t' << g_prefs_set << '\n';
   }
   else {
     /* The tabs' icons, in the tabs' order (the Data tab's is the object's kind of data). */
@@ -1749,10 +1777,17 @@ static void cursor_at(bContext *C, const std::string &xy)
   win->runtime->eventstate->xy[1] = height - y;
 }
 
+void prefs_open(bContext *C);
+
 static void run_operator(bContext *C, Row &row, const std::string &xy = "")
 {
   wmOperatorType *ot = WM_operatortype_find(row.op.c_str(), true);
   if (ot == nullptr) {
+    return;
+  }
+  if (STREQ(ot->idname, "SCREEN_OT_userpref_show") && frame_active()) {
+    /* Touch's Preferences: the native sheet (the iPad's `sharit_preferences.mm`). */
+    prefs_open(C);
     return;
   }
   cursor_at(C, xy);
@@ -2310,6 +2345,190 @@ void popover_host_set(const std::string &set)
   h.gen = 0;
 }
 
+/* -------------------------------------------------------------------- */
+/** \name Preferences (the iPad's `sharit_preferences.mm`)
+ *
+ * A sheet: Blender's sections in a sidebar (the items of `Preferences.active_section`, Blender's
+ * names, icons, order and groups), the chosen section's panels as native rows (the panel
+ * engine's `prefs_<section>` sets), Save while the preferences are not saved by themselves, a
+ * menu with Auto-Save, Revert and Load Factory Preferences, and Done.
+ *
+ * - Blender -> Java: `prefs_open\t<active>` and a line a section
+ *   (`<identifier>\t<name>\t<icon png>\t<group start 0|1>`); `prefs_state\t<auto-save>\t<unsaved>`;
+ *   the rows as `prf\t<gen>\t<set>` (as a popover's).
+ * - Java -> Blender: `prefs\tsection\t<identifier>`, `prefs\tclose`, `prefs\tsave`,
+ *   `prefs\tautosave\t<0|1>`, `prefs\trevert`, `prefs\tfactory`.
+ * \{ */
+
+static std::string g_prefs_state_sent;
+
+static bool prefs_section_native(const std::string &id)
+{
+  static const char *native[] = {"INTERFACE", "VIEWPORT", "EDITING", "ANIMATION", "INPUT",
+                                 "SYSTEM", "SAVE_LOAD", "FILE_PATHS", "THEMES", "LIGHTS",
+                                 "DONATE", "NAVIGATION", "ASSETS", "ADDONS", "EXTENSIONS"};
+  for (const char *n : native) {
+    if (id == n) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static std::string prefs_section_set_name(const std::string &id)
+{
+  std::string set = "prefs_";
+  for (const char c : id) {
+    set += char(tolower(c));
+  }
+  return set;
+}
+
+static void prefs_section_show(bContext *C, const std::string &id)
+{
+  PointerRNA prefs = RNA_pointer_create_discrete(nullptr, RNA_Preferences, &U);
+  PropertyRNA *prop = RNA_struct_find_property(&prefs, "active_section");
+  int value = 0;
+  if (prop && RNA_property_enum_value(C, &prefs, prop, id.c_str(), &value)) {
+    RNA_property_enum_set(&prefs, prop, value);
+    RNA_property_update(C, &prefs, prop);
+  }
+  g_prefs_set = prefs_section_native(id) ? prefs_section_set_name(id) : std::string();
+  HostState &h = g_hosts[HOST_PREFS];
+  h.shown = true;
+  h.sent.clear();
+  h.gen = 0;
+}
+
+void prefs_open(bContext *C)
+{
+  PointerRNA prefs = RNA_pointer_create_discrete(nullptr, RNA_Preferences, &U);
+  PropertyRNA *prop = RNA_struct_find_property(&prefs, "active_section");
+  if (prop == nullptr) {
+    return;
+  }
+  const EnumPropertyItem *items = nullptr;
+  int total = 0;
+  bool free = false;
+  RNA_property_enum_items(C, &prefs, prop, &items, &total, &free);
+  const int current = RNA_property_enum_get(&prefs, prop);
+  std::string active, first, lines;
+  bool gap = false;
+  for (int i = 0; i < total; i++) {
+    const EnumPropertyItem &item = items[i];
+    if (item.identifier == nullptr || item.identifier[0] == '\0') {
+      gap = true; /* (A separator.) */
+      continue;
+    }
+    if (STREQ(item.identifier, "EXPERIMENTAL") && !(U.flag & USER_DEVELOPER_UI)) {
+      continue;
+    }
+    /* (As the iPad's: the Keymap goes with the keyboard work; Touch leaves it out.) */
+    if (STREQ(item.identifier, "KEYMAP")) {
+      continue;
+    }
+    const std::string id = item.identifier;
+    if (!prefs_section_native(id)) {
+      continue;
+    }
+    if (first.empty()) {
+      first = id;
+    }
+    if (item.value == current) {
+      active = id;
+    }
+    lines += "\n" + id + "\t" + clean(item.name ? item.name : item.identifier) + "\t" +
+             (item.icon ? icon_png_id(item.icon) : std::string()) + "\t" +
+             ((gap && !lines.empty()) ? "1" : "0");
+    gap = false;
+  }
+  if (free) {
+    MEM_delete(const_cast<EnumPropertyItem *>(items));
+  }
+  if (active.empty()) {
+    active = first;
+  }
+  g_prefs_state_sent.clear();
+  const std::string msg = "prefs_open\t" + active + lines;
+  GHOST_android_sharit_ui(msg.c_str());
+  prefs_section_show(C, active);
+}
+
+static void prefs_state_tick()
+{
+  if (!g_hosts[HOST_PREFS].shown) {
+    return;
+  }
+  const bool autosave = (U.pref_flag & USER_PREF_FLAG_SAVE) != 0;
+  const bool dirty = U.runtime.is_dirty != 0;
+  const std::string msg = std::string("prefs_state\t") + (autosave ? "1" : "0") + "\t" +
+                          (dirty ? "1" : "0");
+  if (msg != g_prefs_state_sent) {
+    g_prefs_state_sent = msg;
+    GHOST_android_sharit_ui(msg.c_str());
+  }
+}
+
+static void prefs_operator(const char *idname, const bool invoke)
+{
+  door::run(door::Where::window(), [idname, invoke](bContext *C) {
+    if (wmOperatorType *ot = WM_operatortype_find(idname, true)) {
+      door::operator_call(C, ot, invoke);
+    }
+  });
+}
+
+bool prefs_command(bContext *C, const std::string &command)
+{
+  if (command.rfind("prefs\t", 0) != 0) {
+    return false;
+  }
+  const size_t tab = command.find('\t', 6);
+  const std::string verb = command.substr(6, tab == std::string::npos ? std::string::npos :
+                                                                        tab - 6);
+  const std::string arg = tab == std::string::npos ? std::string() : command.substr(tab + 1);
+  if (verb == "open") {
+    prefs_open(C);
+  }
+  else if (verb == "section") {
+    door::run(door::Where::window(), [arg](bContext *C) { prefs_section_show(C, arg); });
+  }
+  else if (verb == "close") {
+    HostState &h = g_hosts[HOST_PREFS];
+    h.shown = false;
+    h.sent.clear();
+    h.gen = 0;
+    g_prefs_set.clear();
+    /* Unsaved preferences are saved on closing while auto-save is on, as Blender's window. */
+    if ((U.pref_flag & USER_PREF_FLAG_SAVE) && U.runtime.is_dirty) {
+      prefs_operator("WM_OT_save_userpref", false);
+    }
+  }
+  else if (verb == "save") {
+    prefs_operator("WM_OT_save_userpref", false);
+  }
+  else if (verb == "autosave") {
+    const bool on = arg == "1";
+    door::run(door::Where::window(), [on](bContext *C) {
+      Binding b;
+      b.ptr = RNA_pointer_create_discrete(nullptr, RNA_Preferences, &U);
+      b.prop = RNA_struct_find_property(&b.ptr, "use_preferences_save");
+      if (b.valid()) {
+        set_bool(C, b, -1, on);
+      }
+    });
+  }
+  else if (verb == "revert") {
+    prefs_operator("WM_OT_read_userpref", true);
+  }
+  else if (verb == "factory") {
+    prefs_operator("WM_OT_read_factory_userpref", true);
+  }
+  return true;
+}
+
+/** \} */
+
 /* The dock's Properties part, in window pixels from the top left, for the native sheet to sit
  * over (`dock\t<x>\t<y>\t<w>\t<h>`, all 0 when the part is closed). */
 static void dock_tick(bContext *C)
@@ -2396,6 +2615,7 @@ void panels_tick(bContext *C)
       }
     });
   }
+  prefs_state_tick();
   tools_tick(C);
   dock_tick(C);
   redo_tick(C);
