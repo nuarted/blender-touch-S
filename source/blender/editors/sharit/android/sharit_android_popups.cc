@@ -51,6 +51,8 @@
 
 #include "../../interface/interface_intern.hh"
 
+#include "sharit_layout_reader.hh"
+#include "sharit_panel_desc.hh"
 #include "sharit_door.hh"
 #include "sharit_internal.hh"
 #include "sharit_panel_desc.hh"
@@ -826,6 +828,30 @@ bool popup_block_native_impl(bContext *C, ui::PopupBlockHandle *handle, ui::Bloc
   if (block->flag & ui::BLOCK_POPOVER) {
     const PanelType *pt = ui::popover_panel_type_get(handle);
     const char *set = pt ? popover_native_set(pt->idname) : nullptr;
+    /* -=S=- 1.04 (12-08): a popover without a description, read by the layout reader when
+     * it reads it whole (Selectability & Visibility, add-ons' popovers): the iPad's
+     * `popup_set_from_block`. */
+    static std::string read_set;
+    if (set == nullptr && pt != nullptr) {
+      const ed::sharit::ReadPanel read = ed::sharit::layout_reader_read_block(
+          *block, std::string("SHARIT_PT_popover_") + pt->idname, "", false);
+      if (read.whole && !read.section_json.empty()) {
+        const std::string section = "{\"hide_header\": true, " + read.section_json.substr(1);
+        const std::string json = "{\"root\": \"scene\", \"needs\": \"\", \"sections\": [" +
+                                 section + "]}";
+        read_set = "sharit_popover_" + std::to_string(std::hash<std::string>{}(json));
+        panel_set_register(read_set, json);
+        set = read_set.c_str();
+        trace("popup: %s read by the layout reader", pt->idname);
+      }
+      else {
+        std::string why;
+        for (const std::string &u : read.unread) {
+          why += u + "; ";
+        }
+        trace("popup: %s not read whole: %s", pt->idname, why.c_str());
+      }
+    }
     wmWindow *win = CTX_wm_window(C);
     if (set == nullptr || win == nullptr) {
       return false;
