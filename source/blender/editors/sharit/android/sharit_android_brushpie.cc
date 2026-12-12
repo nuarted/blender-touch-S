@@ -115,17 +115,21 @@ static std::string current_entry(bContext *C, Object *ob)
 void brushpie_tick(bContext *C)
 {
   static std::string told;
-  Object *ob = CTX_data_active_object(C);
-  const char *context = pie_context(ob);
-  std::string now = std::string("brushpie\t") + context;
-  if (context[0]) {
-    now += "\t" + current_entry(C, ob);
-    const ToolSettings *ts = CTX_data_tool_settings(C);
-    const short mode = ts ? ts->selectmode : SCE_SELECT_VERTEX;
-    now += std::string("\t") + (mode == SCE_SELECT_EDGE ? "EDGE" :
-                                mode == SCE_SELECT_FACE ? "FACE" :
-                                                          "VERT");
-  }
+  std::string now;
+  /* (Read in the main window's 3D View: the tick's own context has no window.) */
+  in_view3d(C, [&]() {
+    Object *ob = CTX_data_active_object(C);
+    const char *context = pie_context(ob);
+    now = std::string("brushpie\t") + context;
+    if (context[0]) {
+      now += "\t" + current_entry(C, ob);
+      const ToolSettings *ts = CTX_data_tool_settings(C);
+      const short mode = ts ? ts->selectmode : SCE_SELECT_VERTEX;
+      now += std::string("\t") + ((mode & SCE_SELECT_VERTEX) ? "VERT" :
+                                   (mode & SCE_SELECT_EDGE)   ? "EDGE" :
+                                                                "FACE");
+    }
+  });
   if (now != told) {
     told = now;
     GHOST_android_sharit_ui(now.c_str());

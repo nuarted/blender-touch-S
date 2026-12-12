@@ -17,7 +17,6 @@
  * Java -> Blender: `axis key <0..4>` (X, Y, Z, Snap held, Snap let go), `axis frame`.
  */
 
-#include <android/log.h>
 #include <cstdio>
 #include <sstream>
 #include <string>
@@ -136,8 +135,6 @@ static bool axis_key(const int what)
     event.customdata_free = false;
     event.prev_xy[0] = event.xy[0];
     event.prev_xy[1] = event.xy[1];
-    __android_log_print(ANDROID_LOG_INFO, "SharitAxis", "key %d -> type %d val %d mod %d", what,
-                        int(kmi->type), int(kmi->val), modifier);
     WM_event_add(win, &event);
     if (kmi->val == KM_PRESS && what < 3) {
       event.val = KM_RELEASE;
@@ -262,7 +259,6 @@ bool axis_command(bContext * /*C*/, const std::string &command)
   if (verb != "axis") {
     return false;
   }
-  __android_log_print(ANDROID_LOG_INFO, "SharitAxis", "%s", command.c_str());
   if (what == "key") {
     int n = -1;
     in >> n;
