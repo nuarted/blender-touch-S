@@ -605,4 +605,15 @@ void dock_editor_ensure(bContext *C, const int spacetype)
                        {"value", spacetype == SPACE_OUTLINER ? "'OUTLINER'" : "'PROPERTIES'"}});
 }
 
+/** The drawer opened on a screen with no editor for it (a startup file with the 3D View alone):
+ * the Timeline made along the main editor's foot first, as the Editors menu's pick makes one. */
+void drawer_ensure(bContext *C)
+{
+  const View mv = main_view(C);
+  if (mv.screen == nullptr || frame_drawer_area(mv.screen, nullptr) != nullptr) {
+    return;
+  }
+  drawer_editor_set(C, mv, "TIMELINE");
+}
+
 }  // namespace blender::ed::sharit::android

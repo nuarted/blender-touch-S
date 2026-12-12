@@ -332,7 +332,13 @@ static void run_command(bContext *C, const std::string &command)
     std::string part;
     in >> part;
     if (verb == "drawer") {
-      frame_drawer_set(!frame_drawer_open());
+      if (frame_drawer_open()) {
+        frame_drawer_set(false);
+      }
+      else {
+        drawer_ensure(C); /* (Opens the drawer on the editor it makes.) */
+        frame_drawer_set(true);
+      }
     }
     else {
       const int spacetype = part == "properties" ? SPACE_PROPERTIES : SPACE_OUTLINER;

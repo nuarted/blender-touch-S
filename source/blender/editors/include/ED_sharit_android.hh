@@ -98,6 +98,8 @@ bool axis_command(bContext *C, const std::string &command);
 void brushpie_tick(bContext *C);
 /** The dock's Outliner or Properties editor made when the screen has none. */
 void dock_editor_ensure(bContext *C, int spacetype);
+/** The drawer's Timeline made when the screen has no editor for the drawer. */
+void drawer_ensure(bContext *C);
 bool brushpie_command(bContext *C, const std::string &command);
 /** `sharit_android_files.cc`: the native file sheet's answers. */
 bool files_command(bContext *C, const std::string &command);
