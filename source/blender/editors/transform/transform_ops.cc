@@ -47,7 +47,7 @@
 #include "transform_convert.hh"
 #include "transform_orientations.hh"
 #include "transform_snap.hh"
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 #  include "transform_mode.hh"
 #endif
 
@@ -368,7 +368,7 @@ static void transformops_loopsel_hack(bContext *C, wmOperator *op)
 #  error "loopslide hack removed!"
 #endif /* USE_LOOPSLIDE_HACK */
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /* (-=S=- editors, 12-10, the user) The axis puck's Frame, pressed mid-transform: the transform
  * held (#ios_transform_frame_hold) while the view frames, then re-based on the view framed and the
  * finger where it is (#ios_transform_frame_release); it stays as it was until the finger moves. */
@@ -410,7 +410,7 @@ static void transformops_exit(bContext *C, wmOperator *op)
 #endif
 
   TransInfo *t = static_cast<TransInfo *>(op->customdata);
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   if (t == g_ios_held) {
     g_ios_held = nullptr;
     g_ios_held_phase = 0;
@@ -464,7 +464,7 @@ static wmOperatorStatus transform_modal(bContext *C, wmOperator *op, const wmEve
   TransInfo *t = static_cast<TransInfo *>(op->customdata);
   const eTfmMode mode_prev = t->mode;
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   if (ios_transform_held_drops(t, event)) {
     return OPERATOR_RUNNING_MODAL;
   }
@@ -558,7 +558,7 @@ static wmOperatorStatus transform_modal(bContext *C, wmOperator *op, const wmEve
   return exit_code;
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 bool ios_transform_state(const wmOperator *op, IOSTransformState *r_state)
 {
   if (op && op->type && (op->type->flag & OPTYPE_MACRO) && op->opm) {

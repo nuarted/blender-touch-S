@@ -44,7 +44,7 @@
 
 /* Own includes. */
 #include "wm_gizmo_intern.hh"
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 #  include "WM_ios_input_table.hh"
 #endif
 #include "wm_gizmo_wmapi.hh"
@@ -777,7 +777,7 @@ static wmGizmo *gizmo_find_intersected_3d(bContext *C,
         int(3.0f * UI_SCALE_FAC),
         /* Use a larger value as a fallback so wire gizmos aren't difficult to click on. */
         int(10.0f * UI_SCALE_FAC),
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
         /* -=S=- (editors, 12-09; decision 44, T2): a finger's reach, last, while one finger works
          * (0 otherwise: skipped). A handle within 22 points of the finger is taken, as the native
          * canvases' finger reach takes theirs. */
@@ -810,7 +810,7 @@ static wmGizmo *gizmo_find_intersected_3d(bContext *C,
   return result;
 }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /**
  * -=S=- (editors, 12-09): the shown handle of the 3D View's navigation gizmo whose touch area
  * holds \a mval (region pixels): its own circle (`gizmo_button2d_test_select`: the centre
@@ -939,7 +939,7 @@ wmGizmo *wm_gizmomap_highlight_find(wmGizmoMap *gzmap,
     }
   }
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
   /* -=S=- (editors, 12-09): a finger's touch area for the navigation gizmo's handles, at least
    * 44 points across (a button is 28): the nearest handle whose area holds the point, taken
    * where its own test takes it (its centre). */

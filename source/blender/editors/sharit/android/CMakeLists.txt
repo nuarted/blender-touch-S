@@ -62,6 +62,7 @@ set(SRC
   sharit_android_channels.cc
   sharit_android_nodes.cc
   sharit_android_gamepad.cc
+  sharit_android_axis.cc
 
   ../../include/ED_sharit_android.hh
   ../../include/ED_sharit_running_tool.hh

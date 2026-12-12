@@ -233,7 +233,7 @@ bool snap_sequencer_calc_drag_drop(Scene *scene,
 
 void snap_sequencer_draw_drag_drop(Scene *scene, ARegion *region, const float2 snap_point);
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /** -=S=- (editors, 12-10): a running transform as Touch's axis puck shows it (the on-screen
  * stick turns into X, Y, Z and Snap while a transform runs, `SKPuckControls`). Read only. */
 struct IOSTransformState {

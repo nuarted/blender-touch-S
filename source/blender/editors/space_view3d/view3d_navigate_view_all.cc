@@ -573,7 +573,7 @@ void VIEW3D_OT_view_selected(wmOperatorType *ot)
 
 /** \} */
 
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /* -------------------------------------------------------------------- */
 /** \name Frame Selected with room around it (-=S=-, iOS)
  *

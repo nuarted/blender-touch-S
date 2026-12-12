@@ -14,6 +14,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
+#include <string>
 #include <thread>
 
 #include <fmt/format.h>
@@ -56,6 +58,7 @@
 
 #include "BKE_autoexec.hh"
 #include "BKE_blender_version.h"
+#include "BKE_appdir.hh"
 #include "BKE_context.hh"
 #include "BKE_global.hh"
 #include "BKE_icons.hh"
@@ -2787,6 +2790,44 @@ static bool wm_ghost_ios_cursor(GHOST_IWindow *ghost_window, int32_t *r_x, int32
   *r_x = xy[0];
   *r_y = xy[1];
   return true;
+}
+#endif
+
+#ifdef WITH_GHOST_ANDROID
+/* -=S=- 1.04 (interface, 12-10) Startup Interface, as `wm_ios_native_ui.cc`:
+ * `startup_interface.txt` in the config directory; none, or anything but Desktop: Touch. */
+static std::string wm_android_startup_interface_path()
+{
+  const std::optional<std::string> dir = BKE_appdir_folder_id_create(BLENDER_USER_CONFIG,
+                                                                     nullptr);
+  return dir ? *dir + "/startup_interface.txt" : std::string();
+}
+
+int WM_ios_startup_interface_get()
+{
+  const std::string path = wm_android_startup_interface_path();
+  FILE *f = path.empty() ? nullptr : BLI_fopen(path.c_str(), "r");
+  int style = USER_INTERFACE_STYLE_TOUCH;
+  if (f) {
+    int read = 0;
+    if (fscanf(f, "%d", &read) == 1 && read == USER_INTERFACE_STYLE_CLASSIC) {
+      style = USER_INTERFACE_STYLE_CLASSIC;
+    }
+    fclose(f);
+  }
+  return style;
+}
+
+void WM_ios_startup_interface_set(const int style)
+{
+  const std::string path = wm_android_startup_interface_path();
+  if (FILE *f = path.empty() ? nullptr : BLI_fopen(path.c_str(), "w")) {
+    fprintf(f,
+            "%d\n",
+            int(style == USER_INTERFACE_STYLE_CLASSIC ? USER_INTERFACE_STYLE_CLASSIC :
+                                                        USER_INTERFACE_STYLE_TOUCH));
+    fclose(f);
+  }
 }
 #endif
 

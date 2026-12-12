@@ -824,6 +824,22 @@ final class SharitLayout {
   /* ------------------------------------------------------------------ */
   /* The top row. */
 
+  private TextView workButton;
+  private boolean workPencil = false;
+
+  private void workButtonShow() {
+    if (workButton != null) {
+      workButton.setText(workPencil ? "✎" : "☝");
+      workButton.setContentDescription(workPencil ? "Pencil mode" : "Touch mode");
+    }
+  }
+
+  /** `workwith\t<0|1>`: Blender's Work with (1: Pencil mode). */
+  void workWith(String message) {
+    workPencil = message.endsWith("1");
+    workButtonShow();
+  }
+
   private void buildTop() {
     /* Left: the file group and ≡ Menus. */
     LinearLayout l = row(false);
@@ -858,6 +874,21 @@ final class SharitLayout {
         menus.list(v, "Game Controllers", entries, i -> {});
       });
       add(r, pad, TOP_ICON_W, TOP_ITEM);
+    }
+    {
+      /* -=S=- 1.04: Touch mode (a finger works: selects, moves, models) or Pencil mode (the
+       * stylus works, fingers navigate). A tap switches. */
+      workButton = new TextView(activity);
+      workButton.setGravity(Gravity.CENTER);
+      workButton.setTextColor(COLOR_TEXT);
+      workButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+      workButtonShow();
+      workButton.setOnClickListener(v -> {
+        workPencil = !workPencil;
+        workButtonShow();
+        sender.send(workPencil ? "workwith pencil" : "workwith fingers");
+      });
+      add(r, workButton, TOP_ICON_W, TOP_ITEM);
     }
     for (final String[] f : sections.get(S_TOP_RIGHT)) {
       View c;

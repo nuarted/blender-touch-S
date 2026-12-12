@@ -91,6 +91,9 @@ bool nodes_command(bContext *C, const std::string &command);
 /** Gamepad navigation of the largest 3D Viewport (`sharit_android_gamepad.cc`). */
 void gamepad_tick(bContext *C);
 bool gamepad_command(bContext *C, const std::string &command);
+/** The axis puck while a transform runs (`sharit_android_axis.cc`, -=S=- beta 1.04). */
+void axis_tick(bContext *C);
+bool axis_command(bContext *C, const std::string &command);
 /** `sharit_android_files.cc`: the native file sheet's answers. */
 bool files_command(bContext *C, const std::string &command);
 bool shelf_command(bContext *C, const std::string &command);

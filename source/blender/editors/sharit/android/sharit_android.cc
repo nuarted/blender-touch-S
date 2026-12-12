@@ -273,6 +273,9 @@ static void run_command(bContext *C, const std::string &command)
   if (gamepad_command(C, command)) {
     return;
   }
+  if (axis_command(C, command)) {
+    return;
+  }
   if (nodes_command(C, command)) {
     return;
   }
@@ -467,6 +470,7 @@ void tick(bContext *C)
   channels_tick(C);
   nodes_tick(C);
   gamepad_tick(C);
+  axis_tick(C);
 }
 
 }  // namespace blender::ed::sharit::android

@@ -305,6 +305,12 @@ final class SharitTouchUi {
     else if (message.startsWith("pan") || message.startsWith("pick\t")) {
       panels.handle(message);
     }
+    else if (message.startsWith("workwith\t")) {
+      layout.workWith(message);
+    }
+    else if (message.startsWith("axis\t")) {
+      axisShow(message);
+    }
     else if (message.startsWith("mods ")) {
       puckState(message);
       panels.showHandle();
@@ -944,6 +950,181 @@ final class SharitTouchUi {
     }
     /* The folded dot shows that a key is on. */
     puckDot.setBackground(rounded(any ? COLOR_ON : COLOR_BAR, 22));
+  }
+
+
+  /* ------------------------------------------------------------------ */
+  /* The axis puck (-=S=- beta 1.04, the iPad's `SKPuckControls` while a transform runs): while a
+   * Move, Rotate or Scale runs, a second puck shows beside the puck: up Z, right Y, down X (each
+   * its letter in the theme's axis color), left Frame (the selection framed with room round it,
+   * the transform going on), the middle Confirm with the locked orientation's name. A finger down
+   * on an axis is that axis key's press: the same axis again goes to the next orientation, then
+   * off, as Blender's own X, Y and Z keys. Drag its middle to move it. */
+
+  private PopupWindow axisWindow;
+  private FrameLayout axisPuck;
+  private final TextView[] axisKeys = new TextView[3]; /* X, Y, Z. */
+  private TextView axisFrame, axisMiddle;
+  private final int[] axisColors = {0xFFFF3352, 0xFF8BDC00, 0xFF2890FF};
+  private int axisX = -1, axisY = -1;
+  private boolean axisNoZ = false;
+
+  private int axisSize() {
+    return dp(3 * 52 + 8);
+  }
+
+  private View.OnTouchListener axisKeyTouch(final String command) {
+    return (v, e) -> {
+      if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+        v.setAlpha(0.6f);
+        sender.send(command);
+      }
+      else if (e.getActionMasked() == MotionEvent.ACTION_UP ||
+               e.getActionMasked() == MotionEvent.ACTION_CANCEL)
+      {
+        v.setAlpha(1.0f);
+      }
+      return true;
+    };
+  }
+
+  /** The middle: a tap confirms, a drag moves the axis puck. */
+  private View.OnTouchListener axisMiddleTouch() {
+    return new View.OnTouchListener() {
+      float downX, downY;
+      int startX, startY;
+      boolean moved;
+      @Override
+      public boolean onTouch(View v, MotionEvent e) {
+        switch (e.getActionMasked()) {
+          case MotionEvent.ACTION_DOWN:
+            downX = e.getRawX();
+            downY = e.getRawY();
+            startX = axisX;
+            startY = axisY;
+            moved = false;
+            return true;
+          case MotionEvent.ACTION_MOVE: {
+            final float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
+            if (!moved && Math.hypot(dx, dy) < dp(8)) {
+              return true;
+            }
+            moved = true;
+            axisX = startX + Math.round(dx);
+            axisY = startY + Math.round(dy);
+            axisWindow.update(axisX, axisY, -1, -1);
+            return true;
+          }
+          case MotionEvent.ACTION_UP:
+            if (!moved) {
+              sender.send("axis confirm");
+            }
+            return true;
+        }
+        return true;
+      }
+    };
+  }
+
+  private void axisCreate() {
+    axisPuck = new FrameLayout(activity);
+    axisPuck.setBackground(rounded(COLOR_BAR, 40));
+    axisPuck.setElevation(dp(6));
+    final String[] names = {"X", "Y", "Z"};
+    final int[][] cells = {{1, 2}, {2, 1}, {1, 0}}; /* Down X, right Y, up Z. */
+    for (int i = 0; i < 3; i++) {
+      axisKeys[i] = puckKey(names[i]);
+      axisKeys[i].setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+      axisKeys[i].setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+      place(axisKeys[i], cells[i][0], cells[i][1]);
+      axisKeys[i].setOnTouchListener(axisKeyTouch("axis key " + i));
+      axisPuck.addView(axisKeys[i]);
+    }
+    axisFrame = puckKey("Frame");
+    axisFrame.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+    place(axisFrame, 0, 1);
+    axisFrame.setOnTouchListener(axisKeyTouch("axis frame"));
+    axisPuck.addView(axisFrame);
+    axisMiddle = puckKey("✓");
+    axisMiddle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+    axisMiddle.setBackground(rounded(COLOR_CONFIRM, 24));
+    place(axisMiddle, 1, 1);
+    axisMiddle.setOnTouchListener(axisMiddleTouch());
+    axisPuck.addView(axisMiddle);
+    axisWindow = new PopupWindow(axisPuck, axisSize(), axisSize(), false);
+    axisWindow.setTouchable(true);
+    axisWindow.setOutsideTouchable(false);
+    axisWindow.setClippingEnabled(true);
+  }
+
+  private static int axisParse(String hex, int fallback) {
+    try {
+      return 0xFF000000 | Integer.parseInt(hex, 16);
+    }
+    catch (NumberFormatException e) {
+      return fallback;
+    }
+  }
+
+  /** `axis\t<running>\t<axis>\t<orientation>\t<is_2d>\t<rgb>\t<rgb>\t<rgb>` */
+  private void axisShow(String message) {
+    final String[] f = message.split("\t", -1);
+    final boolean running = f.length >= 2 && f[1].equals("1");
+    if (!running) {
+      if (axisWindow != null && axisWindow.isShowing()) {
+        axisWindow.dismiss();
+      }
+      return;
+    }
+    int axis = -1;
+    String orientation = "";
+    if (f.length >= 5) {
+      try {
+        axis = Integer.parseInt(f[2]);
+      }
+      catch (NumberFormatException e) {
+        axis = -1;
+      }
+      orientation = f[3];
+      axisNoZ = f[4].equals("1");
+    }
+    for (int i = 0; i < 3 && 5 + i < f.length; i++) {
+      axisColors[i] = axisParse(f[5 + i], axisColors[i]);
+    }
+    if (axisPuck == null) {
+      axisCreate();
+    }
+    for (int i = 0; i < 3; i++) {
+      final boolean lit = i == axis;
+      axisKeys[i].setBackground(rounded(lit ? axisColors[i] : COLOR_BUTTON, 24));
+      axisKeys[i].setTextColor(lit ? 0xFF101010 : axisColors[i]);
+      axisKeys[i].setEnabled(!(i == 2 && axisNoZ));
+      axisKeys[i].setAlpha(i == 2 && axisNoZ ? 0.35f : 1.0f);
+    }
+    axisMiddle.setText(axis >= 0 && !orientation.isEmpty() ?
+                           "✓\n" + (orientation.length() > 7 ? orientation.substring(0, 7) :
+                                                               orientation) :
+                           "✓");
+    if (axisWindow.isShowing()) {
+      return;
+    }
+    final View anchor = activity.getWindow().getDecorView();
+    if (anchor.getWindowToken() == null || anchor.getWidth() == 0) {
+      return;
+    }
+    if (axisX < 0) {
+      /* Beside the puck, above it where there is room (else below), on the screen. */
+      final int px = puckX >= 0 ? puckX : dp(84);
+      final int py = puckY >= 0 ? puckY : anchor.getHeight() - dp(44 + 150);
+      axisX = px;
+      axisY = py - axisSize() - dp(8);
+      if (axisY < dp(60)) {
+        axisY = py + (puckOpen ? dp(3 * 52 + 8) : dp(44)) + dp(8);
+      }
+      axisX = Math.max(0, Math.min(axisX, anchor.getWidth() - axisSize()));
+      axisY = Math.max(0, Math.min(axisY, anchor.getHeight() - axisSize()));
+    }
+    axisWindow.showAtLocation(anchor, Gravity.NO_GRAVITY, axisX, axisY);
   }
 
   /* ------------------------------------------------------------------ */

@@ -2813,6 +2813,10 @@ XrActionMapBinding *WM_xr_actionmap_binding_find(XrActionMapItem *ami, const cha
 #ifdef WITH_GHOST_ANDROID
 /** -=S=- Touch on Android: called every main loop turn when set (`ED_spacetypes_init`). */
 extern void (*WM_android_sharit_tick_fn)(bContext *C);
+/** -=S=- 1.04 Preferences > Interface > Startup Interface (`wm_window.cc`): kept in the
+ * config directory. Android starts in Touch; the choice is kept for when Desktop starts. */
+int WM_ios_startup_interface_get();
+void WM_ios_startup_interface_set(int style);
 #endif
 
 }  // namespace blender
