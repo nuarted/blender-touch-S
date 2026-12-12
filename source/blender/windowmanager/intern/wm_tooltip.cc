@@ -20,6 +20,10 @@
 #include "WM_api.hh"
 #include "WM_types.hh"
 
+#ifdef WITH_GHOST_ANDROID
+#  include "ED_sharit_frame.hh"
+#endif
+
 namespace blender {
 
 static double g_tooltip_time_closed;
@@ -47,6 +51,13 @@ void WM_tooltip_timer_init_ex(
     bContext *C, wmWindow *win, ScrArea *area, ARegion *region, wmTooltipInitFn init, double delay)
 {
   WM_tooltip_timer_clear(C, win);
+#ifdef WITH_GHOST_ANDROID
+  /* -=S=- Touch on Android: no tooltips of Blender's (fingers can't hover): a button's, a
+   * gizmo's (the navigation buttons: "Toggle the camera view" after a tap). */
+  if (blender::ed::sharit::frame_active()) {
+    return;
+  }
+#endif
 
   bScreen *screen = WM_window_get_active_screen(win);
   wmWindowManager *wm = CTX_wm_manager(C);
