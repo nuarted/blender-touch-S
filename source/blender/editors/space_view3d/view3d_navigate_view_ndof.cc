@@ -69,7 +69,9 @@ static bool ndof_has_translate_pan(const wmNDOFMotionData &ndof,
 
 static bool ndof_has_rotate(const wmNDOFMotionData &ndof, const RegionView3D *rv3d)
 {
-  return !is_zero_v3(ndof.rvec) && ((RV3D_LOCK_FLAGS(rv3d) & RV3D_LOCK_ROTATION) == 0);
+  /* -=S=- (12-09): nor where the view's rotation is the gizmo's alone. */
+  return !is_zero_v3(ndof.rvec) &&
+         ((RV3D_LOCK_FLAGS(rv3d) & (RV3D_LOCK_ROTATION | RV3D_LOCK_ROTATION_GIZMO_ONLY)) == 0);
 }
 
 /**

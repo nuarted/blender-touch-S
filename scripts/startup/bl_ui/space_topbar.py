@@ -231,7 +231,7 @@ class TOPBAR_PT_tool_fallback(Panel):
             ToolSelectPanelHelper.draw_active_tool_fallback(context, layout, tool)
 
 
-# SHARiT on iOS, Classic interface: the orange S mark is the app menu, a large button that holds
+# SHARiT on iOS, Classic interface: the S mark is the app menu, a large button that holds
 # File, Edit, Render, Window and Help (the top bar keeps the room for workspaces).
 
 
@@ -257,7 +257,7 @@ class TOPBAR_MT_editor_menus(Menu):
             row = layout.row()
             row.scale_x = 1.6
             row.scale_y = 1.35
-            # The orange S is drawn by the button itself (interface_widgets.cc), from vectors.
+            # The S is drawn by the button itself (interface_widgets.cc), from vectors.
             row.menu("TOPBAR_MT_blender", text="", icon='BLENDER')
             if _sharit_classic_desktop_ios(context):
                 # -=S=- (the user, 12-06): Touch's Menus button beside the S, with the same menus

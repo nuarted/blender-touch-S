@@ -1,6 +1,5 @@
-// Renders -=S=-'s 1000x500 splash: the S mark alone, centred on black, in the app icon's orange
-// gradient (#EE6E0E at the bottom to #FFC15A at the top, as release/ios/SHARiT.icon/icon.json
-// fills it). The mark's shape is the icon's own (release/ios/SHARiT.icon/Assets/S.svg, 1024x1024,
+// Renders -=S=-'s 1000x500 splash: the S mark alone, centred on black, in the mark's solid
+// yellow (#FFB02B, as release/ios/SHARiT.icon/icon.json fills it; the interface's yellow). The mark's shape is the icon's own (release/ios/SHARiT.icon/Assets/S.svg, 1024x1024,
 // used as a mask). Run from the repository root:
 //   swift release/ios/tools/make_splash.swift release/ios/SHARiT.icon/Assets/S.svg release/datafiles/splash.png
 import AppKit
@@ -38,14 +37,8 @@ greyCtx.clip(to: CGRect(x: 0, y: 0, width: box, height: box), mask: maskImage)
 greyCtx.setFillColor(gray: 1, alpha: 1)
 greyCtx.fill(CGRect(x: 0, y: 0, width: box, height: box))
 ctx.clip(to: rect, mask: greyCtx.makeImage()!)
-let gradient = CGGradient(
-    colorsSpace: cs,
-    colors: [CGColor(colorSpace: cs, components: [0.93333, 0.43137, 0.05490, 1])!,
-             CGColor(colorSpace: cs, components: [1.00000, 0.75686, 0.35294, 1])!] as CFArray,
-    locations: [0, 1])!
-/* CoreGraphics' y goes up: the bottom of the box first. */
-ctx.drawLinearGradient(gradient, start: CGPoint(x: rect.midX, y: rect.minY),
-                       end: CGPoint(x: rect.midX, y: rect.maxY), options: [])
+ctx.setFillColor(CGColor(colorSpace: cs, components: [1.0, 0xB0 / 255.0, 0x2B / 255.0, 1])!)
+ctx.fill(rect)
 ctx.restoreGState()
 
 let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)

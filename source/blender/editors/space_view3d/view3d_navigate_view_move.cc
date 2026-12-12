@@ -108,8 +108,11 @@ static wmOperatorStatus viewmove_invoke_impl(bContext *C,
 static wmOperatorStatus viewmove_invoke(bContext *C, wmOperator *op, const wmEvent *event)
 {
 #ifdef WITH_APPLE_CROSSPLATFORM
-  /* Only handle inverted events for 3D view interaction on iOS */
-  if (!(event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS)) {
+  /* Only handle inverted events for 3D view interaction on iOS
+   * -=S=- (12-09): and the navigation gizmo's hand button (see #viewrotate_invoke). */
+  if (!(event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS) &&
+      !ED_view3d_navigate_gizmo_is_modal(CTX_wm_region(C)))
+  {
     return OPERATOR_FINISHED;
   }
 #endif

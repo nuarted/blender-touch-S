@@ -71,11 +71,19 @@ struct Row {
   /** Two fingers' rows only: what runs modally (#eWM_IOSRunning); -1: the row holds whatever
    * runs. */
   int running = -1;
+  /** A finger's hold where a click paints only: an Apple Pencil is in use (#PENCIL_SEEN); -1: the
+   * row holds either way. */
+  int pencil = -1;
+  /** A finger's rows only (-=S=- decision 44): the way to work in force is Fingers (#FINGERS),
+   * where one finger is Blender's left button on content; -1: the row holds either way. */
+  int fingers = -1;
 };
 
 const int PIE_ANY = -1;
 const int PIE_ON = 1;
 const int SETTING_IGNORE = 1;
+const int PENCIL_SEEN = 1;
+const int FINGERS = 1;
 
 const eWM_IOSRegionKind K_ANY = WM_IOS_REGION_ANY;
 const eWM_IOSInputState S_ANY = WM_IOS_INPUT_STATE_ANY;
@@ -135,9 +143,25 @@ const Row table[] = {
 
     /* ---- A finger touching down: the cursor goes there (what is under it lights up). ---- */
     {"finger_down", GHOST_kIOSPointerFinger, GHOST_kIOSGestureTouchDown, K_ANY, S_ANY, STYLE_BLENDER, GHOST_kIOSInputCursorMove},
+    /* -=S=- (editors, 12-09) A 3D View's navigation gizmo (WM_IOS_REGION_VIEW3D_NAVIGATE: a
+     * handle's touch area, 44 points across, #WM_ios_navigate_gizmo_near): in both modes and both
+     * interfaces a finger does what a click does. The touch-down's cursor move above lights the
+     * handle (Blender's highlight pick, with the same touch area), and the press takes it: a tap
+     * presses a button (`view3d.view_camera`, `view3d.toggle_persp`, ...) or an axis
+     * (`view3d.view_axis`), a drag is the handle's drag (`view3d.zoom`, `view3d.move`,
+     * `view3d.rotate` on the ball). A hold is nothing (no menu over the gizmo; the long press does
+     * not start, so the finger's lift is the tap's click, as a mouse's long click is). */
+    {"finger_tap_view3d_navigate", GHOST_kIOSPointerFinger, GHOST_kIOSGestureTap, WM_IOS_REGION_VIEW3D_NAVIGATE, S_ANY, STYLE_BLENDER, GHOST_kIOSInputLeftClick},
+    {"finger_drag_view3d_navigate", GHOST_kIOSPointerFinger, GHOST_kIOSGestureDrag, WM_IOS_REGION_VIEW3D_NAVIGATE, S_ANY, STYLE_BLENDER, GHOST_kIOSInputLeftDrag},
+    {"finger_hold_view3d_navigate", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, WM_IOS_REGION_VIEW3D_NAVIGATE, S_ANY, STYLE_BLENDER, GHOST_kIOSInputNone},
     {"finger_down_sharit", GHOST_kIOSPointerFinger, GHOST_kIOSGestureTouchDown, K_ANY, S_ANY, STYLE_SHARIT, GHOST_kIOSInputNone},
 
     /* ---- A finger tap. ---- */
+    /* -=S=- (12-09, decision 44) Working with fingers, where a click paints or sculpts: the tap
+     * is Blender's click there, a dab (`sculpt.brush_stroke`, `paint.image_paint`,
+     * `paint.vertex_paint`, `paint.weight_paint`, `grease_pencil.brush_stroke` on LEFTMOUSE
+     * PRESS). */
+    {"finger_tap_view3d_paint_fingers", GHOST_kIOSPointerFinger, GHOST_kIOSGestureTap, WM_IOS_REGION_VIEW3D_PAINT, S_ANY, STYLE_BLENDER, GHOST_kIOSInputLeftClick, PIE_ANY, -1, -1, -1, FINGERS},
     /* Where a click paints or sculpts, and in an Image editor outside UV editing, a tap only
      * moves the cursor. */
     {"finger_tap_view3d_paint", GHOST_kIOSPointerFinger, GHOST_kIOSGestureTap, WM_IOS_REGION_VIEW3D_PAINT, S_ANY, STYLE_ANY, GHOST_kIOSInputCursorMove},
@@ -176,11 +200,39 @@ const Row table[] = {
     /* ---- A finger held still. ---- */
     /* LEFTMOUSE press at once, its release on lift, then (never moved) a RIGHTMOUSE click:
      * the context menu (`screen.region_context_menu`, the editor's own). */
+    /* -=S=- (12-08): where a click paints or sculpts, in Pencil mode (12-09, decision 44: the
+     * person's choice, Preferences > Input > Work with; no longer a Pencil seen): no press, the
+     * context menu alone. A held finger is then a resting hand: its press drew a dot, and the
+     * Pencil drew on from it. Otherwise (the Desktop interface in Touch mode) the hold presses as
+     * everywhere (the row below). */
+    /* -=S=- (12-09, decision 44) Working with fingers, where a click paints: the hold is the
+     * context menu alone (RIGHTMOUSE, `sculpt.context_menu` and the like), with no press: a
+     * stroke is the drag, at once. */
+    {"finger_hold_view3d_paint_fingers", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, WM_IOS_REGION_VIEW3D_PAINT, S_ANY, STYLE_BLENDER, GHOST_kIOSInputRightClick, PIE_ANY, -1, -1, -1, FINGERS},
+    {"finger_hold_view3d_paint_pencil", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, WM_IOS_REGION_VIEW3D_PAINT, S_ANY, STYLE_BLENDER, GHOST_kIOSInputRightClick, PIE_ANY, -1, -1, PENCIL_SEEN},
+    /* -=S=- (12-09, decision 44) Working with fingers, where a click selects (Object, Edit and
+     * Pose Mode; Particle Edit): the hold is the context menu alone (RIGHTMOUSE,
+     * `VIEW3D_MT_object_context_menu` and the like), with no press: a drag is the left drag at
+     * once, so nothing needs the hold's press. */
+    {"finger_hold_view3d_object_fingers", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, WM_IOS_REGION_VIEW3D_OBJECT, S_ANY, STYLE_BLENDER, GHOST_kIOSInputRightClick, PIE_ANY, -1, -1, -1, FINGERS},
+    {"finger_hold_view3d_select_fingers", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, WM_IOS_REGION_VIEW3D_SELECT, S_ANY, STYLE_BLENDER, GHOST_kIOSInputRightClick, PIE_ANY, -1, -1, -1, FINGERS},
     {"finger_hold", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, K_ANY, S_ANY, STYLE_BLENDER, GHOST_kIOSInputLeftHoldThenRightClick},
     {"finger_hold_view3d_sharit", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, WM_IOS_REGION_VIEW3D_OBJECT, S_ANY, STYLE_SHARIT, GHOST_kIOSInputRightClick},
     {"finger_hold_image_uv_sharit", GHOST_kIOSPointerFinger, GHOST_kIOSGestureHold, WM_IOS_REGION_IMAGE_UV, S_ANY, STYLE_SHARIT, GHOST_kIOSInputRightClick},
 
     /* ---- A one-finger drag. ---- */
+    /* -=S=- (12-09, decision 44) Working with fingers, where a click paints: the drag is
+     * Blender's left drag, a stroke (LEFTMOUSE PRESS and the moves: `sculpt.brush_stroke`,
+     * `paint.weight_paint`, `grease_pencil.brush_stroke`), as a mouse's: no pressure. Two fingers
+     * pan and zoom as ever; the puck's stick turns the view. */
+    {"finger_drag_view3d_paint_fingers", GHOST_kIOSPointerFinger, GHOST_kIOSGestureDrag, WM_IOS_REGION_VIEW3D_PAINT, S_ANY, STYLE_BLENDER, GHOST_kIOSInputLeftDrag, PIE_ANY, -1, -1, -1, FINGERS},
+    /* -=S=- (12-09, decision 44) Working with fingers, where a click selects: the drag is
+     * Blender's left drag from where the finger landed, as a mouse's: the active tool's drag
+     * (`view3d.select_box`, `view3d.select_lasso`, `transform.translate` on the tool's
+     * tool_maybe_tweak_event, `km_3d_view_tool_*`), or a handle's (`transform.from_gizmo` and the
+     * gizmos' own), which a finger takes from 22 points away (`WM_ios_gizmo_finger_reach_px`). */
+    {"finger_drag_view3d_object_fingers", GHOST_kIOSPointerFinger, GHOST_kIOSGestureDrag, WM_IOS_REGION_VIEW3D_OBJECT, S_ANY, STYLE_BLENDER, GHOST_kIOSInputLeftDrag, PIE_ANY, -1, -1, -1, FINGERS},
+    {"finger_drag_view3d_select_fingers", GHOST_kIOSPointerFinger, GHOST_kIOSGestureDrag, WM_IOS_REGION_VIEW3D_SELECT, S_ANY, STYLE_BLENDER, GHOST_kIOSInputLeftDrag, PIE_ANY, -1, -1, -1, FINGERS},
     /* TRACKPADPAN from one finger, kept at the drag's start: `view3d.rotate` (it orbits). */
     {"finger_drag_view3d_object", GHOST_kIOSPointerFinger, GHOST_kIOSGestureDrag, WM_IOS_REGION_VIEW3D_OBJECT, S_ANY, STYLE_ANY, GHOST_kIOSInputPanOneFinger},
     {"finger_drag_view3d_select", GHOST_kIOSPointerFinger, GHOST_kIOSGestureDrag, WM_IOS_REGION_VIEW3D_SELECT, S_ANY, STYLE_ANY, GHOST_kIOSInputPanOneFinger},
@@ -248,8 +300,14 @@ int WM_ios_input_action(const int pointer,
                         const bool native_style,
                         const bool pie_on,
                         const bool setting_ignore,
-                        const int running)
+                        const int running,
+                        const bool pencil_seen,
+                        const bool fingers,
+                        bool *r_fingers_row)
 {
+  if (r_fingers_row) {
+    *r_fingers_row = false;
+  }
   const Style style = native_style ? STYLE_SHARIT : STYLE_BLENDER;
   for (const Row &row : table) {
     if (row.gesture != gesture) {
@@ -275,6 +333,15 @@ int WM_ios_input_action(const int pointer,
     }
     if (row.running != -1 && row.running != running) {
       continue;
+    }
+    if (row.pencil != -1 && (row.pencil == PENCIL_SEEN) != pencil_seen) {
+      continue;
+    }
+    if (row.fingers != -1 && (row.fingers == FINGERS) != fingers) {
+      continue;
+    }
+    if (r_fingers_row) {
+      *r_fingers_row = row.fingers == FINGERS;
     }
     return row.action;
   }
@@ -335,7 +402,7 @@ void WM_ios_input_send_key(wmWindow *win,
   WM_event_add(win, &event);
 }
 
-const char *WM_ios_gizmo_group_at(bContext *C, const int mval[2])
+const char *WM_ios_gizmo_group_at(bContext *C, const int mval[2], int *r_part)
 {
   wmWindow *win = CTX_wm_window(C);
   ARegion *region = CTX_wm_region(C);
@@ -355,6 +422,9 @@ const char *WM_ios_gizmo_group_at(bContext *C, const int mval[2])
   event.xy[1] = region->winrct.ymin + mval[1];
   int part = 0;
   const wmGizmo *gz = wm_gizmomap_highlight_find(gzmap, C, &event, &part);
+  if (r_part) {
+    *r_part = gz ? part : -1;
+  }
   return (gz && gz->parent_gzgroup && gz->parent_gzgroup->type) ?
              gz->parent_gzgroup->type->idname :
              nullptr;

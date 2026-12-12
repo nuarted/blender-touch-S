@@ -26,8 +26,11 @@ static const CGFloat k_margin = 8.0;
   SKSegmentedControl *_tabs;
   NSString *_tabs_key;       /* What the tabs were built from. */
   CGFloat _tabs_text_width;  /* Their width with icons and names. */
-  UIStackView *_lead;        /* The name or the tabs. */
+  UIStackView *_lead;        /* The name or the tabs, and a line of state. */
+  UILabel *_detail;
   SKButton *_button;
+  SKButton *_sidebar;
+  NSLayoutConstraint *_sidebar_w, *_sidebar_gap; /* 0 while it is hidden. */
   UIScrollView *_scroll;
 }
 
@@ -48,6 +51,7 @@ static const CGFloat k_margin = 8.0;
 
   /* The editor's name: a label in the bar's glass, not a control. */
   _name = [SKButton buttonWithTitle:@"" icon:nil style:SKButtonStyleGlass];
+  _name.sectionShaped = YES; /* -=S=- (12-09) A group's corners, not a capsule. */
   _name.userInteractionEnabled = NO;
   _name.accessibilityTraits = UIAccessibilityTraitHeader;
   _name.accessibilityIdentifier = [identifier stringByAppendingString:@".name"];
@@ -68,7 +72,18 @@ static const CGFloat k_margin = 8.0;
   _tabs.hidden = YES;
   [_tabs setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
   [_tabs addTarget:self action:@selector(sh_tabPicked) forControlEvents:UIControlEventValueChanged];
-  _lead = [[UIStackView alloc] initWithArrangedSubviews:@[ _name, _tabs ]];
+  /* (editors, 12-07) A line of state (#setDetail:). */
+  _detail = [[UILabel alloc] init];
+  _detail.textColor = UIColor.secondaryLabelColor;
+  _detail.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+  _detail.adjustsFontForContentSizeCategory = YES;
+  _detail.lineBreakMode = NSLineBreakByTruncatingMiddle; /* (A path, as the Finder shows one.) */
+  _detail.accessibilityIdentifier = [identifier stringByAppendingString:@".detail"];
+  _detail.hidden = YES;
+  [_detail setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                           forAxis:UILayoutConstraintAxisHorizontal];
+  _lead = [[UIStackView alloc] initWithArrangedSubviews:@[ _name, _tabs, _detail ]];
+  _lead.spacing = k_margin;
   _lead.axis = UILayoutConstraintAxisHorizontal;
   _lead.alignment = UIStackViewAlignmentCenter;
   _lead.translatesAutoresizingMaskIntoConstraints = NO;
@@ -76,6 +91,7 @@ static const CGFloat k_margin = 8.0;
 
   NSString *label = exits ? @"Exit Full Screen" : @"Fill Screen";
   _button = [SKButton buttonWithTitle:nil icon:nil style:SKButtonStyleGlass];
+  _button.sectionShaped = YES; /* -=S=- (12-09) */
   _button.symbol = exits ? @"arrow.down.right.and.arrow.up.left" :
                            @"arrow.up.left.and.arrow.down.right";
   _button.accessibilityLabel = label;
@@ -88,7 +104,32 @@ static const CGFloat k_margin = 8.0;
       forControlEvents:UIControlEventPrimaryActionTriggered];
   [self addSubview:_button];
 
+  /* (editors, 12-07) The editor's sidebar as native panels (#sidebarShown). */
+  _sidebar = [SKButton buttonWithTitle:nil icon:nil style:SKButtonStyleGlass];
+  _sidebar.sectionShaped = YES; /* -=S=- (12-09) */
+  _sidebar.symbol = @"sidebar.right";
+  _sidebar.accessibilityLabel = @"Sidebar";
+  _sidebar.tooltip = @"Sidebar";
+  _sidebar.accessibilityIdentifier = [identifier stringByAppendingString:@".sidebar"];
+  _sidebar.translatesAutoresizingMaskIntoConstraints = NO;
+  _sidebar.hidden = YES;
+  __weak SHPaneBar *weak_self = self;
+  [_sidebar addAction:[UIAction actionWithHandler:^(UIAction *) {
+              SHPaneBar *bar = weak_self;
+              if (bar && bar.sidebarAction) {
+                bar.sidebarAction(bar->_sidebar);
+              }
+            }]
+      forControlEvents:UIControlEventPrimaryActionTriggered];
+  [self addSubview:_sidebar];
+
+  _sidebar_w = [_sidebar.widthAnchor constraintEqualToConstant:0.0];
+  _sidebar_gap = [_sidebar.trailingAnchor constraintEqualToAnchor:_button.leadingAnchor constant:0.0];
   [NSLayoutConstraint activateConstraints:@[
+    _sidebar_gap,
+    [_sidebar.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+    [_sidebar.heightAnchor constraintEqualToConstant:k_button],
+    _sidebar_w,
     [_lead.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:k_margin],
     [_lead.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
     [_name.heightAnchor constraintEqualToConstant:k_button],
@@ -97,7 +138,7 @@ static const CGFloat k_margin = 8.0;
     [_button.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
     [_button.heightAnchor constraintEqualToConstant:k_button],
     [_button.widthAnchor constraintEqualToConstant:k_button],
-    [_lead.trailingAnchor constraintLessThanOrEqualToAnchor:_button.leadingAnchor constant:-k_margin],
+    [_lead.trailingAnchor constraintLessThanOrEqualToAnchor:_sidebar.leadingAnchor constant:-k_margin],
   ]];
 
   if (leading != nil || trailing != nil) {
@@ -128,7 +169,7 @@ static const CGFloat k_margin = 8.0;
     UILayoutGuide *frame_guide = _scroll.frameLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
       [_scroll.leadingAnchor constraintEqualToAnchor:_lead.trailingAnchor constant:k_margin],
-      [_scroll.trailingAnchor constraintEqualToAnchor:_button.leadingAnchor constant:-k_margin],
+      [_scroll.trailingAnchor constraintEqualToAnchor:_sidebar.leadingAnchor constant:-k_margin],
       [_scroll.topAnchor constraintEqualToAnchor:self.topAnchor],
       [_scroll.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
       [row.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
@@ -155,6 +196,27 @@ static const CGFloat k_margin = 8.0;
   }
   if (icon != _name.icon && ![icon isEqualToString:_name.icon]) {
     _name.icon = icon;
+  }
+}
+
+- (void)setDetail:(NSString *)detail
+{
+  if (_detail.hidden != (detail == nil)) {
+    _detail.hidden = detail == nil;
+  }
+  if (detail != nil && ![_detail.text isEqualToString:detail]) {
+    _detail.text = detail;
+  }
+}
+
+- (void)setSidebarShown:(BOOL)sidebarShown
+{
+  _sidebarShown = sidebarShown;
+  if (_sidebar.hidden == sidebarShown) {
+    _sidebar.hidden = !sidebarShown;
+    _sidebar_w.constant = sidebarShown ? k_button : 0.0;
+    _sidebar_gap.constant = sidebarShown ? -k_margin : 0.0;
+    [self setNeedsLayout];
   }
 }
 

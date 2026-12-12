@@ -1282,7 +1282,7 @@ typedef NS_ENUM(NSInteger, SKCurveDragKind) {
     for (NSInteger i = 1; i < poly_count; i++) {
       total += pt_len(pt_sub(poly[i], poly[i - 1]));
     }
-    CGContextSetFillColorWithColor(ctx, [SKTheme.accent colorWithAlphaComponent:0.9].CGColor);
+    CGContextSetFillColorWithColor(ctx, [SKTheme.highlight colorWithAlphaComponent:0.9].CGColor);
     const CGFloat r = 2.5 * u;
     NSInteger seg = 0;
     CGFloat walked = 0.0;

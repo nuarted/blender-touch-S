@@ -658,8 +658,8 @@ void folder_eye(bContext *C, Collection *collection)
     _badge = [[UILabel alloc] initWithFrame:CGRectZero];
     _badge.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
     _badge.textAlignment = NSTextAlignmentCenter;
-    _badge.textColor = UIColor.whiteColor;
-    _badge.backgroundColor = SKTheme.accent;
+    _badge.textColor = SKTheme.accentContent;
+    _badge.backgroundColor = SKTheme.accentFill;
     _badge.layer.cornerRadius = 9.0;
     _badge.layer.masksToBounds = YES;
     _badge.hidden = YES;

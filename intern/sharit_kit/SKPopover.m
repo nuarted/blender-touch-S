@@ -379,6 +379,10 @@ static CGRect place(CGRect usable, CGRect anchor, CGSize preferred, SKPopoverOpt
 
 - (void)sk_placeCurrentAnimated:(BOOL)animated
 {
+  /* (Kept over the root view's later views while a popover shows: see #overlay_parent.) */
+  if (_current && self.superview && self.superview.subviews.lastObject != self) {
+    [self.superview bringSubviewToFront:self];
+  }
   SKPopoverPresentation *p = _current;
   if (p == nil || p.dismissing) {
     return;
@@ -400,20 +404,35 @@ static CGRect place(CGRect usable, CGRect anchor, CGSize preferred, SKPopoverOpt
 
 @end
 
+/* -=S=- (interface, 12-10) The overlay lives in the window's root view controller's view, never
+ * straight on the window: UIKit shows a menu (a pull-down's, `UIButton.menu`) from the view
+ * controller its control is in, and a view outside every view controller has none, so the menu
+ * was asked for and ended within milliseconds, never shown. Every pull-down in a popover, a
+ * sheet or the redo panel opened nothing on the iPad (testers, 12-10: Grease Pencil's Stroke
+ * Placement, Vector Math's Operation). A plain system button with a menu shows it in a root view
+ * controller's view and ends it at once in a bare view on the same window (the bench, 12-10). */
+static UIView *overlay_parent(UIWindow *window)
+{
+  UIView *root = window.rootViewController.view;
+  return (root != nil && root.window == window) ? root : window;
+}
+
 UIView *SKOverlayViewForWindow(UIWindow *window)
 {
   static char key;
   SKOverlayHostView *host = objc_getAssociatedObject(window, &key);
+  UIView *parent = overlay_parent(window);
   if (host == nil) {
-    host = [[SKOverlayHostView alloc] initWithFrame:window.bounds];
+    host = [[SKOverlayHostView alloc] initWithFrame:parent.bounds];
     objc_setAssociatedObject(window, &key, host, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
-  if (host.superview != window) {
-    host.frame = window.bounds;
-    [window addSubview:host];
+  if (host.superview != parent) {
+    host.frame = parent.bounds;
+    [parent addSubview:host];
   }
-  else if (window.subviews.lastObject != host) {
-    [window bringSubviewToFront:host];
+  else if (parent.subviews.lastObject != host) {
+    /* Over what the root view gained since (an editor's views). */
+    [parent bringSubviewToFront:host];
   }
   return host;
 }

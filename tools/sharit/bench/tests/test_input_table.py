@@ -323,6 +323,23 @@ def test_row_finger_hold(b):
     assert [v for v in b.views() if v.cls in b.POPUP_CLASSES], "no context menu opened"
 
 
+def test_row_finger_hold_view3d_paint_pencil(b):
+    """Where a click paints, once an Apple Pencil has touched in this run of the app a finger
+    held still is a resting hand: no left press (it would paint), only the right press on lift
+    (the context menu). The whole of it, with a stroke judged by what it leaves, is in
+    `test_gpencil_strokes.py`."""
+    _sculpt(b)
+    p = _free_point(b)
+    b.pencil_tap(p)
+    time.sleep(2.0)  # (For 1.5 s after the Pencil lifts a resting hand is not even the menu.)
+    _record(b)
+    _clear(b)
+    b.long_press(p, ms=900)
+    kinds = _kinds(_events(b, settle=0.8))
+    assert "RIGHTMOUSE/PRESS" in kinds, kinds
+    assert not [k for k in kinds if k.startswith("LEFTMOUSE")], kinds
+
+
 # ---------------------------------------------------------------------------- one-finger drags
 
 def _drag_orbits(b):
@@ -761,6 +778,159 @@ def test_row_tool_point_two_finger_tap(b):
 
 
 # ---------------------------------------------------------------------------- every row
+
+# ---------------------------------------------------------------------------- working with fingers
+#
+# (-=S=- decision 44) Preferences > Input > Work with: Fingers, in the Touch interface. Where a
+# click paints, one finger is Blender's left button; what its stroke then does in each mode, read
+# from Blender's keymap, is in `test_work_with.py`.
+
+def _fingers_sculpt(b):
+    b.work_with("FINGERS")
+    _sculpt(b)
+
+
+def test_row_finger_tap_view3d_paint_fingers(b):
+    """Working with fingers, where a click sculpts a finger tap is Blender's left press there (a
+    dab), as a mouse's."""
+    _fingers_sculpt(b)
+    _record(b)
+    p = _free_point(b)
+    b.tap(p)
+    events = _events(b)
+    presses = [e for e in events if e[0] == "LEFTMOUSE" and e[1] == "PRESS"]
+    assert presses, _kinds(events)
+    assert _near(b, presses[0], p), (presses[0], _px(b, p))
+    assert not presses[0][4], "a finger's press came as a tablet's"
+
+
+def test_row_finger_hold_view3d_paint_fingers(b):
+    """Working with fingers, where a click sculpts a finger held still is the context menu alone:
+    the right press, and no left press (a stroke is the drag, at once)."""
+    _fingers_sculpt(b)
+    _record(b)
+    b.long_press(_free_point(b), ms=900)
+    kinds = _kinds(_events(b, settle=0.8))
+    assert "RIGHTMOUSE/PRESS" in kinds, kinds
+    assert not [k for k in kinds if k.startswith("LEFTMOUSE")], kinds
+
+
+def test_row_finger_drag_view3d_paint_fingers(b):
+    """Working with fingers, where a click sculpts a finger drag is Blender's left drag from where
+    the finger landed (a stroke), and the view does not turn."""
+    _fingers_sculpt(b)
+    before = _rotation(b)
+    _record(b)
+    p = _free_point(b)
+    b.drag(p, (p[0] + 120.0, p[1] + 40.0))
+    events = _events(b)
+    kinds = _kinds(events)
+    assert "LEFTMOUSE/PRESS" in kinds and "TRACKPADPAN" not in _types(events), kinds
+    press = [e for e in events if e[0] == "LEFTMOUSE" and e[1] == "PRESS"][0]
+    assert _near(b, press, p, DRAG_SLACK), (press, _px(b, p))
+    assert not press[4], "a finger's press came as a tablet's"
+    after = _rotation(b)
+    assert max(abs(a - c) for a, c in zip(after, before)) < 1e-4, "the view turned"
+
+
+def _left_drag_from(b, p):
+    """A finger drag from \a p is Blender's left drag from where it landed, and the view does not
+    turn. (The tool's modal operator takes the release: it is not seen here.)"""
+    before = _rotation(b)
+    _record(b)
+    b.drag(p, (p[0] + 120.0, p[1] + 40.0))
+    events = _events(b)
+    kinds = _kinds(events)
+    assert "LEFTMOUSE/PRESS" in kinds, kinds
+    assert "TRACKPADPAN" not in _types(events), kinds
+    press = [e for e in events if e[0] == "LEFTMOUSE" and e[1] == "PRESS"][0]
+    assert _near(b, press, p, DRAG_SLACK), (press, _px(b, p))
+    assert not press[4], "a finger's press came as a tablet's"
+    after = _rotation(b)
+    assert max(abs(a - c) for a, c in zip(after, before)) < 1e-4, "the view turned"
+
+
+def _context_menu_alone(b):
+    _record(b)
+    b.long_press(_free_point(b), ms=900)
+    kinds = _kinds(_events(b, settle=0.8))
+    assert "RIGHTMOUSE/PRESS" in kinds, kinds
+    assert not [k for k in kinds if k.startswith("LEFTMOUSE")], kinds
+
+
+def test_row_finger_drag_view3d_object_fingers(b):
+    """Working with fingers, in Object Mode a finger drag is Blender's left drag (the active
+    tool's: what it runs is in `test_work_with_objects.py`)."""
+    b.work_with("FINGERS")
+    _left_drag_from(b, _free_point(b))
+
+
+def test_row_finger_drag_view3d_select_fingers(b):
+    """Working with fingers, in Particle Edit a finger drag is Blender's left drag (the brush's)."""
+    b.work_with("FINGERS")
+    _particle_edit(b)
+    _left_drag_from(b, _free_point(b))
+
+
+def test_row_finger_hold_view3d_object_fingers(b):
+    """Working with fingers, in Object Mode a finger held still is the context menu alone (no left
+    press: the drag is the left drag at once), and the menu opens."""
+    b.work_with("FINGERS")
+    _context_menu_alone(b)
+    assert [v for v in b.views() if v.cls in b.POPUP_CLASSES], "no context menu opened"
+
+
+def test_row_finger_hold_view3d_select_fingers(b):
+    """Working with fingers, in Particle Edit a finger held still is the right press alone."""
+    b.work_with("FINGERS")
+    _particle_edit(b)
+    _context_menu_alone(b)
+
+
+# ---------------------------------------------------------------------------- the navigation gizmo
+#
+# (-=S=- editors, 12-09) Within a handle's touch area (44 points across) a finger does what a click
+# does, in both modes: `test_gizmo_finger.py` presses each button.
+
+def _beside_a_navigate_button(b):
+    import test_gizmo_finger as gizmo
+    return gizmo._beside(gizmo._handles(b)["VIEW3D_OT_view_persportho"])
+
+
+def test_row_finger_tap_view3d_navigate(b):
+    for how in ("PENCIL", "FINGERS"):
+        b.work_with(how)
+        p = _beside_a_navigate_button(b)
+        _record(b)
+        b.tap(p)
+        events = _events(b)
+        presses = [e for e in events if e[0] == "LEFTMOUSE" and e[1] == "PRESS"]
+        assert presses and _near(b, presses[0], p), (how, _kinds(events))
+        b.tap(p)  # (Back.)
+        time.sleep(0.5)
+
+
+def test_row_finger_drag_view3d_navigate(b):
+    for how in ("PENCIL", "FINGERS"):
+        b.work_with(how)
+        p = _beside_a_navigate_button(b)
+        _record(b)
+        b.drag(p, (p[0], p[1] + 60.0))
+        events = _events(b)
+        kinds = _kinds(events)
+        assert "LEFTMOUSE/PRESS" in kinds and "TRACKPADPAN" not in _types(events), (how, kinds)
+
+
+def test_row_finger_hold_view3d_navigate(b):
+    for how in ("PENCIL", "FINGERS"):
+        b.work_with(how)
+        _record(b)
+        b.long_press(_beside_a_navigate_button(b), ms=900)
+        kinds = _kinds(_events(b, settle=0.8))
+        # Nothing of its own: no right press (the lift is the tap's one left click).
+        assert not [k for k in kinds if k.startswith("RIGHTMOUSE")], (how, kinds)
+        assert kinds.count("LEFTMOUSE/PRESS") <= 1, (how, kinds)
+
 
 def test_every_row_of_the_table_has_a_test(b):
     here = os.path.dirname(os.path.abspath(__file__))

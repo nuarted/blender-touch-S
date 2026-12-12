@@ -107,8 +107,8 @@ static double angle_distance(double a, double b)
 {
   UITraitCollection *traits = self.traitCollection;
   const CGFloat icon = [SKTheme iconSizeForTraits:traits];
-  _glass.tint = _pointed ? SKTheme.accent : nil;
-  UIColor *color = _pointed ? UIColor.whiteColor :
+  _glass.tint = _pointed ? SKTheme.accentFill : nil;
+  UIColor *color = _pointed ? SKTheme.accentContent :
                    (_item.checked ? SKTheme.accent : SKTheme.labelPrimary);
   _label.font = [SKTheme bodyFontForTraits:traits];
   _label.textColor = color;

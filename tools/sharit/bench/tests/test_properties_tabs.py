@@ -26,15 +26,15 @@ HOST = "SHPanelHost"
 
 
 def _open_properties(b):
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
-    b.wait_for(cls="SKTabButton")
+    b.wait_until(lambda: b.dock_tabs(), what="the dock's tabs")
     time.sleep(0.6)
 
 
 def _tabs(b):
     """The rail's tab names, top to bottom."""
-    tabs = sorted(b.find(cls="SKTabButton"), key=lambda v: v.frame[1])
+    tabs = sorted(b.dock_tabs(), key=lambda v: v.frame[1])
     return [v.text for v in tabs if v.text]
 
 
@@ -102,7 +102,7 @@ def test_the_recorder_sees_a_view_that_moves(b):
     """The recorder itself: the dock's opening is seen as frames (else a pass below means
     nothing)."""
     b.reset()
-    if b.find(cls="SKTabButton"):
+    if b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
         time.sleep(0.8)
     b.record_start([RAIL, HOST], ms=1500)

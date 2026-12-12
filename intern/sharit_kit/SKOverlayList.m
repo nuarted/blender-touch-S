@@ -26,9 +26,10 @@ static const CGFloat k_autoscroll_zone = 32.0;
 /** How long a hover rests on a row before its submenu opens (the system's menus wait about a
  * third of a second), so that crossing rows does not flash menus. */
 static const NSTimeInterval k_hover_dwell = 0.3;
-/** The arrow of a row that opens a submenu: in the leading column, pointing left (the user,
- * 12-01; Apple's menus keep it trailing). The one place to change its side. */
-static const BOOL k_submenu_arrow_leading = YES;
+/* -=S=- (12-09, the user: "move the arrows to the side that the menu is going to pop out of"):
+ * the arrow of a row that opens a submenu points to the side its submenu opens on
+ * (#SKOverlayListView submenuLeading): trailing, pointing right, as Apple's menus, unless the
+ * submenu opened on the left (no room on the right), then leading, pointing left. */
 /** The lit row (hovered, or its submenu open). Its label and icon: in the accent
  * (#SKTheme menuHighlightContent), or NO: in the primary label colour (white on the dark
  * interface). The arrow is in the accent either way. */
@@ -174,6 +175,7 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
 @interface SKOverlayRowCell : UITableViewCell
 /** `lit`: under the highlight (highlighted, or its submenu is open). `icon_column`: the list
  * keeps a leading column for icons and arrows, so the labels start on one line. */
+@property(nonatomic) BOOL arrowLeading;
 - (void)sk_configure:(SKOverlayRow *)row lit:(BOOL)lit iconColumn:(BOOL)icon_column;
 @end
 
@@ -277,7 +279,7 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
   if (row.kind == SKOverlayRowBack) {
     image = [SKIcons symbol:@"chevron.left" size:icon_size];
   }
-  else if (arrow && k_submenu_arrow_leading) {
+  else if (arrow && self.arrowLeading) {
     image = [SKIcons symbol:@"chevron.left" size:icon_size * 0.85];
   }
   else if (row.symbol.length) {
@@ -288,13 +290,13 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
   }
   _icon.image = image;
   _icon.hidden = image == nil || separator || heading;
-  _icon.tintColor = (arrow && k_submenu_arrow_leading) ? SKTheme.menuHighlightContent :
+  _icon.tintColor = (arrow && self.arrowLeading) ? SKTheme.menuHighlightContent :
                     lit ? lit_label_color() :
                     row.kind == SKOverlayRowNew ? SKTheme.accent : SKTheme.labelPrimary;
-  _icon.accessibilityIdentifier = (arrow && k_submenu_arrow_leading) ? @"menu.arrow" : nil;
+  _icon.accessibilityIdentifier = (arrow && self.arrowLeading) ? @"menu.arrow" : nil;
 
   UIImage *accessory = nil;
-  if (arrow && !k_submenu_arrow_leading) {
+  if (arrow && !self.arrowLeading) {
     accessory = [SKIcons symbol:@"chevron.right" size:icon_size * 0.85];
   }
   else if (row.checked) {
@@ -302,10 +304,10 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
   }
   _accessory.image = accessory;
   _accessory.hidden = accessory == nil;
-  _accessory.tintColor = (arrow && !k_submenu_arrow_leading) ? SKTheme.menuHighlightContent :
+  _accessory.tintColor = (arrow && !self.arrowLeading) ? SKTheme.menuHighlightContent :
                          lit ? lit_label_color() :
                          row.checked ? SKTheme.accent : SKTheme.labelSecondary;
-  _accessory.accessibilityIdentifier = (arrow && !k_submenu_arrow_leading) ? @"menu.arrow" : nil;
+  _accessory.accessibilityIdentifier = (arrow && !self.arrowLeading) ? @"menu.arrow" : nil;
 
   const CGFloat alpha = row.enabled ? 1.0 : 0.35;
   _title.alpha = _icon.alpha = _detail.alpha = _accessory.alpha = alpha;
@@ -492,7 +494,7 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
   _icon_column = NO;
   for (SKOverlayRow *row in _rows) {
     if (row.kind == SKOverlayRowItem &&
-        (row.icon.length || row.symbol.length || (row.hasChildren && k_submenu_arrow_leading)))
+        (row.icon.length || row.symbol.length || (row.hasChildren && _submenuLeading)))
     {
       _icon_column = YES;
     }
@@ -581,6 +583,18 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
   [self sk_placeHighlightAnimated:YES];
 }
 
+- (void)setSubmenuLeading:(BOOL)leading
+{
+  if (leading == _submenuLeading) {
+    return;
+  }
+  _submenuLeading = leading;
+  [self sk_reconfigure:_highlightedIndex];
+  if (_openIndex != _highlightedIndex) {
+    [self sk_reconfigure:_openIndex];
+  }
+}
+
 - (BOOL)sk_lit:(NSInteger)i
 {
   return i >= 0 && (i == _highlightedIndex || i == _openIndex);
@@ -592,6 +606,7 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
     return;
   }
   SKOverlayRowCell *cell = [_table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:i inSection:0]];
+  cell.arrowLeading = _submenuLeading;
   [cell sk_configure:_rows[i] lit:[self sk_lit:i] iconColumn:_icon_column];
 }
 
@@ -715,6 +730,7 @@ NSInteger SKFuzzyMatch(NSString *query, NSString *text, NSArray<NSValue *> **r_r
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)ip
 {
   SKOverlayRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"row" forIndexPath:ip];
+  cell.arrowLeading = _submenuLeading;
   [cell sk_configure:_rows[ip.row] lit:[self sk_lit:ip.row] iconColumn:_icon_column];
   /* VoiceOver's way to the row's context menu (no hold needed): the "Options" action. */
   cell.accessibilityCustomActions = nil;

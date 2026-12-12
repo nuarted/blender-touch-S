@@ -38,6 +38,38 @@ def test_a_tap_in_the_3d_view_selects(b):
     assert b.py(SELECTED) == []
 
 
+def test_a_file_picker_a_test_left_open_is_closed_by_the_reset(b):
+    """(editors, 12-09; run 20: a test that failed with the file picker open took 54 later tests
+    with it, "a touch cannot reach ... (covered or cut off)": the picker's own window, in front
+    of every other.) The top row's Import tapped, the picker left unanswered: the Tools button
+    is covered. A reset: nothing waits, and a tap on the Tools button folds and unfolds the tool
+    column. The reset's cost with a picker to close, beside a plain one, is printed."""
+    start = time.time()
+    b.reset()
+    plain = time.time() - start
+    b.tap(b.one(text="Import", cls="SKButton"))
+    end = time.time() + 6.0
+    while not b.files_request("read").startswith("open files for SHARIT_OT_import_any"):
+        assert time.time() < end, "no picker came up: %s" % b.files_request("read")
+        time.sleep(0.3)
+    time.sleep(0.8)
+    assert not b.one(ident="tools-toggle").reachable, "the picker left the Tools button reachable"
+    start = time.time()
+    b.reset()
+    closing = time.time() - start
+    print("reset: %.1f s plain, %.1f s with a picker to close" % (plain, closing))
+    assert b.files_request("read").startswith("none"), b.files_request("read")
+    toggle = b.one(ident="tools-toggle")
+    assert toggle.reachable, "after the reset a touch cannot reach the Tools button: %r" % toggle
+    was = toggle.get("v")
+    b.tap(toggle, settle=0.8)
+    b.wait_until(lambda: b.one(ident="tools-toggle").get("v") != was, timeout=5.0,
+                 what="the tool column folding on the Tools button's tap")
+    b.tap(b.one(ident="tools-toggle"), settle=0.8)
+    b.wait_until(lambda: b.one(ident="tools-toggle").get("v") == was, timeout=5.0,
+                 what="the tool column back")
+
+
 def test_one_finger_orbits_two_pan_and_a_pinch_zooms(b):
     start = b.view3d()
     p = b.view3d_point(0.5, 0.82)

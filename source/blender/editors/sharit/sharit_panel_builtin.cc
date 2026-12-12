@@ -3135,6 +3135,7 @@ static const char *const k_popover_gizmos = R"JSON(
         {"separator": true},
         {"label": "Touch"},
         {"prop": "preferences.view.show_touch_puck", "text": "Puck"},
+        {"prop": "preferences.view.show_touch_undo_redo", "text": "Undo and Redo"},
         {"separator": true},
         {"label": "Object Gizmos", "active": "show_gizmo and show_gizmo_context"},
         {"prop": "scene.transform_orientation_slots[1].type", "text": "-", "active": "show_gizmo and show_gizmo_context"},
@@ -3239,7 +3240,8 @@ static const char *const k_prefs_interface = R"JSON(
     {
       "id": "USERPREF_PT_interface_style", "title": "Interface Style", "closed": false, "data": "preferences.view",
       "rows": [
-        {"prop": "interface_style", "text": "-", "expand": true}
+        {"prop": "interface_style", "text": "-", "expand": true},
+        {"prop": "startup_interface", "text": "Startup Interface", "expand": true}
       ]
     },
     {
@@ -3564,6 +3566,12 @@ static const char *const k_prefs_input = R"JSON(
 {
   "root": "preferences",
   "sections": [
+    {
+      "id": "USERPREF_PT_input_touch", "title": "Touch", "closed": false, "data": "preferences.inputs",
+      "rows": [
+        {"prop": "work_with", "text": "Work With", "expand": true}
+      ]
+    },
     {
       "id": "USERPREF_PT_input_keyboard", "title": "Keyboard", "closed": false, "data": "preferences.inputs",
       "rows": [

@@ -317,17 +317,36 @@ def test_a_channel_row_at_the_lists_bottom_takes_a_tap_down_to_the_edge(b):
              "            a.spaces.active.dopesheet.show_expanded_summary = True\n"
              "        a.tag_redraw()" % area_type)
         time.sleep(1.5)
-        b.views()
         x, y, w, h = b.py(CHANNELS_OF % area_type)
-        bottom = b.region_point(x, y)[1]
-        shown = [v for v in b.find(cls="SHAnimChannelRowView")
-                 if (v.text or "").startswith("E") and "Action" not in v.text
-                 and v.visible[3] > 1.0]
+        # An object row across the list's bottom: the list chooses it itself. In the NLA each
+        # object's row has its Action's row under it, so which kind crosses the bottom depends on
+        # the list's height (12-09: the Action's); the list scrolls by one row's pitch until an
+        # object row crosses the edge (`view2d.pan`, by region pixels; down, the list opens at its
+        # top).
+        for pan in (0, -1, -1, -1):
+            if pan:
+                b.py("for a in bpy.context.screen.areas:\n"
+                     "    if a.type == %r:\n"
+                     "        _r = [r for r in a.regions if r.type == 'CHANNELS'][0]\n"
+                     "        with bpy.context.temp_override(area=a, region=_r):\n"
+                     "            bpy.ops.view2d.pan(deltax=0, deltay=%d)\n"
+                     "        a.tag_redraw()" % (area_type, int(round(pan * pitch * b.scale))))
+                time.sleep(0.8)
+            b.views()
+            bottom = b.region_point(x, y)[1]
+            every = sorted((v for v in b.find(cls="SHAnimChannelRowView")
+                            if (v.text or "").startswith("E") and v.visible[3] > 1.0),
+                           key=lambda v: v.frame[1])
+            pitch = min((q.frame[1] - p_.frame[1] for p_, q in zip(every, every[1:])
+                         if q.frame[1] > p_.frame[1]), default=36.0)
+            shown = [v for v in every if "Action" not in v.text]
+            last = max(every, key=lambda v: v.visible[1])
+            if "Action" not in last.text and last.visible[1] + last.visible[3] >= bottom - 1.0:
+                break
         rows = [v for v in shown if v.visible[3] >= 8.0]
         assert len(rows) >= 3, (area_type, [v.text for v in rows])
-        last = max(shown, key=lambda v: v.visible[1])
-        assert last.visible[1] + last.visible[3] >= bottom - 1.0, (
-            area_type, "no row reaches the list's bottom", last, bottom)
+        assert "Action" not in last.text and last.visible[1] + last.visible[3] >= bottom - 1.0, (
+            area_type, "no object row reaches the list's bottom", last, bottom)
         taps = [(v, v.visible[1] + v.visible[3] * 0.5) for v in rows] + [
             (last, max(bottom - 3.0, last.visible[1] + 1.0))]
         for v, ty in taps:

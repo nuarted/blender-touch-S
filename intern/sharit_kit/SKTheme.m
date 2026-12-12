@@ -7,6 +7,7 @@
  */
 
 #import "SKTheme.h"
+#import "SKGlass.h" /* (SKLitRowTintAlpha) */
 
 #if !__has_feature(objc_arc)
 #  error "sharit_kit must be compiled with -fobjc-arc"
@@ -60,6 +61,29 @@ static UIColor *hex(uint32_t rgba)
 }
 @end
 
+@implementation SKLightCanvasTrait
++ (NSInteger)defaultValue
+{
+  return 0;
+}
++ (NSString *)name
+{
+  return @"SKLightCanvas";
+}
++ (NSString *)identifier
+{
+  return @"org.sharit.kit.light_canvas";
+}
++ (BOOL)affectsColorAppearance
+{
+  return YES;
+}
+@end
+
+static BOOL g_light_canvas = NO;
+/* (-=S=- 12-09: the light canvas's orange fill, #C45E11 (12-08), is gone: the user asked for the
+ * 2D view lit as modeling, the lit row's blue glass and yellow, on its dark glass.) */
+
 @implementation SKTheme
 
 + (UIColor *)appBackground
@@ -84,7 +108,94 @@ static UIColor *hex(uint32_t rgba)
 }
 + (UIColor *)accent
 {
-  return UIColor.systemBlueColor;
+  static UIColor *color = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+      (void)traits;
+      /* -=S=- (12-09, the user: "anything selected with blue ... I want it to be that yellow"):
+       * on the dark interface the accent as a colour of its own (a lit toggle's icon, a check,
+       * a link) is the lit menu row's yellow; tints and fills take #highlight's blue. */
+      /* (-=S=- 12-09, the user: the 2D Animation view as modeling, "just with the darker
+       * interface elements": the same over a light canvas, whose glass stays dark.) */
+      return SKTheme.menuHighlightContent;
+    }];
+  });
+  return color;
+}
++ (UIColor *)highlight
+{
+  static UIColor *color = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+      /* (The same over a light canvas, the user 12-09: no orange there any more.) */
+      return [UIColor.systemBlueColor resolvedColorWithTraitCollection:traits];
+    }];
+  });
+  return color;
+}
++ (UIColor *)accentFill
+{
+  static UIColor *color = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+      /* -=S=- (12-09, the user: the lit menu row's "subdued" blue everywhere): on the dark
+       * interface the fill is the lit menu row's, the blue at #SKLitRowTintAlpha over what is
+       * behind it. */
+      /* (Increase Contrast: stronger, 0.42, so "on" stands out from the dark glass beside it.) */
+      const BOOL high = traits.accessibilityContrast == UIAccessibilityContrastHigh;
+      /* (The same over a light canvas, on its dark glass: the user 12-09.) */
+      return [[UIColor.systemBlueColor resolvedColorWithTraitCollection:traits]
+          colorWithAlphaComponent:high ? 0.42 : SKLitRowTintAlpha];
+    }];
+  });
+  return color;
+}
++ (UIColor *)accentContent
+{
+  static UIColor *color = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+      /* (On the dark interface the lit menu row's yellow, as its label.) */
+      return SKTheme.menuHighlightContent; /* (Over a light canvas too: the user 12-09.) */
+    }];
+  });
+  return color;
+}
++ (UIColor *)markOrange
+{
+  return rgb(0xee, 0x6e, 0x0e, 1.0);
+}
++ (BOOL)lightCanvas
+{
+  return g_light_canvas;
+}
++ (UIColor *)obsidianTint
+{
+  /* A near-black with a cool cast, part opaque: the glass keeps its depth and refraction, but
+   * its material reads dark whatever is behind it. */
+  return g_light_canvas ? rgb(0x0e, 0x0e, 0x12, 0.62) : nil;
+}
++ (void)setLightCanvas:(BOOL)light
+{
+  if (g_light_canvas == light) {
+    return;
+  }
+  g_light_canvas = light;
+  /* Every window of the app (the controls' windows, the sheets', the overlays'): the trait,
+   * then the kit's views follow (dynamic colours resolve again, registered views update). */
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) {
+      continue;
+    }
+    for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+      [window.traitOverrides setNSIntegerValue:light ? 1 : 0
+                                      forTrait:SKLightCanvasTrait.class];
+    }
+  }
 }
 + (UIColor *)menuHighlightContent
 {
@@ -372,6 +483,7 @@ static NSInteger g_reduce_transparency_bench = -1;
     UITraitPreferredContentSizeCategory.class,
     UITraitLegibilityWeight.class,
     UITraitAccessibilityContrast.class,
+    SKLightCanvasTrait.class,
   ]
                      withAction:action];
 }

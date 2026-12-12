@@ -375,15 +375,15 @@ typedef NS_ENUM(NSInteger, SKPadKeyKind) {
   UIColor *text = SKTheme.labelPrimary;
   switch (_kind) {
     case SKPadKeyDone:
-      fill = SKTheme.accent;
-      text = UIColor.whiteColor;
+      fill = SKTheme.accentFill;
+      text = SKTheme.accentContent;
       break;
     case SKPadKeyOperator:
       fill = SKTheme.fieldFillActive;
       text = SKTheme.accent;
       break;
     case SKPadKeyUnit:
-      fill = _on ? [SKTheme.accent colorWithAlphaComponent:0.3] : SKTheme.fieldFill;
+      fill = _on ? [SKTheme.highlight colorWithAlphaComponent:0.3] : SKTheme.fieldFill;
       break;
     case SKPadKeyFunction:
     case SKPadKeyCancel:
@@ -394,7 +394,7 @@ typedef NS_ENUM(NSInteger, SKPadKeyKind) {
       break;
   }
   if (self.highlighted) {
-    fill = _kind == SKPadKeyDone ? [SKTheme.accent colorWithAlphaComponent:0.7] :
+    fill = _kind == SKPadKeyDone ? [SKTheme.highlight colorWithAlphaComponent:0.7] :
                                    [UIColor colorWithWhite:1.0 alpha:0.3];
   }
   self.backgroundColor = fill;
@@ -916,7 +916,7 @@ static void layout_row(NSArray<UIView *> *views, CGFloat x, CGFloat y, CGFloat w
             attributes:@{
               NSFontAttributeName : [self sk_expressionFont],
               NSForegroundColorAttributeName : SKTheme.labelPrimary,
-              NSBackgroundColorAttributeName : [SKTheme.accent colorWithAlphaComponent:0.45],
+              NSBackgroundColorAttributeName : [SKTheme.highlight colorWithAlphaComponent:0.45],
             }];
     _expr_label.attributedText = s;
   }

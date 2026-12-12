@@ -554,6 +554,18 @@ int int_or(const DictionaryValue &dict, StringRef key, int fallback)
   return v ? int(*v) : fallback;
 }
 
+/** A number, written either way (JSON's `0` is an integer, `0.5` a double). */
+static double num_or(const DictionaryValue &dict, StringRef key, double fallback)
+{
+  if (std::optional<double> v = dict.lookup_double(key)) {
+    return *v;
+  }
+  if (std::optional<int64_t> v = dict.lookup_int(key)) {
+    return double(*v);
+  }
+  return fallback;
+}
+
 void compile_into(Condition &cond,
                   const DictionaryValue &dict,
                   StringRef key,
@@ -706,6 +718,39 @@ RowDesc parse_row(const DictionaryValue &dict, StringRef where, std::vector<std:
     row.value_from = str_or(dict, "from");
     row.text = str_or(dict, "text");
   }
+  else if (const ArrayValue *toggles = dict.lookup_array("toggles")) {
+    /* (editors, 12-09) A label with its icon toggles at its end (#RowKind::IconToggles). */
+    row.kind = RowKind::IconToggles;
+    row.text = str_or(dict, "label");
+    for (const std::shared_ptr<Value> &t : toggles->elements()) {
+      if (const DictionaryValue *td = t->as_dictionary_value()) {
+        TrailingDesc desc = toggle_desc(*td);
+        desc.icon_on = str_or(*td, "icon");
+        desc.icon_off = str_or(*td, "icon_off", desc.icon_on);
+        desc.invert = bool_or(*td, "invert");
+        desc.active = str_or(*td, "active");
+        row.trailing.push_back(std::move(desc));
+      }
+    }
+  }
+  else if (dict.lookup("blender_button")) {
+    /* -=S=- (interface, 12-09) #RowKind::BlenderButton, from the layout reader. */
+    row.kind = RowKind::BlenderButton;
+    row.index = int_or(dict, "blender_button", -1);
+    row.prop = str_or(dict, "panel");
+    row.text = str_or(dict, "text");
+    BlenderButtonDesc &b = row.blender_button;
+    b.number = bool_or(dict, "number");
+    b.min = num_or(dict, "min", 0.0);
+    b.max = num_or(dict, "max", 0.0);
+    b.soft_min = num_or(dict, "soft_min", b.min);
+    b.soft_max = num_or(dict, "soft_max", b.max);
+    b.step = num_or(dict, "step", 1.0);
+    b.precision = int_or(dict, "precision", 3);
+    b.integer = bool_or(dict, "integer");
+    b.slider = bool_or(dict, "slider");
+    b.unit = str_or(dict, "unit");
+  }
   else if (dict.lookup("label")) {
     row.kind = RowKind::Label;
     row.text = str_or(dict, "label");
@@ -793,10 +838,12 @@ RowDesc parse_row(const DictionaryValue &dict, StringRef where, std::vector<std:
       }
     }
   }
-  if (row.kind != RowKind::Label) {
+  if (row.kind != RowKind::Label && row.kind != RowKind::IconToggles) { /* (editors, 12-09) */
     row.text = str_or(dict, "text");
   }
-  row.index = int_or(dict, "index", -1);
+  if (row.kind != RowKind::BlenderButton) { /* (Its index is the button's place: above.) */
+    row.index = int_or(dict, "index", -1);
+  }
   row.icon = str_or(dict, "icon");
   row.tool_icon = bool_or(dict, "tool_icon");
   row.heading = str_or(dict, "heading");

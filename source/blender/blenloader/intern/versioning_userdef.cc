@@ -1852,10 +1852,31 @@ void blo_do_versions_userdef(UserDef *userdef)
     }
   }
 
+  /* -=S=- (editors, 12-09; decision 44) "Work with": 1 was Fingers while 0 was "Automatic"; Touch
+   * mode (Fingers) is 0 now, and 1 is retired. Read by value, as the markers below, without a
+   * bump of Blender's subversion. */
+  if (userdef->interface_style.work_with == 1) {
+    userdef->interface_style.work_with = USER_WORK_WITH_FINGERS;
+  }
+
   /* iOS fork: gamepad navigation. Guarded by a flag instead of a subversion bump, so files from
    * this build keep opening without a "newer version" warning in official Blender 5.3. */
   if ((userdef->gamepad_navigation.flag & USER_GAMEPAD_NAV_INITIALIZED) == 0) {
     userdef->gamepad_navigation = GamepadNavigation();
+  }
+  /* -=S=- (12-09) The puck and the Undo and Redo arrows hidden by default: preferences saved by
+   * an earlier build take it once, then keep the person's choice (a marker in the flag, as the
+   * gamepad's above, not a bump of Blender's subversion). */
+  if ((userdef->interface_style.flag & USER_INTERFACE_STYLE_HIDDEN_DEFAULTS_SET) == 0) {
+    userdef->interface_style.flag |= USER_INTERFACE_STYLE_HIDE_PUCK |
+                                     USER_INTERFACE_STYLE_HIDE_UNDO_REDO |
+                                     USER_INTERFACE_STYLE_HIDDEN_DEFAULTS_SET;
+  }
+  /* -=S=- (interface, 12-09; decision 44) The puck shown by default, as its dot: preferences that
+   * took the hidden default above get it shown once, then keep the person's choice. */
+  if ((userdef->interface_style.flag & USER_INTERFACE_STYLE_PUCK_SHOWN_SET) == 0) {
+    userdef->interface_style.flag &= ~USER_INTERFACE_STYLE_HIDE_PUCK;
+    userdef->interface_style.flag |= USER_INTERFACE_STYLE_PUCK_SHOWN_SET;
   }
 
   /**

@@ -175,6 +175,17 @@ blender_filter_by_type_map = {
 }
 
 
+def _sharit_preferences_show_native():
+    # -=S=- (audio, 12-08, with interface): the native Preferences sheet at Blender's current
+    # section (shown, or switched to it), instead of Blender's own Preferences window over it.
+    # False elsewhere, or when the section isn't native: the caller then shows Blender's window.
+    try:
+        import sharit_addons
+    except ImportError:
+        return False
+    return sharit_addons.preferences_show_native()
+
+
 # -----------------------------------------------------------------------------
 # Signal Context Manager (Catch Control-C)
 #
@@ -3289,6 +3300,97 @@ class EXTENSIONS_OT_package_install_files(Operator, _ExtCmdMixIn):
         return None
 
 
+class EXTENSIONS_OT_package_install_document(Operator):
+    """Install an add-on or extension handed to the app by another app (the Files app, a drop)"""
+    # -=S=- (audio, 12-08, the master's decision: ask first): a `.zip` or `.py` opened in -=S=-
+    # from the Files app or dropped on it (`wm_sharit_open_document.cc`) asks once, natively
+    # ("Install "<file>"?", Install / Cancel), then installs as Install from Disk does
+    # (`extensions.package_install_files`, into User Default, enabled). A zip that is neither an
+    # extension nor a legacy add-on installs nothing and says so in one sentence.
+    bl_idname = "extensions.package_install_document"
+    bl_label = "Install Add-on"
+    bl_options = {'INTERNAL'}
+
+    filepath: StringProperty(subtype='FILE_PATH', options={'HIDDEN', 'SKIP_SAVE'})
+    # The file's own name (the file itself may be a copy under the app's temporary folder).
+    name: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    def _name(self):
+        import os
+        return self.name or os.path.basename(self.filepath)
+
+    def _kind(self):
+        """'EXTENSION', 'LEGACY' or an error sentence."""
+        import os
+        from .bl_extension_utils import (
+            pkg_is_legacy_addon,
+            pkg_manifest_dict_from_archive_or_error,
+        )
+        name = self._name()
+        if not os.path.isfile(self.filepath):
+            return "\u201c{:s}\u201d could not be read.".format(name)
+        ext = os.path.splitext(self.filepath)[1].lower()
+        if ext == ".py":
+            return 'LEGACY'
+        if ext != ".zip":
+            return "\u201c{:s}\u201d is not an add-on or an extension.".format(name)
+        try:
+            if pkg_is_legacy_addon(self.filepath):
+                return 'LEGACY'
+            if isinstance(pkg_manifest_dict_from_archive_or_error(self.filepath), dict):
+                return 'EXTENSION'
+        except Exception:
+            pass
+        return "\u201c{:s}\u201d is not an add-on or an extension.".format(name)
+
+    def invoke(self, context, event):
+        kind = self._kind()
+        if kind not in {'EXTENSION', 'LEGACY'}:
+            self.report({'ERROR'}, kind)
+            return {'CANCELLED'}
+        return context.window_manager.invoke_confirm(
+            self, event,
+            title=iface_("Install \u201c{:s}\u201d?").format(self._name()),
+            message=iface_("It is installed and turned on, as with Install from Disk."),
+            confirm_text=iface_("Install"),
+            icon='NONE',
+            translate=False,
+        )
+
+    def execute(self, context):
+        import os
+        kind = self._kind()
+        if kind not in {'EXTENSION', 'LEGACY'}:
+            self.report({'ERROR'}, kind)
+            return {'CANCELLED'}
+        repos = context.preferences.extensions.repos
+        repo = next((r.module for r in repos if r.module == "user_default" and r.enabled), None)
+        if repo is None:
+            repo = next((r.module for r in repos if r.enabled and not r.use_remote_url and r.source == 'USER'), None)
+        if repo is None:
+            self.report({'ERROR'}, "There is no user repository to install into.")
+            return {'CANCELLED'}
+        name = self._name()
+        if kind == 'EXTENSION':
+            from .bl_extension_utils import pkg_manifest_dict_from_archive_or_error
+            name = pkg_manifest_dict_from_archive_or_error(self.filepath).get("name") or name
+        try:
+            result = bpy.ops.extensions.package_install_files(
+                filepath=self.filepath, repo=repo, enable_on_install=True)
+        except RuntimeError as ex:
+            # The operator's own error, its first line (no traceback).
+            text = str(ex).strip().splitlines()[0] if str(ex).strip() else "The install failed."
+            self.report({'ERROR'}, text.removeprefix("Error: "))
+            return {'CANCELLED'}
+        # (A legacy add-on alone ends CANCELLED: the operator's own command for extension packages
+        # has nothing to run. Its install's errors raise above.)
+        if 'FINISHED' not in result and kind == 'EXTENSION':
+            self.report({'ERROR'}, "\u201c{:s}\u201d could not be installed.".format(name))
+            return {'CANCELLED'}
+        self.report({'INFO'}, "Installed {:s}".format(name))
+        return {'FINISHED'}
+
+
 class EXTENSIONS_OT_package_install(Operator, _ExtCmdMixIn):
     """Download and install the extension"""
     bl_idname = "extensions.package_install"
@@ -4072,7 +4174,10 @@ class EXTENSIONS_OT_package_asset_library_show(Operator):
         prefs.active_section = 'ASSETS'
 
         # No need to show the editor if it is already visible in the main window.
-        if 'PREFERENCES' not in (area.type for area in context.screen.areas):
+        # -=S=-: the native sheet first (`_sharit_preferences_show_native`).
+        if _sharit_preferences_show_native():
+            pass
+        elif context.screen and 'PREFERENCES' not in (area.type for area in context.screen.areas):
             bpy.ops.screen.userpref_show('INVOKE_DEFAULT')
 
         return {'FINISHED'}
@@ -4473,7 +4578,10 @@ class EXTENSIONS_OT_userpref_show_package(Operator):
         blender_extension_show.add((pkg_id, repo_index))
 
         # No need to show the editor if it is already visible in the main window.
-        if 'PREFERENCES' not in (area.type for area in context.screen.areas):
+        # -=S=-: the native sheet first (`_sharit_preferences_show_native`).
+        if _sharit_preferences_show_native():
+            pass
+        elif context.screen and 'PREFERENCES' not in (area.type for area in context.screen.areas):
             bpy.ops.screen.userpref_show('INVOKE_DEFAULT')
 
         return {'FINISHED'}
@@ -4495,8 +4603,11 @@ class EXTENSIONS_OT_userpref_show_online(Operator):
                 return False
         return True
 
-    def execute(self, _context):
-        bpy.ops.screen.userpref_show('INVOKE_DEFAULT', section='SYSTEM')
+    def execute(self, context):
+        # -=S=-: the native sheet at System first (`_sharit_preferences_show_native`).
+        context.preferences.active_section = 'SYSTEM'
+        if not _sharit_preferences_show_native():
+            bpy.ops.screen.userpref_show('INVOKE_DEFAULT', section='SYSTEM')
         return {'FINISHED'}
 
 
@@ -4531,8 +4642,11 @@ class EXTENSIONS_OT_userpref_allow_online_popup(Operator):
     bl_label = ""
     bl_options = {'INTERNAL'}
 
-    def execute(self, _context):
-        bpy.ops.screen.userpref_show('INVOKE_DEFAULT', section='SYSTEM')
+    def execute(self, context):
+        # -=S=-: the native sheet at System first (`_sharit_preferences_show_native`).
+        context.preferences.active_section = 'SYSTEM'
+        if not _sharit_preferences_show_native():
+            bpy.ops.screen.userpref_show('INVOKE_DEFAULT', section='SYSTEM')
         return {'FINISHED'}
 
     def invoke(self, context, _event):
@@ -4582,6 +4696,7 @@ classes = (
     EXTENSIONS_OT_repo_unlock,
 
     EXTENSIONS_OT_package_install_files,
+    EXTENSIONS_OT_package_install_document,
     EXTENSIONS_OT_package_install,
     EXTENSIONS_OT_package_uninstall,
     EXTENSIONS_OT_package_uninstall_system,

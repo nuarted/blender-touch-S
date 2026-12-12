@@ -851,6 +851,10 @@ if(WITH_BLENDER)
       shapekey_data
       # -=S=-: the S mark in its own orange (DEF_ICON_COLOR).
       sharit_mark
+      # -=S=- (12-09): the Mask's picture, a mask seen from the front (the pie's Mask entries).
+      sharit_mask
+      # -=S=- (12-09): Save's floppy disk, drawn in place of FILE_TICK (`svg_icons.cc.in`).
+      sharit_save
       # -=S=- (editors, 12-06): Touch's Tools button, the user's toolbox (a template, tinted).
       sharit_toolbox
       sharpcurve

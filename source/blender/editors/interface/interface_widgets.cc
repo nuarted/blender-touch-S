@@ -1364,7 +1364,7 @@ static bool ios_hover_shown()
   return WM_ios_touch_finger_down();
 }
 
-/** SHARiT's app menu in Classic's top bar: the orange S (`TOPBAR_MT_blender`). */
+/** SHARiT's app menu in Classic's top bar: the S mark (`TOPBAR_MT_blender`). */
 static bool ios_is_app_menu_button(const Button *but)
 {
   if (!WM_ios_touch_ux() || !ELEM(but->type, ButtonType::Pulldown, ButtonType::Menu) ||
@@ -1448,7 +1448,7 @@ static void widget_draw_icon(
   float aspect = (1.0f / but->icon_scale) * but->block->aspect * UI_INV_SCALE_FAC;
 #ifdef WITH_APPLE_CROSSPLATFORM
   if (ios_is_app_menu_button(but)) {
-    /* SHARiT's app menu: the orange S, drawn from vectors at the size it is shown (so it stays
+    /* SHARiT's app menu: the S mark, drawn from vectors at the size it is shown (so it stays
      * sharp), straight on the top bar's black: no plate around it. */
     static Vector<uint8_t> mark;
     static int mark_size = 0;

@@ -73,6 +73,10 @@ struct LiveRow {
   NSMutableArray<SKToggleButton *> *trailing_views = nil;
   /* Per trailing toggle: (enum_on, enum_off) for an enum's toggle, (-1, -1) for a boolean. */
   std::vector<std::pair<int, int>> trailing_enum;
+  /* (editors, 12-09) Per trailing toggle: the boolean gating it (#TrailingDesc::active; invalid:
+   * none), and whether it gates while off ("not <prop>"). */
+  std::vector<Binding> trailing_gate;
+  std::vector<bool> trailing_gate_not;
   SKPropertyRow *row_view = nil;
 };
 

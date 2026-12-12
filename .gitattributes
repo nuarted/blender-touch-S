@@ -135,3 +135,4 @@ scripts/modules/_bpy_internal/assets/remote_library/*_openapi.py linguist-genera
 /release/ios/Blender.app/Assets/zoomout.pdf -filter -diff -merge -text
 /release/ios/background.tif -filter -diff -merge -text
 /release/ios/buildbot/background.tif -filter -diff -merge -text
+/tools/sharit/bench/data/userpref_before_1209.blend -filter -diff -merge -text

@@ -52,6 +52,7 @@
 #include "DNA_windowmanager_types.h"
 
 #include "RNA_access.hh"
+#include "RNA_path.hh"
 
 #include "UI_interface.hh"
 #include "WM_api.hh"
@@ -78,6 +79,7 @@
 #include "sharit_door.hh"
 #include "sharit_internal.hh"
 #include "sharit_panel_desc.hh"
+#include "sharit_layout_reader.hh"
 #include "sharit_panel_bind.hh"
 #include "sharit_popups_private.hh"
 
@@ -838,13 +840,32 @@ bool supported_settings(const ui::Block &block, PointerRNA *r_ptr)
     return false;
   }
   PointerRNA ptr = {};
+  PointerRNA other = {};
   int settings = 0, pushes = 0;
   for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
     if (but->rnaprop != nullptr) {
-      if (but->rnapoin.data == nullptr || but->rnapoin.type == nullptr ||
-          !RNA_struct_is_a(but->rnapoin.type, RNA_OperatorProperties) ||
-          (ptr.data != nullptr && ptr.data != but->rnapoin.data))
-      {
+      if (but->rnapoin.data == nullptr || but->rnapoin.type == nullptr) {
+        return false;
+      }
+      if (!RNA_struct_is_a(but->rnapoin.type, RNA_OperatorProperties)) {
+        /* -=S=- (12-08): a setting of some data-block the operator's own `draw()` shows (an
+         * add-on's "Don't ask again" on its scene settings): a row by its path from that
+         * data-block; one with no path stays Blender's dialog. */
+        PointerRNA owner = but->rnapoin;
+        const std::optional<std::string> path =
+            owner.owner_id && !(owner.owner_id->flag & ID_FLAG_EMBEDDED_DATA) ?
+                RNA_path_from_ID_to_property(&owner, but->rnaprop) :
+                std::nullopt;
+        if (!path || path->empty()) {
+          return false;
+        }
+        if (other.data == nullptr) {
+          other = owner;
+        }
+        settings++;
+        continue;
+      }
+      if (ptr.data != nullptr && ptr.data != but->rnapoin.data) {
         return false;
       }
       ptr = but->rnapoin;
@@ -872,7 +893,8 @@ bool supported_settings(const ui::Block &block, PointerRNA *r_ptr)
   if (settings < 1 || pushes < 1 || pushes > 2) {
     return false;
   }
-  *r_ptr = ptr;
+  /* (No setting of the operator's own: the sheet's rows are known by the first other one's.) */
+  *r_ptr = ptr.data ? ptr : other;
   return true;
 }
 
@@ -913,8 +935,17 @@ void present_settings(bContext * /*C*/,
   int confirm_index = -1, count = 0;
   bool confirm_default = false;
   std::set<std::string> listed;
+  /* -=S=- (12-08): the rows in runs by their data, in the dialog's order: the operator's own
+   * settings (data "", the set's root), or another data-block's (its `py:` path). */
+  std::vector<std::pair<std::string, std::string>> runs;
+  std::string run_data;
   const auto add_row = [&](const std::string &row) {
     rows += (rows.empty() ? "" : ",\n        ") + row;
+    if (runs.empty() || runs.back().first != run_data) {
+      runs.emplace_back(run_data, std::string());
+    }
+    std::string &r = runs.back().second;
+    r += (r.empty() ? "" : ", ") + row;
   };
   const auto flush_label = [&]() {
     if (!pending_label.empty()) {
@@ -925,8 +956,21 @@ void present_settings(bContext * /*C*/,
   for (size_t i = 0; i < size_t(block.buttons_ptrs.size()); i++) {
     const ui::Button &but = *block.buttons_ptrs[int64_t(i)];
     if (but.rnaprop != nullptr) {
-      const std::string identifier = RNA_property_identifier(but.rnaprop);
+      std::string identifier = RNA_property_identifier(but.rnaprop);
       PointerRNA owner = but.rnapoin;
+      if (!RNA_struct_is_a(owner.type, RNA_OperatorProperties)) {
+        /* (Another data-block's setting: its path from that data-block, in a run of its own.) */
+        const std::optional<std::string> path = RNA_path_from_ID_to_property(&owner, but.rnaprop);
+        flush_label();
+        run_data = id_data_ref(owner.owner_id); /* (`id:`: no Python, see resolve_data.) */
+        identifier = path ? *path : identifier;
+      }
+      else {
+        if (!run_data.empty()) {
+          flush_label();
+        }
+        run_data.clear();
+      }
       std::string name = RNA_property_ui_name(but.rnaprop, &owner);
       std::string label = pending_label;
       while (!label.empty() && (label.back() == ':' || label.back() == ' ')) {
@@ -971,10 +1015,25 @@ void present_settings(bContext * /*C*/,
   (void)confirm_index;
   /* (A line of text left at the end, before the buttons, is part of the dialog.) */
   flush_label();
-  const std::string set = "{\n  \"root\": \"node\", \"needs\": \"\",\n  \"sections\": [\n    {\n"
-                          "      \"id\": \"SHARIT_PT_operator_dialog\", \"hide_header\": true,\n"
-                          "      \"rows\": [\n        " +
-                          rows + "\n      ]\n    }\n  ]\n}\n";
+  std::string set = "{\n  \"root\": \"node\", \"needs\": \"\",\n  \"sections\": [\n    {\n"
+                    "      \"id\": \"SHARIT_PT_operator_dialog\", \"hide_header\": true,\n"
+                    "      \"rows\": [\n        " +
+                    rows + "\n      ]\n    }\n  ]\n}\n";
+  if (std::any_of(runs.begin(), runs.end(), [](const auto &r) { return !r.first.empty(); })) {
+    /* -=S=-: settings of other data-blocks: each run a section of its own, no header, in the
+     * dialog's order. */
+    std::string children;
+    int n = 0;
+    for (const auto &[data, run_rows] : runs) {
+      children += std::string(n ? ",\n" : "") + "    {\"id\": \"SHARIT_PT_operator_dialog_" +
+                  std::to_string(n) + "\", \"hide_header\": true" +
+                  (data.empty() ? "" : ", \"data\": \"" + json_text(data) + "\"") +
+                  ", \"rows\": [" + run_rows + "]}";
+      n++;
+    }
+    set = "{\n  \"root\": \"node\", \"needs\": \"\",\n  \"sections\": [\n" + children +
+          "\n  ]\n}\n";
+  }
   /* One set per distinct dialog, named by what it holds: the engine keeps a parsed set by its
    * name, so a name used again for other rows would show the earlier dialog's. */
   const std::string set_name = "sharit_operator_dialog_" +
@@ -1018,7 +1077,12 @@ void present_settings(bContext * /*C*/,
             alive ? "alive" : "GONE", same ? "the same" : "NOT the same", now.data, properties,
             now.type ? RNA_struct_identifier(now.type) : "?", width);
       if (same) {
-        const PointerRNA op_ptr = RNA_pointer_create_discrete(&wm->id, now.type, now.data);
+        /* (An operator's own settings, owned here by the window manager; or, a dialog with none
+         * of its own (-=S=-, 12-08), the data-block's own pointer Blender gave, with its owner, so
+         * the rows' root is found by its name.) */
+        const PointerRNA op_ptr = RNA_struct_is_a(now.type, RNA_OperatorProperties) ?
+                                      RNA_pointer_create_discrete(&wm->id, now.type, now.data) :
+                                      now;
         view = panel_rows_view(set_name.c_str(), op_ptr, win, ctx_area, ctx_region, width);
         trace("popup: settings rows: %s", view ? "built" : "NOT built");
       }
@@ -2479,6 +2543,45 @@ static std::string popover_set_from_block(const ui::Block &block,
   return name;
 }
 
+/**
+ * -=S=- (12-08): a popup's rows as the layout reader reads them (`layout_reader_read_block`, as
+ * the Properties' add-on panels are read: data-block pickers, inverted checkboxes, buttons on one
+ * line), else as the rows reader above reads them. Registered as a set; empty (with why) when
+ * neither can show all of it.
+ */
+static std::string popup_set_from_block(const ui::Block &block,
+                                        const std::string &panel,
+                                        std::string *r_why)
+{
+  std::string why;
+  if (!SHARIT_DEV_SWITCH("touch_layout_reader_off_")) {
+    const ReadPanel read = layout_reader_read_block(
+        block, "SHARIT_PT_popover_" + panel, "", false);
+    if (read.whole && !read.section_json.empty()) {
+      /* (A popover has no header of its own: Blender's has none either.) */
+      const std::string section = "{\"hide_header\": true, " + read.section_json.substr(1);
+      const std::string set = "{\"root\": \"scene\", \"needs\": \"\", \"sections\": [" +
+                              section + "]}";
+      const std::string name = "sharit_popover_" + std::to_string(std::hash<std::string>{}(set));
+      panel_set_register(name, set);
+      static std::set<std::string> traced;
+      if (traced.insert(panel).second) {
+        trace("popup: %s read by the layout reader", panel.c_str());
+      }
+      return name;
+    }
+    for (const std::string &u : read.unread) {
+      why += (why.empty() ? "the reader: " : "; ") + u;
+    }
+  }
+  std::string rows_why;
+  const std::string set = popover_set_from_block(block, panel, &rows_why);
+  if (set.empty()) {
+    *r_why = rows_why + (why.empty() ? "" : " (" + why + ")");
+  }
+  return set;
+}
+
 /** Whether a popup is a panel's popover shown natively; its set and height (0: as tall as its
  * rows). */
 static bool supported_popover(const ui::PopupBlockHandle *handle,
@@ -2523,7 +2626,7 @@ static bool supported_popover(const ui::PopupBlockHandle *handle,
     return true;
   }
   std::string why;
-  const std::string set = popover_set_from_block(block, pt->idname, &why);
+  const std::string set = popup_set_from_block(block, pt->idname, &why);
   if (set.empty()) {
     if (g_popovers_kept.emplace(pt->idname, why).second) {
       trace("popup: popover %s kept Blender's: %s (to describe)", pt->idname, why.c_str());
@@ -2566,6 +2669,45 @@ static bool supported_rows_menu(const ui::Block &block, std::string *r_set, std:
     static std::set<std::string> traced;
     if (traced.insert(title + why).second) {
       trace("popup: a menu with fields stays Blender's: %s (%s)", title.c_str(), why.c_str());
+    }
+    return false;
+  }
+  *r_set = set;
+  *r_name = name;
+  return true;
+}
+
+/**
+ * -=S=- (12-08): an operator's own popup (`invoke_popup`: a layout its `draw()` makes, with no OK
+ * or Cancel; an add-on's tool options, a picker of its own), shown as a popover of its rows when
+ * they can all be rows (the popover reader's rules). Its name for the popover machinery is
+ * "popup: <block's name>". False: Blender's own popup (a dialog with its buttons is the settings
+ * sheet's or Blender's).
+ */
+static bool supported_operator_popup(const ui::Block &block, std::string *r_set, std::string *r_name)
+{
+  if (!(block.flag & ui::BLOCK_KEEP_OPEN) || ui::block_is_menu(&block) ||
+      ui::block_is_pie_menu(&block) ||
+      (block.flag & (ui::BLOCK_PIE_MENU | ui::BLOCK_POPOVER | ui::BLOCK_SEARCH_MENU)) ||
+      SHARIT_DEV_SWITCH("touch_operator_popups_off_"))
+  {
+    return false;
+  }
+  for (const std::unique_ptr<ui::Button> &but : block.buttons_ptrs) {
+    if (but->type == ui::ButtonType::But && but->optype == nullptr && but->rnaprop == nullptr &&
+        !but->str.empty())
+    {
+      return false; /* (A dialog's own push button: OK, Cancel.) */
+    }
+  }
+  const std::string title = block.name;
+  const std::string name = "popup: " + title;
+  std::string why;
+  const std::string set = popup_set_from_block(block, name, &why);
+  if (set.empty()) {
+    static std::set<std::string> traced;
+    if (traced.insert(title + why).second) {
+      trace("popup: an operator's popup stays Blender's: %s (%s)", title.c_str(), why.c_str());
     }
     return false;
   }
@@ -2743,7 +2885,7 @@ static void popover_tick()
   }
   g_popover_block = uintptr_t(block);
   std::string why;
-  const std::string set = popover_set_from_block(*block, g_popover_panel, &why);
+  const std::string set = popup_set_from_block(*block, g_popover_panel, &why);
   if (set == g_popover_set) {
     return;
   }
@@ -3082,7 +3224,9 @@ bool popup_block_native(bContext *C, ui::PopupBlockHandle *handle, ui::Block *bl
                    supported_popover(handle, *block, &popover_set, &popover_height,
                                      &popover_panel, &popover_described)) ||
         (popover = g_popover_region == nullptr &&
-                   supported_rows_menu(*block, &popover_set, &popover_panel))))
+                   supported_rows_menu(*block, &popover_set, &popover_panel)) ||
+        (popover = g_popover_region == nullptr &&
+                   supported_operator_popup(*block, &popover_set, &popover_panel))))
   {
     /* Other windows (Preferences' panel is above the native views) keep Blender's menus. */
     return false;

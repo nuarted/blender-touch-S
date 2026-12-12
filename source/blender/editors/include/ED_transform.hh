@@ -16,6 +16,7 @@ namespace blender {
 /* ******************* Registration Function ********************** */
 
 struct ARegion;
+struct ScrArea;
 struct bContext;
 struct Main;
 struct Scene;
@@ -27,6 +28,7 @@ struct View3D;
 struct ViewLayer;
 struct wmGizmoGroupType;
 struct wmKeyConfig;
+struct wmOperator;
 struct wmOperatorType;
 
 namespace ed::transform {
@@ -230,6 +232,38 @@ bool snap_sequencer_calc_drag_drop(Scene *scene,
                                    float2 *r_snap_point);
 
 void snap_sequencer_draw_drag_drop(Scene *scene, ARegion *region, const float2 snap_point);
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/** -=S=- (editors, 12-10): a running transform as Touch's axis puck shows it (the on-screen
+ * stick turns into X, Y, Z and Snap while a transform runs, `SKPuckControls`). Read only. */
+struct IOSTransformState {
+  /** The one axis the transform is locked to (0 X, 1 Y, 2 Z), -1 none (or a plane). */
+  int axis = -1;
+  /** Bits `1 << axis` of every locked axis (a plane lock has two). */
+  int axes = 0;
+  /** The locked orientation's name ("Global", "Local"...), empty when not locked. */
+  char orientation[64] = "";
+  /** Snapping inverted for now (Ctrl held: #TFM_MODAL_SNAP_INV_ON). */
+  bool snap_invert = false;
+  /** Snapping on now (the header's toggle, inverted while #snap_invert). */
+  bool snap_active = false;
+  /** A 2D editor's transform: no Z. */
+  bool is_2d = false;
+};
+/** Whether `op` (a window's modal operator, or a macro running one) is a transform that takes
+ * axis locks; its state then. */
+bool ios_transform_state(const wmOperator *op, IOSTransformState *r_state);
+/** (12-10) The region a running transform (as #ios_transform_state takes it) works in, or null;
+ * its area in `r_area`. */
+ARegion *ios_transform_region(const wmOperator *op, ScrArea **r_area);
+/** (12-10, the user) The axis puck's Frame, mid-transform: held while the view frames, nothing
+ * moves, rotates or scales (the pointer's moves and edits dropped; confirming and cancelling still
+ * work) ... */
+void ios_transform_frame_hold(wmOperator *op);
+/** ... then, the view framed, re-based: still as it was, until the finger moves from `mval`
+ * (region pixels, where it is now); then it goes on from there in the view framed. */
+void ios_transform_frame_release(wmOperator *op, const int mval[2]);
+#endif
 
 }  // namespace ed::transform
 }  // namespace blender

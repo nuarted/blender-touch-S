@@ -1558,6 +1558,8 @@ class VIEW3D_MT_view(Menu):
 
         layout.operator("view3d.view_all").center = False
         layout.operator("view3d.view_persportho", text="Perspective/Orthographic")
+        # -=S=- (12-09, decision 45): the view's rotation is the navigation gizmo's alone.
+        layout.prop(view.region_3d, "lock_rotation_gizmo_only")
         layout.menu("VIEW3D_MT_view_local")
         layout.prop(view, "show_viewer", text="Viewer Node")
 
@@ -6579,6 +6581,8 @@ class VIEW3D_PT_view3d_lock(Panel):
             col.prop(view, "lock_cursor", text="To 3D Cursor")
         col.prop(view, "lock_camera", text="Camera to View")
         col.prop(view.region_3d, "lock_rotation", text="Rotation")
+        # -=S=- (12-09, decision 45).
+        col.prop(view.region_3d, "lock_rotation_gizmo_only", text="Rotation to Gizmo Only")
 
 
 class VIEW3D_PT_view3d_cursor(Panel):
@@ -7144,6 +7148,7 @@ class VIEW3D_PT_gizmo_display(Panel):
             col = layout.column()
             col.label(text="Touch")
             col.prop(prefs_view, "show_touch_puck", text="Puck")
+            col.prop(prefs_view, "show_touch_undo_redo", text="Undo and Redo")
 
         layout.separator()
 

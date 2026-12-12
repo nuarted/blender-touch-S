@@ -30,6 +30,13 @@ _e = bpy.context.preferences.extensions
 _s = bpy.context.preferences.system
 _s.use_online_access = True
 _e.use_online_access_handled = True
+# (The bench's own listing only: another remote repository, extensions.blender.org, would be
+# checked over the network when the page opens. Turned off while the test runs, back after.)
+_off = []
+for _o in _e.repos:
+    if _o.use_remote_url and _o.module != %(repo)r and _o.enabled:
+        _o.enabled = False
+        _off.append(_o.module)
 from bl_pkg.cli.blender_ext import path_to_url
 _d = os.path.join(os.path.expanduser('~/Documents'), 'ext_bench', 'big_remote')
 os.makedirs(_d, exist_ok=True)
@@ -51,7 +58,7 @@ with open(os.path.join(_cache, 'index.json'), 'w') as _f:
 bpy.ops.extensions.repo_refresh_all()
 import sharit_addons
 _page = json.loads(sharit_addons.extensions_json())
-result = len(_page.get('available', []))
+result = [len(_page.get('available', [])), _off]
 ''' % {"repo": REPO, "count": COUNT}
 
 CLEAN = '''import os, shutil
@@ -60,6 +67,9 @@ for _r in list(_e.repos):
     if _r.module == %(repo)r:
         shutil.rmtree(os.path.join(_r.directory, '.blender_ext'), ignore_errors=True)
         _e.repos.remove(_r)
+for _o in _e.repos:
+    if _o.module in %(off)r:
+        _o.enabled = True
 bpy.context.preferences.system.use_online_access = %(online)r
 _e.use_online_access_handled = %(handled)r
 bpy.context.window_manager.extension_search = ''
@@ -71,6 +81,9 @@ result = [r.module for r in _e.repos]
 
 ONLINE = ("_p = bpy.context.preferences\n"
           "result = [_p.system.use_online_access, _p.extensions.use_online_access_handled]")
+
+CHECKING = ("import json, sharit_addons\n"
+            "result = bool(json.loads(sharit_addons.extensions_json()).get('operation_in_progress'))")
 
 PEAK = "import resource\nresult = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // (1024 * 1024)"
 
@@ -88,21 +101,45 @@ def _page_scroll_to(b, scroller, tries=8, **how):
     raise AssertionError("no view for %r after scrolling the page" % (how,))
 
 
+def _rows(b):
+    """The list's rows on screen; None while the page is being built again (the search does)."""
+    try:
+        return [v.text for v in b.find(cls="SKListRowCell", inside=_list(b))]
+    except (AssertionError, IndexError) as e:
+        if isinstance(e, AssertionError) and "is gone" not in str(e) and "no view" not in str(e):
+            raise
+        return None
+
+
+def _settled(b, tries=5):
+    """The list at rest (found again if the page was built again meanwhile)."""
+    for _ in range(tries):
+        try:
+            b.wait_still(_list(b))
+            return
+        except AssertionError as e:
+            if "is gone" not in str(e):
+                raise
+            time.sleep(0.5)
+    b.wait_still(_list(b))
+
+
 def _list(b):
     return b.one(cls="SKListView", inside=b.one(ident=prefs.DETAIL))
 
 
-def _clean(b, online):
-    left = b.py(CLEAN % {"repo": REPO, "online": online[0], "handled": online[1]})
+def _clean(b, online, off=()):
+    left = b.py(CLEAN % {"repo": REPO, "online": online[0], "handled": online[1], "off": list(off)})
     assert REPO not in left, left
 
 
 def test_get_extensions_with_a_full_listing_opens_scrolls_and_searches(b):
     online = b.py(ONLINE)
+    off = []
     _clean(b, online)
     try:
-        available = b.py(LISTING)
-        assert available >= COUNT, "the generated listing lists %r packages" % available
+        available, off = b.py(LISTING)
+        assert available == COUNT, "the generated listing lists %r packages" % available
         peak_before = b.py(PEAK)
         prefs.open_native(b)
         t0 = time.time()
@@ -110,6 +147,12 @@ def test_get_extensions_with_a_full_listing_opens_scrolls_and_searches(b):
         b.wait_for(timeout=20.0, cls="SKListView", inside=b.one(ident=prefs.DETAIL))
         opened = time.time() - t0
         scroller = b.first(cls="SKScrollView", inside=b.one(ident=prefs.DETAIL))
+        # (Opening the page starts Blender's own "Checking for Extension Updates"; when it ends the
+        # listing changes and the page is built again. Waited for first, so the list the test
+        # flicks, searches and picks in is the one that stays.)
+        b.wait_until(lambda: b.py(CHECKING) is False, timeout=30.0,
+                     what="Blender's check for extension updates done")
+        time.sleep(1.0)
         # Flicked through, top to bottom, as a finger does (each flick 60 ms: the table moves on
         # by itself, making only the rows that come on screen). (Found again at each flick: the
         # page is built again when Blender's listing changes, a repository's status.)
@@ -117,14 +160,14 @@ def test_get_extensions_with_a_full_listing_opens_scrolls_and_searches(b):
             x, y, w, h = _list(b).visible
             cx = x + w / 2.0
             b.drag((cx, y + h * 0.85), (cx, y + h * 0.1), ms=60, settle=0.05)
-        b.wait_still(_list(b))
+        _settled(b)
         assert b.py("result = 1") == 1, "the app died scrolling the list"
         # The last package, by the search (Blender's `extension_search`, which the page filters by).
         b.py("bpy.context.window_manager.extension_search = 'Package %04d'\nresult = 1" % COUNT)
-        b.wait_until(lambda: [v.text for v in b.find(cls="SKListRowCell", inside=_list(b))] ==
+        b.wait_until(lambda: _rows(b) ==
                      ["Bench Package %04d" % COUNT], timeout=8.0,
                      what="the search leaves the last package")
-        b.tap(b.one(text="Bench Package %04d" % COUNT, cls="SKListRowCell"), settle=0.8)
+        b.tap(b.wait_at_rest(text="Bench Package %04d" % COUNT, cls="SKListRowCell"), settle=0.8)
         install = _page_scroll_to(b, scroller, cls="SKButton", text="Install")
         assert install, "no Install for the picked package"
         peak_after = b.py(PEAK)
@@ -134,4 +177,4 @@ def test_get_extensions_with_a_full_listing_opens_scrolls_and_searches(b):
     finally:
         if b.find(ident=prefs.SIDEBAR):
             prefs.close_native(b)
-        _clean(b, online)
+        _clean(b, online, off)

@@ -1132,7 +1132,8 @@ static wmOperatorStatus fly_invoke(bContext *C, wmOperator *op, const wmEvent *e
 {
   RegionView3D *rv3d = CTX_wm_region_view3d(C);
 
-  if (RV3D_LOCK_FLAGS(rv3d) & RV3D_LOCK_ANY_TRANSFORM) {
+  /* -=S=- (12-09): nor where the view's rotation is the gizmo's alone. */
+  if (RV3D_LOCK_FLAGS(rv3d) & (RV3D_LOCK_ANY_TRANSFORM | RV3D_LOCK_ROTATION_GIZMO_ONLY)) {
     return OPERATOR_CANCELLED;
   }
 

@@ -375,7 +375,7 @@ static UIImage *row_picture(const SearchRow &row)
                                       UITableViewCellSelectionStyleNone;
   /* (The row Blender has active: what Return picks, and what a keyboard's arrows move.) */
   UIBackgroundConfiguration *ground = [UIBackgroundConfiguration listPlainCellConfiguration];
-  ground.backgroundColor = (at.row == _active) ? [SKTheme.accent colorWithAlphaComponent:0.28] :
+  ground.backgroundColor = (at.row == _active) ? [SKTheme.highlight colorWithAlphaComponent:0.28] :
                                                  UIColor.clearColor;
   ground.cornerRadius = 8.0;
   cell.backgroundConfiguration = ground;

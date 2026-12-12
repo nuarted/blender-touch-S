@@ -22,7 +22,8 @@ OTHER_WORKSPACES = ("Model", "Modeling", "Layout", "Animation", "Shading", "Comp
 def test_a_fresh_start_is_in_sculpting_and_offers_no_other_workspace(b):
     b.wait_until(lambda: b.py(STATE)[:2] == ["Sculpting", "SCULPT"],
                  what="Sculpting and Sculpt Mode", timeout=10.0)
-    name = b.one(text="Sculpt", cls="UIButton*")
+    # (The name is a menu button since the More buttons, 12-09.)
+    name = b.one(text="Sculpt", cls="GHOSTMenuButton")
     assert name.frame[1] < 80, name
     # The name offers no menu (a pull-down's menu is UIKit's own, outside the app's views on the
     # Mac: `bench.system_menu` reads it; with none it says so).

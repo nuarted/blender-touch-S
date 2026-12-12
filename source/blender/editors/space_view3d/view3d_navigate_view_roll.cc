@@ -186,6 +186,20 @@ static const EnumPropertyItem prop_view_roll_items[] = {
     {0, nullptr, 0, nullptr, nullptr},
 };
 
+/** -=S=- (12-09, decision 45): no roll where the view's rotation is the gizmo's alone. */
+static bool viewroll_poll(bContext *C)
+{
+  if (!ED_operator_rv3d_user_region_poll(C)) {
+    return false;
+  }
+  View3D *v3d;
+  ARegion *region;
+  if (ED_view3d_context_user_region(C, &v3d, &region)) {
+    return !ED_view3d_rotation_gizmo_only(static_cast<const RegionView3D *>(region->regiondata));
+  }
+  return true;
+}
+
 static wmOperatorStatus viewroll_exec(bContext *C, wmOperator *op)
 {
   ViewOpsData *vod;
@@ -319,7 +333,7 @@ void VIEW3D_OT_view_roll(wmOperatorType *ot)
   ot->invoke = viewroll_invoke;
   ot->exec = viewroll_exec;
   ot->modal = viewroll_modal;
-  ot->poll = ED_operator_rv3d_user_region_poll;
+  ot->poll = viewroll_poll;
   ot->cancel = view3d_navigate_cancel_fn;
 
   /* flags */

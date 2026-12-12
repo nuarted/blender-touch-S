@@ -33,6 +33,9 @@ static UIWindow *g_key_before = nil;
 static std::string g_state;
 static std::function<void()> g_confirmed;
 static std::function<void()> g_cancelled;
+/** -=S=- (editors, 12-09): the confirm button off (one Import with no Type chosen yet). */
+static bool g_confirm_off = false;
+static std::string g_confirm_name;
 
 /** The views go (the rows first: they are bound to the operator's properties, which Blender
  * frees once the dialog is answered); neither callback runs here. */
@@ -52,6 +55,11 @@ static bool confirm_pressed();
 - (void)sk_dropRows;
 - (BOOL)sk_hasRows;
 - (UIView *)sk_rowsView;
+/** -=S=- (editors, 12-09): the rows taken down now, the sheet kept (another operator's rows come
+ * with #sk_reloadWithTitle:). */
+- (void)sk_clearRows;
+/** A new title and the rows asked for again, for the sheet's width. */
+- (void)sk_reloadWithTitle:(NSString *)title;
 @end
 
 @implementation SHSettingsSheetController {
@@ -162,6 +170,21 @@ static bool confirm_pressed();
   _request_rows = nil;
 }
 
+- (void)sk_clearRows
+{
+  [_rows removeFromSuperview];
+  _rows = nil;
+}
+
+- (void)sk_reloadWithTitle:(NSString *)title
+{
+  [self sk_clearRows];
+  self.navigationItem.title = title;
+  _asked_width = 0.0;
+  [self.view setNeedsLayout];
+  [self.view layoutIfNeeded];
+}
+
 - (BOOL)sk_hasRows
 {
   return _rows != nil;
@@ -248,7 +271,7 @@ static void closed_by_user(const bool animated)
 /** The confirm button: the sheet goes (its rows at once), then the confirm callback, once. */
 static bool confirm_pressed()
 {
-  if (g_window == nil || !g_confirmed) {
+  if (g_window == nil || !g_confirmed || g_confirm_off) {
     return false;
   }
   std::function<void()> confirmed = std::move(g_confirmed);
@@ -310,6 +333,8 @@ bool settings_sheet_show(const std::string &title,
   kit_setup((__bridge void *)window);
   [window makeKeyAndVisible];
   g_window = window;
+  g_confirm_off = false;
+  g_confirm_name = confirm;
   g_confirmed = std::move(confirmed);
   g_cancelled = std::move(cancelled);
   g_state = "'" + title + "', confirm '" + confirm + "', " + described;
@@ -328,6 +353,27 @@ void settings_sheet_set_rows(void *retained_view, const float width)
   /* (Taken over here whatever happens next: a sheet closed meanwhile just lets it go.) */
   UIView *rows = (__bridge_transfer UIView *)retained_view;
   [sheet_controller() sk_setRows:rows width:CGFloat(width)];
+}
+
+void settings_sheet_set_confirm_enabled(const bool enabled)
+{
+  g_confirm_off = !enabled;
+  [sheet_controller() navigationItem].rightBarButtonItem.enabled = enabled;
+}
+
+void settings_sheet_rows_clear()
+{
+  [sheet_controller() sk_clearRows];
+}
+
+void settings_sheet_reload(const std::string &title, const std::string &described)
+{
+  if (g_window == nil) {
+    return;
+  }
+  g_state = "'" + title + "', confirm '" + g_confirm_name + "', " + described;
+  trace("settings sheet: %s (reloaded)", g_state.c_str());
+  [sheet_controller() sk_reloadWithTitle:[NSString stringWithUTF8String:title.c_str()] ?: @""];
 }
 
 bool settings_sheet_showing()
@@ -356,7 +402,7 @@ std::string settings_sheet_dev_state()
       above++;
     }
   }
-  return "settings sheet " + g_state +
+  return "settings sheet " + g_state + (g_confirm_off ? ", confirm off" : "") +
          ([sheet_controller() sk_hasRows] ? ", rows shown" : ", NO ROWS SHOWN") +
          (above == 0 ? "; top" : "; UNDER " + std::to_string(above) + " windows FAIL") +
          (g_window.isKeyWindow ? ", key" : ", not key");

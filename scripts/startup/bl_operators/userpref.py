@@ -80,6 +80,17 @@ def _wm_wait_cursor(value):
                 window.cursor_modal_restore()
 
 
+def _sharit_preferences_show_native():
+    # -=S=- (audio, 12-08, with interface): the native Preferences sheet at Blender's current
+    # section (shown, or switched to it), instead of Blender's own Preferences window over it.
+    # False elsewhere, or when the section isn't native: the caller then shows Blender's window.
+    try:
+        import sharit_addons
+    except ImportError:
+        return False
+    return sharit_addons.preferences_show_native()
+
+
 class PREFERENCES_OT_keyconfig_activate(Operator):
     bl_idname = "preferences.keyconfig_activate"
     bl_label = "Activate Keyconfig"
@@ -984,7 +995,10 @@ class PREFERENCES_OT_addon_show(Operator):
             context.window_manager.addon_search = bl_info["name"]
 
             # No need to show the editor if it is already visible in the main window.
-            if 'PREFERENCES' not in (area.type for area in context.screen.areas):
+            # -=S=-: the native sheet first (`_sharit_preferences_show_native`).
+            if _sharit_preferences_show_native():
+                pass
+            elif context.screen and 'PREFERENCES' not in (area.type for area in context.screen.areas):
                 bpy.ops.screen.userpref_show('INVOKE_DEFAULT')
 
         return {'FINISHED'}

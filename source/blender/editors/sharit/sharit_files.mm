@@ -35,6 +35,8 @@
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <functional>
 #include <set>
@@ -49,6 +51,7 @@
 #include "BLI_string_ref.hh"
 
 #include "BKE_context.hh"
+#include "BKE_file_handler.hh"
 #include "BKE_idtype.hh"
 #include "BLI_linklist.hh"
 #include "BLO_readfile.hh"
@@ -67,9 +70,14 @@
 
 #include "GHOST_ISystem.hh"
 
+#include "UI_interface.hh"
+#include "UI_interface_layout.hh"
+
 #include "WM_api.hh"
 #include "WM_types.hh"
 #include "wm_event_system.hh"
+
+#include "interface_intern.hh"
 
 #include "sharit_door.hh"
 #include "sharit_internal.hh"
@@ -78,7 +86,9 @@
 
 #import "SKButton.h"
 #import "SKLabel.h"
+#import "SKItems.h"
 #import "SKPanel.h"
+#import "SKPullDown.h"
 #import "SKTextField.h"
 #import "SKTheme.h"
 
@@ -115,8 +125,23 @@ struct Pending {
   /* -=S=- (usd U4): an importer's picked files, while its Import sheet shows. */
   bool import_sheet = false;
   std::vector<std::string> import_paths;
+  /* -=S=- (editors, 12-09, one Import): the Import sheet has the Type row. */
+  bool one_import = false;
 };
 Pending g_pending;
+/** -=S=- (editors, 12-09): one Import, from the top row's Import (#SHARIT_OT_import_any): the files
+ * picked once, carried from importer to importer while the sheet's Type changes. `next`: the
+ * importer invoked for them and not yet asking for its file (#fileselect_native then shows its
+ * sheet, no picker); `by_hand`: its Type was chosen, so it gets every file, not only those its
+ * file handler takes; `cancelled`: the sheet went while the next importer was on its way. */
+struct OneImport {
+  std::vector<std::string> paths;
+  std::string next;
+  bool by_hand = false;
+  bool cancelled = false;
+};
+OneImport g_one;
+const char *const k_import_any = "SHARIT_OT_import_any";
 /** Operators whose selector was native, until Blender runs or cancels them
  * (#fileselect_native_take). */
 std::set<const wmOperator *> g_native_ops;
@@ -374,6 +399,10 @@ void answer_set(bContext *C, wmOperator *op, const Kind kind, const std::vector<
 void window_close();
 void library_show(bContext *C, const std::string &path);
 void picked(bContext *C, const std::vector<std::string> &paths);
+void answer_picked(bContext *C, const std::vector<std::string> &paths);
+void open_show();
+void one_import_begin(bContext *C, const std::vector<std::string> &paths);
+void one_import_sheet(bContext *C);
 
 /** The selector's end: Blender's own event for the operator, which runs or cancels it. */
 void finish(bContext *C, const bool execute, const std::vector<std::string> &paths)
@@ -474,43 +503,88 @@ UIViewController *window_open()
   return root;
 }
 
-NSArray<UTType *> *types_of(const std::vector<std::string> &extensions)
+/** The types the picker is asked for: a folder for a folder, otherwise any file (-=S=-, 12-09).
+ * A picker given the operator's types greys out every file whose type AS ITS FILE PROVIDER
+ * REPORTS IT conforms to none of them: Apple's providers type a file by its name's extension,
+ * a third-party one (Google Drive, Dropbox, OneDrive) by its own (a MIME type), so every file
+ * there was dimmed. The operator's extensions are checked after the pick instead, on the file's
+ * name (#answer_picked). */
+NSArray<UTType *> *picker_types(const Kind kind)
 {
-  NSMutableArray<UTType *> *types = [NSMutableArray array];
-  for (const std::string &e : extensions) {
-    if (UTType *type = [UTType typeWithFilenameExtension:ns(e)]) {
-      if (![types containsObject:type]) {
-        [types addObject:type];
-      }
+  return kind == Kind::OpenFolder ? @[ UTTypeFolder ] : @[ UTTypeItem ];
+}
+
+/** `path`'s name ends in one of `extensions` ("obj": ".obj", ".OBJ"); any name when there are
+ * none (no filter). */
+bool name_has_extension(const std::string &path, const std::vector<std::string> &extensions)
+{
+  if (extensions.empty()) {
+    return true;
+  }
+  std::string name = BLI_path_basename(path.c_str());
+  std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+  for (std::string e : extensions) {
+    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return std::tolower(c); });
+    if (name.size() > e.size() + 1 && StringRef(name).endswith("." + e)) {
+      return true;
     }
   }
-  if (std::find(extensions.begin(), extensions.end(), "blend") != extensions.end()) {
-    if (UTType *blend = [UTType typeWithIdentifier:@"org.blenderfoundation.blender.file"]) {
-      [types addObject:blend];
-    }
+  return false;
+}
+
+/** "a .obj or .mtl file": the endings `extensions` allow, for the wrong file's alert. */
+std::string extensions_phrase(const std::vector<std::string> &extensions)
+{
+  std::string r;
+  for (size_t i = 0; i < extensions.size(); i++) {
+    r += (i == 0 ? "" : i + 1 == extensions.size() ? " or " : ", ") + std::string(".") + extensions[i];
   }
-  return types.count ? types : @[ UTTypeItem ];
+  return r;
 }
 
 }  // namespace
 
-/** -=S=-: an Import or Save sheet whose operator stopped waiting some other way than by the
- * sheet's own buttons (a second selector, a file load, a closed window, a script) goes at once,
- * its rows first: they read the operator's properties (#import_rows_build, #save_rows_build),
- * which Blender has freed. Run at every main-loop turn while a sheet is up. */
+namespace {
+/** The library's contents let go of (`g_library`, defined with them below). */
+void library_forget();
+
+/** The settings sheet up is the pending selector's own: Save's, an importer's Import sheet, or
+ * Link and Append's options. */
+bool own_sheet_showing()
+{
+  return settings_sheet_showing() &&
+         (g_pending.kind == Kind::Save || g_pending.kind == Kind::Library ||
+          g_pending.import_sheet);
+}
+}  // namespace
+
+/** -=S=-: a selector whose operator stopped waiting some other way than by its own buttons (a
+ * second selector, a file load, a closed window, a script) goes at once: an Import or Save sheet,
+ * its rows first (they read the operator's properties, #import_rows_build, #save_rows_build, which
+ * Blender has freed); and (editors, 12-09) whatever stands in the selector's own window, above
+ * every other: the system's picker, a library's contents, the Replace alert. Left up, the picker
+ * still took a person's pick after a file was opened under it ("Open in" from Files, an add-on's
+ * load) and dropped it without a word, as nothing waited for it any more (#finish); and it covered
+ * every touch of the bench's next test. Run at every main-loop turn. */
 void files_sheet_watch(bContext *C)
 {
-  if (!settings_sheet_showing() || !g_pending.active ||
-      !(g_pending.kind == Kind::Save || g_pending.import_sheet))
-  {
+  if (!g_pending.active || !(own_sheet_showing() || g_window != nil)) {
     return;
   }
   if (op_alive(C, g_pending.op)) {
     return;
   }
-  trace("files: the %s sheet for %s outlived its operator: closed",
-        g_pending.import_sheet ? "Import" : "Save", g_pending.idname.c_str());
-  settings_sheet_close();
+  trace("files: the %s for %s outlived its operator: closed",
+        own_sheet_showing() ? (g_pending.import_sheet       ? "Import sheet" :
+                               g_pending.kind == Kind::Save ? "Save sheet" :
+                                                              "options sheet") :
+                              "selector's window",
+        g_pending.idname.c_str());
+  if (own_sheet_showing()) {
+    settings_sheet_close();
+  }
+  library_forget();
+  window_close();
   g_pending.import_sheet = false;
   g_pending.import_paths.clear();
   finish(C, false, {});
@@ -838,8 +912,7 @@ void open_show()
 {
   const Kind kind = g_pending.kind;
   const wmOperator *op = g_pending.op;
-  NSArray<UTType *> *types = kind == Kind::OpenFolder ? @[ UTTypeFolder ] :
-                                                         types_of(g_pending.extensions);
+  NSArray<UTType *> *types = picker_types(kind);
   auto still_this = [op]() { return g_pending.active && g_pending.op == op; };
   g_pending.picker_shown = picker_show(
       types, kind == Kind::OpenFiles, g_pending.folder,
@@ -858,12 +931,9 @@ void open_show()
             if (!still_this()) {
               return;
             }
-            if (kind == Kind::Library && !paths.empty()) {
-              library_show(C, paths[0]);
-              return;
-            }
-            /* -=S=- hook (usd U4): an importer's options come first. */
-            picked(C, paths);
+            /* (The names checked against the operator's endings first, then a library's
+             * contents or an importer's options: #answer_picked, as the bench's pick: does.) */
+            answer_picked(C, paths);
           });
         });
       },
@@ -1276,6 +1346,121 @@ static bool import_sheet_wanted(const wmOperator *op)
 
 static void import_sheet_show();
 
+/* One Import (-=S=-, editors, 12-09).
+ *
+ * The top row's Import: the picker at once (any file), the importer found from the files' endings
+ * through Blender's own file handlers, as Blender's drop finds it (`io_drop_import_file.cc`), then
+ * that importer's Import sheet with a Type row on top: every importer of Blender's Import menu,
+ * so a file no handler takes, or one several take (.svg), is imported by choosing. A Type changed
+ * ends the importer under the sheet and invokes the chosen one with the same files (#g_one): its
+ * rows come in place of the old ones, the sheet stays. */
+
+struct Importer {
+  std::string idname;
+  std::string label;
+};
+
+/** Blender's Import menu (`TOPBAR_MT_file_import`, the add-ons' rows too), its importers in order
+ * with its labels: the menu drawn as the menu search draws one, into a block never shown. */
+static std::vector<Importer> import_menu_importers(bContext *C)
+{
+  std::vector<Importer> r;
+  MenuType *mt = WM_menutype_find("TOPBAR_MT_file_import", false);
+  if (mt == nullptr || CTX_wm_window(C) == nullptr || !WM_menutype_poll(C, mt)) {
+    return r;
+  }
+  ui::Block *block = ui::block_begin(
+      C, CTX_data_scene(C), CTX_wm_window(C), nullptr, "sharit_import_types", ui::EmbossType::Emboss);
+  ui::Layout &layout = ui::block_layout(block,
+                                        ui::LayoutDirection::Vertical,
+                                        ui::LayoutType::Menu,
+                                        0,
+                                        0,
+                                        200,
+                                        0,
+                                        UI_MENU_PADDING,
+                                        ui::style_get_dpi());
+  layout.operator_context_set(wm::OpCallContext::InvokeRegionWin);
+  ui::menutype_draw(C, mt, &layout);
+  ui::block_end(C, block);
+  for (const std::unique_ptr<ui::Button> &but : block->buttons_ptrs) {
+    if (but->optype == nullptr) {
+      continue;
+    }
+    std::string label = but->drawstr.empty() ? but->str : but->drawstr;
+    const size_t sep = label.find(UI_SEP_CHAR);
+    if (sep != std::string::npos) {
+      label = label.substr(0, sep);
+    }
+    if (label.empty()) {
+      label = WM_operatortype_name(but->optype, but->opptr);
+    }
+    const std::string idname = but->optype->idname;
+    if (std::none_of(r.begin(), r.end(), [&](const Importer &i) { return i.idname == idname; })) {
+      r.push_back({idname, label});
+    }
+  }
+  ui::block_free(C, block);
+  return r;
+}
+
+/** A file handler's importer as an operator idname ("WM_OT_obj_import"; a Python handler names
+ * it "import_scene.gltf"); "" when it isn't registered. */
+static std::string handler_importer(const bke::FileHandlerType &handler)
+{
+  wmOperatorType *ot = WM_operatortype_find(handler.import_operator, true);
+  return ot ? ot->idname : "";
+}
+
+/** The importer Blender's drop would offer first for `paths` (`file_handlers_poll_file_drop`: the
+ * first handler, in Blender's order, that takes the ending of any of them, any case), one of
+ * `importers`; "" when none. (Its editor poll is not asked: nothing is dropped anywhere.) */
+static std::string import_detect(const std::vector<std::string> &paths,
+                                 const std::vector<Importer> &importers)
+{
+  const Span<std::string> span(paths.data(), int64_t(paths.size()));
+  for (const std::unique_ptr<bke::FileHandlerType> &handler : bke::file_handlers()) {
+    const std::string idname = handler_importer(*handler);
+    if (idname.empty() || std::none_of(importers.begin(), importers.end(), [&](const Importer &i) {
+          return i.idname == idname;
+        }))
+    {
+      continue;
+    }
+    if (!handler->filter_supported_paths(span).is_empty()) {
+      return idname;
+    }
+  }
+  return "";
+}
+
+/** Of `paths`, those the file handler of `idname` takes (`filter_supported_paths`, as the drop
+ * hands them over); every one when it has no handler. The others in `left`. */
+static std::vector<std::string> import_paths_for(const std::string &idname,
+                                                 const std::vector<std::string> &paths,
+                                                 std::vector<std::string> &left)
+{
+  const Span<std::string> span(paths.data(), int64_t(paths.size()));
+  for (const std::unique_ptr<bke::FileHandlerType> &handler : bke::file_handlers()) {
+    if (handler_importer(*handler) != idname) {
+      continue;
+    }
+    std::vector<std::string> taken;
+    std::vector<bool> in(paths.size(), false);
+    for (const int64_t i : handler->filter_supported_paths(span)) {
+      in[size_t(i)] = true;
+    }
+    for (size_t i = 0; i < paths.size(); i++) {
+      (in[i] ? taken : left).push_back(paths[i]);
+    }
+    return taken;
+  }
+  return paths;
+}
+
+static void one_import_sheet_show();
+static void one_import_switch(bContext *C, const std::string &idname, bool by_hand);
+
 void picked(bContext *C, const std::vector<std::string> &paths)
 {
   wmOperator *op = g_pending.op;
@@ -1286,6 +1471,89 @@ void picked(bContext *C, const std::vector<std::string> &paths)
     return;
   }
   finish(C, true, paths);
+}
+
+/** The picker's answer (the system's, or the bench's `pick:`): the files whose names end in one
+ * of the operator's extensions go on (a library's contents, or #picked: an importer's sheet, or
+ * the operator), and those left out are named in one report. None does: an alert names the file
+ * and the endings this operator takes, "Choose Another" shows the picker again in that folder
+ * for the same operator, "Cancel" ends the operator as the picker's own Cancel does. */
+void answer_picked(bContext *C, const std::vector<std::string> &paths)
+{
+  const Kind kind = g_pending.kind;
+  std::vector<std::string> taken, left;
+  for (const std::string &path : paths) {
+    (kind == Kind::OpenFolder || name_has_extension(path, g_pending.extensions) ? taken : left)
+        .push_back(path);
+  }
+  if (!taken.empty()) {
+    if (!left.empty()) {
+      std::string names;
+      for (const std::string &path : left) {
+        names += std::string(names.empty() ? "" : ", ") + BLI_path_basename(path.c_str());
+      }
+      WM_global_reportf(RPT_WARNING, "Left out, not %s: %s",
+                        extensions_phrase(g_pending.extensions).c_str(), names.c_str());
+      trace("files: %s for %s: left out %s", kind_name(kind), g_pending.idname.c_str(),
+            names.c_str());
+    }
+    if (kind == Kind::Library) {
+      library_show(C, taken[0]);
+      return;
+    }
+    if (g_pending.idname == k_import_any) {
+      /* One Import: the importer from the files' endings, its sheet with the Type row. */
+      one_import_begin(C, taken);
+      return;
+    }
+    /* -=S=- hook (usd U4): an importer's options come first. */
+    picked(C, taken);
+    return;
+  }
+  if (paths.empty()) {
+    finish(C, false, {});
+    return;
+  }
+  const wmOperator *op = g_pending.op;
+  char dir[FILE_MAX] = "";
+  BLI_path_split_dir_part(paths[0].c_str(), dir, sizeof(dir));
+  BLI_path_slash_rstrip(dir);
+  const std::string folder = dir;
+  const std::string phrase = extensions_phrase(g_pending.extensions);
+  const std::string name = paths.size() == 1 ? "\u201c" + std::string(BLI_path_basename(paths[0].c_str())) +
+                                                   "\u201d isn\u2019t a " + phrase + " file" :
+                                               "None of the " + std::to_string(paths.size()) +
+                                                   " files is a " + phrase + " file";
+  const std::string message = "This opens only " + phrase + " files. Choose another file.";
+  /* (Run through the door, #enqueue_edit, both routes: the context has its window.) */
+  const bool asked = alert_native(
+      C, name, message,
+      {{"Choose Another\u2026", 1, true, false, false}, {"Cancel", 0, false, true, false}},
+      [op, folder](bContext *C, const int id) {
+        if (!(g_pending.active && g_pending.op == op) || !op_alive(C, op)) {
+          return;
+        }
+        if (id != 1) {
+          trace("files: a wrong file for %s: cancelled", g_pending.idname.c_str());
+          finish(C, false, {});
+          return;
+        }
+        if (!folder.empty()) {
+          g_pending.folder = folder;
+        }
+        /* UIKit work outside Blender's event handling, as the first picker. */
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (g_pending.active && g_pending.op == op) {
+            open_show();
+          }
+        });
+      });
+  trace("files: %s for %s: %s, not %s: %s", kind_name(kind), g_pending.idname.c_str(),
+        paths[0].c_str(), phrase.c_str(), asked ? "asked natively" : "cancelled with a report");
+  if (!asked) {
+    WM_global_reportf(RPT_ERROR, "%s. %s", name.c_str(), message.c_str());
+    finish(C, false, {});
+  }
 }
 
 static void import_rows_build(const float width)
@@ -1330,6 +1598,42 @@ static void import_rows_build(const float width)
     UIStackView *stack = [[UIStackView alloc] init];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 8.0;
+    if (g_pending.one_import) {
+      /* -=S=- (editors, 12-09): one Import's Type, every importer of Blender's Import menu. */
+      NSMutableArray<SKEnumItem *> *items = [NSMutableArray array];
+      for (const Importer &importer : import_menu_importers(C)) {
+        [items addObject:[SKEnumItem itemWithIdentifier:ns(importer.idname)
+                                                   name:ns(importer.label)
+                                                   icon:nil]];
+      }
+      SKPullDownButton *type = [SKPullDownButton menuButtonWithItems:items];
+      type.menuTitle = @"Type";
+      type.accessibilityLabel = @"Type";
+      type.accessibilityIdentifier = @"files.import_type";
+      if (g_pending.idname == k_import_any) {
+        type.title = @"Choose\u2026";
+      }
+      else {
+        type.selectedIdentifier = ns(g_pending.idname);
+      }
+      __weak SKPullDownButton *weak_type = type;
+      [type addAction:[UIAction actionWithHandler:^(UIAction *) {
+              NSString *chosen = weak_type.selectedIdentifier;
+              if (chosen.length == 0) {
+                return;
+              }
+              const std::string idname = chosen.UTF8String;
+              enqueue_edit(nullptr, [idname](bContext *C) {
+                if (g_pending.active && g_pending.one_import && g_pending.idname != idname) {
+                  one_import_switch(C, idname, true);
+                }
+              });
+            }]
+          forControlEvents:UIControlEventValueChanged];
+      [stack addArrangedSubview:[[SKPropertyRow alloc] initWithLabel:@"Type"
+                                                             control:type
+                                                           decorator:nil]];
+    }
     [stack addArrangedSubview:file_row];
     if (options) {
       [stack addArrangedSubview:options];
@@ -1371,6 +1675,155 @@ static void import_sheet_show()
   }
 }
 
+/** One Import's sheet: the current importer's (or, with no Type yet, #SHARIT_OT_import_any's,
+ * Import off). Its answers go to whichever importer is under it when they come. */
+static void one_import_sheet_show()
+{
+  const wmOperator *op = g_pending.op;
+  const std::string title = op && op->type && op->type->name ? op->type->name : "Import";
+  auto end = [](const bool execute) {
+    enqueue_edit(nullptr, [execute](bContext *C) {
+      if (g_pending.active && g_pending.import_sheet && g_pending.one_import &&
+          op_alive(C, g_pending.op))
+      {
+        const std::vector<std::string> paths = g_pending.import_paths;
+        g_pending.import_sheet = false;
+        g_pending.import_paths.clear();
+        const bool run = execute && g_pending.idname != k_import_any;
+        g_one = OneImport();
+        finish(C, run, run ? paths : std::vector<std::string>());
+      }
+      else if (!g_one.next.empty()) {
+        /* (Closed while the next importer was on its way: it ends when it asks.) */
+        g_one.cancelled = true;
+      }
+    });
+  };
+  const bool shown = settings_sheet_show(
+      title, "Import", "file import for " + g_pending.idname + "; type " +
+                           (g_pending.idname == k_import_any ? "none" : g_pending.idname),
+      [](const float width) { import_rows_build(width); },
+      [=]() { end(true); },
+      [=]() { end(false); });
+  if (!shown) {
+    end(false);
+    return;
+  }
+  settings_sheet_set_confirm_enabled(g_pending.idname != k_import_any);
+}
+
+/** The importer under one Import's sheet changed to `idname`: the rows go (they read the old
+ * operator), the old operator ends as a Cancel ends it, the new one is invoked and asks for its
+ * file (#fileselect_native answers with the files picked, #one_import_sheet). */
+static void one_import_switch(bContext *C, const std::string &idname, const bool by_hand)
+{
+  wmOperatorType *ot = WM_operatortype_find(idname.c_str(), true);
+  if (ot == nullptr) {
+    return;
+  }
+  if (settings_sheet_showing()) {
+    settings_sheet_rows_clear();
+  }
+  if (g_pending.active) {
+    g_pending.import_sheet = false;
+    g_pending.import_paths.clear();
+    finish(C, false, {});
+  }
+  g_one.next = ot->idname;
+  g_one.by_hand = by_hand;
+  g_one.cancelled = false;
+  trace("files: one Import: %s%s for %d files", ot->idname, by_hand ? " (chosen)" : "",
+        int(g_one.paths.size()));
+  const wmOperatorStatus status = door::operator_call(C, ot, true);
+  if (!(status & OPERATOR_RUNNING_MODAL) && !g_one.next.empty()) {
+    /* (It didn't ask for a file: its poll failed here, or it runs at once.) */
+    g_one = OneImport();
+    settings_sheet_close();
+    WM_global_reportf(RPT_ERROR, "%s can\u2019t import here", WM_operatortype_name(ot, nullptr).c_str());
+  }
+}
+
+void one_import_begin(bContext *C, const std::vector<std::string> &paths)
+{
+  g_one = OneImport();
+  g_one.paths = paths;
+  const std::string detected = import_detect(paths, import_menu_importers(C));
+  trace("files: one Import: %d files, %s", int(paths.size()),
+        detected.empty() ? "no importer takes them" : detected.c_str());
+  if (detected.empty()) {
+    /* No handler takes them: the sheet with Type unset, Import off until one is chosen. */
+    g_pending.one_import = true;
+    g_pending.import_sheet = true;
+    g_pending.import_paths = paths;
+    one_import_sheet_show();
+    return;
+  }
+  one_import_switch(C, detected, false);
+}
+
+/** The chosen importer asked for its file: its sheet, with the files its handler takes (every one
+ * when its Type was chosen by hand); the others named in one report. */
+void one_import_sheet(bContext *C)
+{
+  if (g_one.cancelled) {
+    g_one = OneImport();
+    finish(C, false, {});
+    return;
+  }
+  std::vector<std::string> left;
+  std::vector<std::string> paths = g_one.by_hand ?
+                                       g_one.paths :
+                                       import_paths_for(g_pending.idname, g_one.paths, left);
+  if (paths.empty()) {
+    paths = g_one.paths;
+    left.clear();
+  }
+  if (!left.empty()) {
+    std::string names;
+    for (const std::string &path : left) {
+      names += std::string(names.empty() ? "" : ", ") + BLI_path_basename(path.c_str());
+    }
+    WM_global_reportf(RPT_WARNING, "Left out of this import: %s", names.c_str());
+  }
+  g_pending.one_import = true;
+  g_pending.import_sheet = true;
+  g_pending.import_paths = paths;
+  const wmOperator *op = g_pending.op;
+  if (settings_sheet_showing()) {
+    settings_sheet_reload(op->type->name ? op->type->name : "Import",
+                          "file import for " + g_pending.idname + "; type " + g_pending.idname);
+    settings_sheet_set_confirm_enabled(true);
+  }
+  else {
+    one_import_sheet_show();
+  }
+}
+
+/** The top row's Import (#one_import_begin): a file of any type asked for. Run without the
+ * native picker (Blender's own File Browser, outside Touch) it has no importer: it says so. */
+static wmOperatorStatus import_any_exec(bContext * /*C*/, wmOperator *op)
+{
+  BKE_report(op->reports, RPT_ERROR, "Choose the file\u2019s type: File > Import");
+  return OPERATOR_CANCELLED;
+}
+
+static void SHARIT_OT_import_any(wmOperatorType *ot)
+{
+  ot->name = "Import";
+  ot->idname = k_import_any;
+  ot->description = "Import a file: its importer found from its name, its settings in one sheet";
+  ot->invoke = WM_operator_filesel;
+  ot->exec = import_any_exec;
+  ot->poll = WM_operator_winactive;
+  WM_operator_properties_filesel(ot,
+                                 0,
+                                 FILE_SPECIAL,
+                                 FILE_OPENFILE,
+                                 WM_FILESEL_FILEPATH | WM_FILESEL_DIRECTORY | WM_FILESEL_FILES,
+                                 FILE_DEFAULTDISPLAY,
+                                 FILE_SORT_DEFAULT);
+}
+
 /** \} */
 
 /** What the operator starts with (its `filepath`, as its invoke set it): the name without its
@@ -1403,6 +1856,11 @@ void save_begin(wmOperator *op)
  * \{ */
 
 SHLibraryListController *g_library = nil;
+
+void library_forget()
+{
+  g_library = nil;
+}
 
 /** The operator's answer as Blender's File Browser gives it from a library: `directory`
  * "<file>.blend/<Group>/", `filename` the first name, `files` every name. */
@@ -1541,9 +1999,11 @@ bool fileselect_native(bContext *C, wmOperator *op)
    * another window, is cancelled through Blender.) So a record never outlives its picker, and
    * none can read as native for a later operator at the same address. */
   if (g_pending.active && g_pending.op != op) {
-    if (g_pending.kind == Kind::Save || g_pending.import_sheet /* -=S=- */) {
+    /* (editors, 12-09: Link and Append's options sheet and its contents' list too.) */
+    if (own_sheet_showing()) {
       settings_sheet_close();
     }
+    library_forget();
     window_close();
     trace("files: %s for %s: replaced by a selector for %s", kind_name(g_pending.kind),
           g_pending.idname.c_str(), op ? op->type->idname : "?");
@@ -1600,6 +2060,18 @@ bool fileselect_native(bContext *C, wmOperator *op)
   g_start_folder_next.clear();
   trace("files: %s for %s (%d extensions)", kind_name(pending.kind), op->type->idname,
         int(pending.extensions.size()));
+  if (!g_one.next.empty() && g_one.next == op->type->idname && pending.kind != Kind::Save) {
+    /* -=S=- (editors, 12-09): the importer one Import's Type chose, its files picked already:
+     * its sheet, not a picker. */
+    g_one.next.clear();
+    g_pending.one_import = true;
+    enqueue_edit(nullptr, [op](bContext *C) {
+      if (g_pending.active && g_pending.op == op && op_alive(C, op)) {
+        one_import_sheet(C);
+      }
+    });
+    return true;
+  }
   /* UIKit work outside Blender's event handling. */
   dispatch_async(dispatch_get_main_queue(), ^{
     if (!(g_pending.active && g_pending.op == op)) {
@@ -1613,6 +2085,11 @@ bool fileselect_native(bContext *C, wmOperator *op)
     }
   });
   return true;
+}
+
+void files_operatortypes()
+{
+  WM_operatortype_append(SHARIT_OT_import_any);
 }
 
 bool fileselect_native_take(const wmOperator *op)
@@ -1751,6 +2228,12 @@ void files_check_tick(bContext *C)
         answer += " " + e;
       }
       answer += g_pending.extensions.empty() ? " any" : "";
+      if (g_pending.kind != Kind::Save) {
+        answer += "; picker types";
+        for (UTType *type in picker_types(g_pending.kind)) {
+          answer += std::string(" ") + (type.identifier.UTF8String ?: "?");
+        }
+      }
       answer += g_window != nil ? "; system picker shown" : "; no system picker";
       answer += " (picker " + std::to_string(g_pickers_shown) + ")";
       if (g_pending.kind == Kind::Save) {
@@ -1816,16 +2299,17 @@ void files_check_tick(bContext *C)
     if (!exist) {
       answer = "no such file FAIL";
     }
-    else if (g_pending.kind == Kind::Library) {
-      /* (As the picker's own answer: a library's contents next, not the operator's end.) */
-      window_close();
-      library_show(C, paths[0]);
-      answer = "picked " + std::to_string(paths.size());
-    }
     else {
+      /* As the picker's own answer: the names checked against the operator's endings, then a
+       * library's contents or an importer's Import sheet (-=S=- usd U4). */
       window_close();
-      /* -=S=- hook (usd U4): as the picker's answer (an importer's Import sheet next). */
-      picked(C, paths);
+      /* (Through the door, as the picker's answer comes: #open_show.) */
+      const wmOperator *op = g_pending.op;
+      enqueue_edit(nullptr, [op, paths](bContext *C) {
+        if (g_pending.active && g_pending.op == op) {
+          answer_picked(C, paths);
+        }
+      });
       answer = "picked " + std::to_string(paths.size());
     }
   }

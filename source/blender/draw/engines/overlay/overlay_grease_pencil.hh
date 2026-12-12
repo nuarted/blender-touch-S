@@ -23,6 +23,7 @@
 
 #include "draw_cache.hh"
 #include "draw_manager_text.hh"
+#include "sharit_grease_pencil_stroke.hh" /* -=S=-: the stroke being drawn. */
 
 #include "overlay_base.hh"
 
@@ -339,12 +340,24 @@ class GreasePencil : Overlay {
       pass.push_constant("gp_depth_plane", &plane.plane);
     }
 
+    /* -=S=- (12-09): while the draw tool's stroke grows, the kept buffers of everything else and
+     * the stroke's own, as the Grease Pencil engine draws them
+     * (`sharit_grease_pencil_stroke.hh`): this pass asked for the whole object's buffers for
+     * every sample of the Pencil too. Every hunk of it in this function has "split" in it. */
+    const draw::GreasePencilStrokeSplit *split = draw::DRW_cache_grease_pencil_stroke_split_get(
+        scene, ob);
+
     int t_offset = 0;
     const Vector<DrawingInfo> drawings = retrieve_visible_drawings(*scene, grease_pencil, true);
-    for (const DrawingInfo info : drawings) {
+    for (const int drawing_i : drawings.index_range()) {
+      const DrawingInfo info = drawings[drawing_i];
+      const int split_curve = split ? split->curve_in_drawing(drawing_i) : -1;
 
-      gpu::VertBuf *position_tx = draw::DRW_cache_grease_pencil_position_buffer_get(scene, ob);
-      gpu::VertBuf *color_tx = draw::DRW_cache_grease_pencil_color_buffer_get(scene, ob);
+      gpu::VertBuf *position_tx = split ? split->kept_position_buf :
+                                          draw::DRW_cache_grease_pencil_position_buffer_get(
+                                              scene, ob);
+      gpu::VertBuf *color_tx = split ? split->kept_color_buf :
+                                       draw::DRW_cache_grease_pencil_color_buffer_get(scene, ob);
 
       pass.push_constant("gp_stroke_order3d", is_stroke_order_3d);
       pass.bind_texture("gp_pos_tx", position_tx);
@@ -416,15 +429,35 @@ class GreasePencil : Overlay {
                                          int(cyclic[curve_i] && (points.size() >= 3)));
 
         if (hide_material || hide_onion) {
+          if (curve_i == split_curve) {
+            return; /* -=S=-: not in the kept batch. */
+          }
           t_offset += num_stroke_triangles;
           t_offset += num_stroke_vertices * 2;
           return;
         }
 
-        gpu::Batch *geom = draw::DRW_cache_grease_pencil_get(scene, ob);
-
         const bool show_stroke = !hide_stroke[curve_i];
         const bool show_fill = (num_stroke_triangles != 0) && active_filled;
+
+        if (curve_i == split_curve) {
+          /* -=S=-: the stroke being drawn, from its own batch: its fill's triangles, then its
+           * points. */
+          const int fill_count = split->fill_triangles_num * 3;
+          const int first = show_fill ? 0 : fill_count;
+          const int count = (show_fill ? fill_count : 0) +
+                            (show_stroke ? num_stroke_vertices * 2 * 3 : 0);
+          if (count > 0) {
+            pass.bind_texture("gp_pos_tx", split->stroke_position_buf);
+            pass.bind_texture("gp_col_tx", split->stroke_color_buf);
+            pass.draw(split->stroke_geom, 1, count, first, res_handle, select_id.get());
+            pass.bind_texture("gp_pos_tx", position_tx);
+            pass.bind_texture("gp_col_tx", color_tx);
+          }
+          return;
+        }
+
+        gpu::Batch *geom = split ? split->kept_geom : draw::DRW_cache_grease_pencil_get(scene, ob);
 
         if (show_fill) {
           const int v_first = t_offset * 3;

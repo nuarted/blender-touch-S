@@ -44,6 +44,16 @@
 - (void)setTabs:(NSArray<SKEnumItem *> *)items selected:(nullable NSString *)identifier;
 @property(nonatomic, nullable, copy) void (^tabPicked)(NSString *identifier);
 
+/** (editors, 12-07: decision 40) A line of state after the name (`<identifier>.detail`): the
+ * Text Editor's file and whether it is saved, in place of Blender's footer. nil hides it. */
+- (void)setDetail:(nullable NSString *)detail;
+
+/** (editors, 12-07: decision 40) The editor's sidebar (and tool region) as native panels: a
+ * button before the pane's own (`<identifier>.sidebar`, "Sidebar") that calls #sidebarAction,
+ * shown while the editor has them described (Blender's own regions are hidden in the pane then). */
+@property(nonatomic) BOOL sidebarShown;
+@property(nonatomic, nullable, copy) void (^sidebarAction)(UIView *from);
+
 /** The editor's header groups show (NO: an editor without a native header; the name and the
  * button alone). */
 @property(nonatomic) BOOL groupsShown;

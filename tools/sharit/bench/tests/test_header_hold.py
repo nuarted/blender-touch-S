@@ -303,7 +303,12 @@ def test_the_paint_modes_symmetry_popovers_fit_what_they_hold(b):
             assert button, "%s: no Symmetry button in the row: %r" % (mode, [
                 (v.cls, v.text, v.get("v"), v.frame[:2]) for v in b.views()
                 if "ymm" in v.text or "irror" in (v.get("v") or "")])
-            b.tap(button[0], settle=0.6)
+            # (-=S=- 12-09: Sculpt Mode's opens on a hold, a tap switches the mirror; Texture
+            # Paint's plain button opens on a tap.)
+            if button[0].cls == "SHSymmetryButton":
+                b.long_press(button[0], ms=800, settle=0.6)
+            else:
+                b.tap(button[0], settle=0.6)
             b.wait_for(ident=panel, cls="SKSection", timeout=6.0)
             time.sleep(0.8)
             _popover_fits(b, mode)

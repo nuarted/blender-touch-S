@@ -12,6 +12,7 @@
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 
+#include "BLI_math_matrix_c.hh"
 #include "BLI_math_vector_c.hh"
 #include "BLI_string.hh"
 #include "BLI_utildefines.hh"
@@ -44,6 +45,11 @@
 
 #include "transform.hh"
 #include "transform_convert.hh"
+#include "transform_orientations.hh"
+#include "transform_snap.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "transform_mode.hh"
+#endif
 
 namespace blender {
 
@@ -362,6 +368,41 @@ static void transformops_loopsel_hack(bContext *C, wmOperator *op)
 #  error "loopslide hack removed!"
 #endif /* USE_LOOPSLIDE_HACK */
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* (-=S=- editors, 12-10, the user) The axis puck's Frame, pressed mid-transform: the transform
+ * held (#ios_transform_frame_hold) while the view frames, then re-based on the view framed and the
+ * finger where it is (#ios_transform_frame_release); it stays as it was until the finger moves. */
+static const TransInfo *g_ios_held = nullptr;
+/** 1: the view framing (every pointer move and edit dropped); 2: re-based, the finger not moved
+ * since (`g_ios_held_at`). */
+static int g_ios_held_phase = 0;
+static float2 g_ios_held_at(0.0f);
+
+/** True: `event` doesn't reach the held transform. */
+static bool ios_transform_held_drops(const TransInfo *t, const wmEvent *event)
+{
+  if (t != g_ios_held) {
+    return false;
+  }
+  const bool motion = ISMOUSE_MOTION(event->type);
+  if (g_ios_held_phase == 1) {
+    /* (Confirming and cancelling still work: a finger lifted ends the transform as it stands.) */
+    if (motion) {
+      return true;
+    }
+    return event->type == EVT_MODAL_MAP && !ELEM(event->val, TFM_MODAL_CONFIRM, TFM_MODAL_CANCEL);
+  }
+  if (motion && float2(event->mval) == g_ios_held_at) {
+    return true;
+  }
+  if (motion) {
+    g_ios_held = nullptr; /* (The finger moved: the transform goes on from here.) */
+    g_ios_held_phase = 0;
+  }
+  return false;
+}
+#endif
+
 static void transformops_exit(bContext *C, wmOperator *op)
 {
 #ifdef USE_LOOPSLIDE_HACK
@@ -369,6 +410,12 @@ static void transformops_exit(bContext *C, wmOperator *op)
 #endif
 
   TransInfo *t = static_cast<TransInfo *>(op->customdata);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (t == g_ios_held) {
+    g_ios_held = nullptr;
+    g_ios_held_phase = 0;
+  }
+#endif
   saveTransform(C, t, op);
   MEM_delete(t);
   op->customdata = nullptr;
@@ -416,6 +463,12 @@ static wmOperatorStatus transform_modal(bContext *C, wmOperator *op, const wmEve
 
   TransInfo *t = static_cast<TransInfo *>(op->customdata);
   const eTfmMode mode_prev = t->mode;
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  if (ios_transform_held_drops(t, event)) {
+    return OPERATOR_RUNNING_MODAL;
+  }
+#endif
 
 #if defined(WITH_INPUT_NDOF) && 0
   /* Stable 2D mouse coords map to different 3D coords while the 3D mouse is active
@@ -504,6 +557,148 @@ static wmOperatorStatus transform_modal(bContext *C, wmOperator *op, const wmEve
 
   return exit_code;
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+bool ios_transform_state(const wmOperator *op, IOSTransformState *r_state)
+{
+  if (op && op->type && (op->type->flag & OPTYPE_MACRO) && op->opm) {
+    op = op->opm; /* (A macro's running part: Extrude's move.) */
+  }
+  if (op == nullptr || op->type == nullptr || op->type->modal != transform_modal ||
+      op->customdata == nullptr)
+  {
+    return false;
+  }
+  TransInfo *t = static_cast<TransInfo *>(op->customdata);
+  if (t->flag & T_NO_CONSTRAINT) {
+    return false;
+  }
+  *r_state = IOSTransformState();
+  r_state->is_2d = (t->flag & T_2D_EDIT) != 0;
+  if (t->con.mode & CON_APPLY) {
+    const int bits[3] = {CON_AXIS0, CON_AXIS1, CON_AXIS2};
+    for (int i = 0; i < 3; i++) {
+      if (t->con.mode & bits[i]) {
+        r_state->axes |= 1 << i;
+      }
+    }
+    if (ELEM(r_state->axes, 1, 2, 4)) {
+      r_state->axis = r_state->axes == 1 ? 0 : (r_state->axes == 2 ? 1 : 2);
+    }
+    if (const char *name = transform_orientations_spacename_get(t, t->orient[t->orient_curr].type))
+    {
+      STRNCPY(r_state->orientation, name);
+    }
+  }
+  r_state->snap_invert = (t->modifiers & MOD_SNAP_INVERT) != 0;
+  r_state->snap_active = transform_snap_is_active(t);
+  return true;
+}
+
+/** (12-10) The running transform's own #TransInfo (as #ios_transform_state takes it), or null. */
+static TransInfo *ios_transform_info(const wmOperator *op)
+{
+  IOSTransformState state;
+  if (!ios_transform_state(op, &state)) {
+    return nullptr;
+  }
+  if ((op->type->flag & OPTYPE_MACRO) && op->opm) {
+    op = op->opm;
+  }
+  return static_cast<TransInfo *>(op->customdata);
+}
+
+ARegion *ios_transform_region(const wmOperator *op, ScrArea **r_area)
+{
+  TransInfo *t = ios_transform_info(op);
+  *r_area = t ? t->area : nullptr;
+  return t ? t->region : nullptr;
+}
+
+void ios_transform_frame_hold(wmOperator *op)
+{
+  TransInfo *t = ios_transform_info(op);
+  if (t == nullptr || t->spacetype != SPACE_VIEW3D) {
+    return;
+  }
+  g_ios_held = t;
+  g_ios_held_phase = 1;
+}
+
+void ios_transform_frame_release(wmOperator *op, const int mval[2])
+{
+  TransInfo *t = ios_transform_info(op);
+  if (t == nullptr || t != g_ios_held || g_ios_held_phase != 1) {
+    return;
+  }
+  /* The view framed: its matrices again (the smooth view's last step set the view; its matrices
+   * follow at the next drawing), the pointer's start rescaled for the new zoom and centre (as
+   * #transform_modal after a navigation). */
+  ED_view3d_update_viewmat(
+      t->depsgraph, t->scene, static_cast<View3D *>(t->view), t->region, nullptr, nullptr, nullptr, false);
+  transformViewUpdate(t);
+  const float2 mval_now = {float(mval[0]), float(mval[1])};
+  t->mval = mval_now;
+
+  /* The re-base: the pointer's start where the finger is now (a zero move from here), and
+   * Blender's own #TransInfo::values_modal_offset (a modal transform's starting value, as a
+   * gizmo's) set so that zero move gives exactly what the transform has now: the finger's next
+   * move goes on from it. (Nothing is applied until then, so it stays exactly as it is.) */
+  bool rebase = !(t->flag & T_INPUT_IS_VALUES_FINAL) && !hasNumInput(&t->num);
+  if (rebase) {
+    switch (t->mode) {
+      case TFM_TRANSLATION:
+        /* (#applyTranslation: the move is #TransInfo::spacemtx times the values plus the offset;
+         * the values final are the move in that space.) */
+        copy_v3_v3(t->values_modal_offset, t->values_final);
+        if (t->region->regiontype == RGN_TYPE_WINDOW) {
+          /* The finger's points turned into a move at the depth where the selection is now (as
+           * a drag starting there in the view framed), not where it started (#calculateZfac). */
+          float3 moved;
+          mul_v3_m3v3(moved, t->spacemtx, t->values_final);
+          t->zfac = ED_view3d_calc_zfac(static_cast<const RegionView3D *>(t->region->regiondata),
+                                        float3(t->center_global) + moved);
+        }
+        break;
+      case TFM_ROTATION: {
+        /* (#applyRotation: the angle the values plus the offset, its sign flipped when the axis
+         * points at the screen, in the view framed.) */
+        float3 axis;
+        transform_mode_rotation_axis_get(t, axis);
+        t->values_modal_offset[0] = transform_mode_is_axis_pointing_to_screen(t, axis) ?
+                                        -t->values_final[0] :
+                                        t->values_final[0];
+        break;
+      }
+      case TFM_RESIZE:
+        /* (#applyResize: the ratio, 1 for no move, plus the offset.) */
+        for (int i = 0; i < 3; i++) {
+          t->values_modal_offset[i] = t->values_final[i] - 1.0f;
+        }
+        break;
+      default:
+        rebase = false;
+        break;
+    }
+  }
+  if (rebase) {
+    transform_input_reset(t, mval_now);
+    transform_input_virtual_mval_reset(t);
+    if (t->mode == TFM_RESIZE) {
+      /* (As the spring input's start: the distance from the centre to the pointer's start.) */
+      t->mouse.factor = len_v2v2(t->mouse.center, t->mouse.imval);
+      if (t->mouse.factor == 0.0f) {
+        t->mouse.factor = 1.0f;
+      }
+    }
+    /* (The values for no move, so an edit before the finger moves applies the same.) */
+    applyMouseInput(t, &t->mouse, mval_now, t->values);
+  }
+  g_ios_held_at = mval_now;
+  g_ios_held_phase = 2;
+  ED_region_tag_redraw(t->region);
+}
+#endif
 
 static void transform_cancel(bContext *C, wmOperator *op)
 {

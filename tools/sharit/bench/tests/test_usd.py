@@ -1205,7 +1205,22 @@ def _top_button(b, name):
 
 
 def _menu_rows(b, name):
-    """Touch's top-row button `name` tapped; the rows of the menu it opened."""
+    """Touch's top-row button `name` tapped; the rows of the menu it opened. "Import": the format
+    rows of File > Import (Blender's `TOPBAR_MT_file_import`), through Menus > File, since the top
+    row's Import picks a file at once and finds its type (-=S=- one Import, 12-09,
+    `test_one_import.py`)."""
+    if name == "Import":
+        b.tap(_top_button(b, "Menus"))
+        b.tap(b.wait_for(text="File", cls=MENU_ROW, timeout=3.0))
+        b.wait_until(lambda: [r for r in b.find(cls=MENU_ROW) if r.text == "Import"], timeout=3.0,
+                     what="File's Import row")
+        row = [r for r in b.find(cls=MENU_ROW) if r.text == "Import"][0]
+        b.tap(row)
+        b.wait_until(lambda: [r for r in b.find(cls=MENU_ROW) if "(.obj)" in r.text], timeout=3.0,
+                     what="File > Import's rows")
+        b.wait_at_rest(cls=MENU_ROW)
+        return sorted([r for r in b.find(cls=MENU_ROW) if r.frame[0] > row.frame[0] + 1.0],
+                      key=lambda r: r.frame[1])
     b.tap(_top_button(b, name))
     b.wait_at_rest(cls=MENU_ROW)
     return sorted(b.find(cls=MENU_ROW), key=lambda r: r.frame[1])

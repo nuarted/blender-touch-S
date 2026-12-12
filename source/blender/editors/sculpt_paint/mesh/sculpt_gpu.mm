@@ -65,6 +65,7 @@
 #include "sculpt_pose.hh"
 #include "sculpt_gpu_texture.hh"
 #include "sculpt_gpu_texture_msl.hh"
+#include "sculpt_gpu_warm.hh"
 
 #include "BLI_sharit_dev_switch.hh"
 
@@ -3706,6 +3707,10 @@ struct Shared {
   std::mutex mutex;
   bool tried = false;
   bool ok = false;
+  /** -=S=- (12-09): the kernels are compiled and taken up (#kernels_take_up); until then every
+   * call declines. `stroke_begun`: a stroke or a filter has begun in this run of the app. */
+  bool usable = false;
+  bool stroke_begun = false;
   id<MTLDevice> device = nil;
   id<MTLCommandQueue> queue = nil;
   id<MTLComputePipelineState> offset_pipeline = nil;
@@ -3833,49 +3838,80 @@ Shared &shared()
   return shared;
 }
 
-/** Called with the mutex held. */
+/** The module's whole kernel source: the shared brush texture sampler first
+ * (`sculpt_gpu_texture_msl.hh`), then the kernels, then Pose's shared function and its kernel
+ * (`sculpt_gpu_pose.hh`). */
+NSString *kernels_source()
+{
+  return [[[@(texture_msl) stringByAppendingString:@(kernel_source)]
+      stringByAppendingString:@(POSE_GPU_MSL)] stringByAppendingString:@(pose_kernel_source)];
+}
+
+/** The kernels, compiled ahead on their own thread (`sculpt_gpu_warm.hh`). */
+KernelWarmUp &warm_up()
+{
+  static KernelWarmUp warm;
+  return warm;
+}
+
+void kernels_ready_on_main();
+
+/** Begins the kernels' compile, if nothing began it. */
+void kernels_compile_begin()
+{
+  warm_up().start(kernels_source, "multires", kernels_ready_on_main);
+}
+
+/**
+ * Takes the kernels up if their compile is over (and begins it if nobody did): from here on
+ * #shared_ensure sets the module up with them. Called with the mutex held, and only where no
+ * stroke or filter is running: the CPU and the GPU never share a stroke.
+ */
+void kernels_take_up(Shared &s)
+{
+  if (s.usable) {
+    return;
+  }
+  if (warm_up().ready()) {
+    s.usable = true;
+  }
+  else {
+    kernels_compile_begin();
+  }
+}
+
+/** The compile is over, on the main thread between Blender's steps: the kernels are taken up
+ * here if no stroke or filter has begun yet (one that has may still be running: then the next
+ * one's begin takes them up). */
+void kernels_ready_on_main()
+{
+  Shared &s = shared();
+  std::lock_guard lock(s.mutex);
+  if (!s.stroke_begun) {
+    kernels_take_up(s);
+  }
+}
+
+/** Called with the mutex held. False until the kernels are taken up (#kernels_take_up): the
+ * caller declines and the CPU does the work. Compiles nothing: the pipelines are the warm-up's. */
 bool shared_ensure(Shared &s)
 {
   if (s.tried) {
     return s.ok;
   }
+  if (!s.usable) {
+    return false;
+  }
   s.tried = true;
-  s.device = MTLCreateSystemDefaultDevice();
+  const KernelWarmUp &warm = warm_up();
+  s.device = warm.device();
   if (s.device == nil) {
     return false;
   }
   s.queue = [s.device newCommandQueue];
-  MTLCompileOptions *options = [[MTLCompileOptions alloc] init];
-  /* IEEE math, as on the CPU: the results are checked against the CPU path. */
-  if (@available(iOS 18.0, macOS 15.0, *)) {
-    options.mathMode = MTLMathModeSafe;
-  }
-  else {
-    options.fastMathEnabled = NO;
-  }
-  NSError *error = nil;
-  /* The shared brush texture sampler first (`sculpt_gpu_texture_msl.hh`). */
-  /* Then Pose's shared function and its kernel (`sculpt_gpu_pose.hh`). */
-  NSString *source = [[[@(texture_msl) stringByAppendingString:@(kernel_source)]
-      stringByAppendingString:@(POSE_GPU_MSL)] stringByAppendingString:@(pose_kernel_source)];
-  id<MTLLibrary> library = [s.device newLibraryWithSource:source
-                                                  options:options
-                                                    error:&error];
-  if (library == nil) {
-    NSLog(@"SHARiT GPU sculpting: kernels failed to compile: %@", error);
-    return false;
-  }
   auto pipeline = [&](NSString *name) -> id<MTLComputePipelineState> {
-    id<MTLFunction> function = [library newFunctionWithName:name];
-    NSError *pipeline_error = nil;
-    id<MTLComputePipelineState> state = function ? [s.device
-                                                       newComputePipelineStateWithFunction:function
-                                                                                     error:&pipeline_error] :
-                                                   nil;
-    if (state == nil) {
-      NSLog(@"SHARiT GPU sculpting: no pipeline %@: %@", name, pipeline_error);
-    }
-    return state;
+    /* (A kernel that is missing or did not compile was logged by the warm-up.) */
+    return warm.pipeline(name);
   };
   s.offset_pipeline = pipeline(@"grids_offset");
   s.smooth_pipeline = pipeline(@"grids_smooth");
@@ -9945,6 +9981,8 @@ bool tile_normals(SubdivCCG &subdiv_ccg, const Span<uint32_t> tasks)
   Shared &s = shared();
   std::lock_guard lock(s.mutex);
   @autoreleasepool {
+    /* (-=S=- 12-09: until the kernels are taken up #shared_ensure declines and the CPU makes
+     * the normals; this call used to compile them, on the main thread.) */
     if (!shared_ensure(s)) {
       return false;
     }
@@ -9989,9 +10027,21 @@ struct RegisterTileNormals {
   RegisterTileNormals()
   {
     subdiv_ccg_gpu_tile_normals = tile_normals;
+    /* -=S=- (12-09): the kernels are compiled on their own thread a moment after the app's
+     * first frame, long before anything needs them. */
+    kernels_compile_when_app_draws(kernels_compile_begin, 1.5);
   }
 } register_tile_normals;
 
 }  // namespace
+
+/* (`sculpt_gpu_warm.hh`; called by the mesh module's #mesh_stroke_begin.) */
+void grids_kernels_stroke_begin()
+{
+  Shared &s = shared();
+  std::lock_guard lock(s.mutex);
+  s.stroke_begun = true;
+  kernels_take_up(s);
+}
 
 }  // namespace blender::ed::sculpt_paint::gpu_sculpt

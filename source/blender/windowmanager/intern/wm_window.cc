@@ -2472,6 +2472,8 @@ const GHOST_CSD_Layout *WM_window_csd_layout_get()
 #  else
 #    define WM_S_TOUCH_UX() true
 #  endif
+/* Window pixels per point (`GHOST_WindowIOS.mm`; on Android `GHOST_TouchSAndroid.cc`). */
+extern "C" float GHOST_iosPixelsPerPoint(void *ghost_window);
 
 /**
  * Touch navigation: what a finger touch does at a GHOST position, see #GHOST_TTouchRegionFlags.
@@ -2576,6 +2578,15 @@ static eWM_IOSRegionKind wm_ios_touch_region_kind(GHOST_IWindow *ghost_window,
   const int mode = ob ? ob->mode : OB_MODE_OBJECT;
 
   if (area->spacetype == SPACE_VIEW3D) {
+    /* -=S=- (editors, 12-09) The navigation gizmo: a handle's touch area, 44 points across. */
+    const View3D *v3d = area->spacedata.first_as<View3D>();
+    if (v3d && (v3d->gizmo_flag & (V3D_GIZMO_HIDE | V3D_GIZMO_HIDE_NAVIGATE)) == 0) {
+      const int mval[2] = {xy[0] - region->winrct.xmin, xy[1] - region->winrct.ymin};
+      const int reach = int(22.0f * GHOST_iosPixelsPerPoint(win->runtime->ghostwin) + 0.5f);
+      if (WM_ios_navigate_gizmo_near(region, mval, reach)) {
+        return WM_IOS_REGION_VIEW3D_NAVIGATE;
+      }
+    }
     /* A tap selects, except where a click paints or sculpts. */
     if (mode & (OB_MODE_ALL_PAINT | OB_MODE_ALL_PAINT_GPENCIL | OB_MODE_SCULPT_CURVES)) {
       return WM_IOS_REGION_VIEW3D_PAINT;
@@ -2617,6 +2628,8 @@ static int wm_ghost_touch_region_flags(GHOST_IWindow *ghost_window, int32_t x, i
       return GHOST_kTouchRegionNavigate2D;
     case WM_IOS_REGION_LIST:
       return GHOST_kTouchRegionScroll;
+    case WM_IOS_REGION_VIEW3D_NAVIGATE: /* A finger does what a click does there. */
+      break;
     case WM_IOS_REGION_OTHER:
       break;
   }
@@ -2638,6 +2651,60 @@ static bool GHOST_iosPencilSettingIgnored(int /*gesture*/)
   return false;
 }
 #  endif
+extern "C" void GHOST_iosFingerAnswerFingersWork(bool on);
+extern "C" void GHOST_iosPencilModeSet(bool on);
+
+/**
+ * -=S=- (editors, 12-09; decision 44): one finger works, as Blender's left button on content,
+ * rather than turning the view: Preferences > Input > Work with. Asked once for each gesture,
+ * when it begins (a gesture under way keeps its answer). The Touch interface only: Desktop keeps
+ * its rows (the plan's D), and the -=S=- style is outside phase B. Touch mode is the default
+ * (the user, 12-09); only the person's choice changes it, never a Pencil seen (no detection).
+ */
+static bool wm_ios_fingers_work()
+{
+  return U.interface_style.style == USER_INTERFACE_STYLE_TOUCH &&
+         U.interface_style.work_with != USER_WORK_WITH_PENCIL;
+}
+
+/** -=S=- (editors, 12-09; decision 44): Pencil mode, chosen (any interface): a finger held still
+ * where a click paints is a resting hand from the first touch, as once an Apple Pencil had been
+ * seen. Not detected: the person's choice only. */
+static bool wm_ios_pencil_mode()
+{
+  return U.interface_style.work_with == USER_WORK_WITH_PENCIL;
+}
+
+bool WM_ios_fingers_work()
+{
+  return wm_ios_fingers_work();
+}
+
+int WM_ios_gizmo_navigate_reach_px(const wmWindow *win)
+{
+  if (win == nullptr || win->runtime == nullptr || win->runtime->eventstate == nullptr ||
+      win->runtime->ghostwin == nullptr)
+  {
+    return 0;
+  }
+  if (win->runtime->eventstate->tablet.active != EVT_TABLET_NONE) {
+    return 0; /* The Apple Pencil: exact. */
+  }
+  return int(22.0f * GHOST_iosPixelsPerPoint(win->runtime->ghostwin) + 0.5f);
+}
+
+int WM_ios_gizmo_finger_reach_px(const wmWindow *win)
+{
+  if (win == nullptr || win->runtime == nullptr || win->runtime->eventstate == nullptr ||
+      win->runtime->ghostwin == nullptr || !wm_ios_fingers_work())
+  {
+    return 0;
+  }
+  if (win->runtime->eventstate->tablet.active != EVT_TABLET_NONE) {
+    return 0; /* The Apple Pencil: exact. */
+  }
+  return int(22.0f * GHOST_iosPixelsPerPoint(win->runtime->ghostwin) + 0.5f);
+}
 
 /**
  * SHARiT's input table (F4): what a gesture at a GHOST position becomes. The window's gesture
@@ -2682,8 +2749,30 @@ static int wm_ghost_ios_input_action(GHOST_IWindow *ghost_window,
   const int running = ELEM(gesture, GHOST_kIOSGestureTwoFingerDrag, GHOST_kIOSGesturePinch) ?
                           ED_sharit_running_tool_two_fingers(win) :
                           int(WM_IOS_RUNNING_NONE);
-  return WM_ios_input_action(
-      pointer, gesture, kind, state, native_style, pie_on, setting_ignore, running);
+  /* A finger's hold in Pencil mode (where a click paints, the hold is a resting hand's). */
+  const bool pencil_mode = wm_ios_pencil_mode();
+  const bool pencil_seen = gesture == GHOST_kIOSGestureHold && pencil_mode;
+  /* How one finger works (read by a finger's rows only). */
+  const bool fingers = pointer == GHOST_kIOSPointerFinger && wm_ios_fingers_work();
+  bool fingers_row = false;
+  const int action = WM_ios_input_action(pointer,
+                                         gesture,
+                                         kind,
+                                         state,
+                                         native_style,
+                                         pie_on,
+                                         setting_ignore,
+                                         running,
+                                         pencil_seen,
+                                         fingers,
+                                         &fingers_row);
+  if (pointer == GHOST_kIOSPointerFinger) {
+    /* Only an answer from a row for working with fingers (a stroke, a box, a handle's drag): a
+     * slider's or a node's left drag is the same in both modes. */
+    GHOST_iosFingerAnswerFingersWork(fingers_row);
+    GHOST_iosPencilModeSet(pencil_mode);
+  }
+  return action;
 }
 
 /** Where Blender's cursor is, for a drag that moves it by its own travel. */

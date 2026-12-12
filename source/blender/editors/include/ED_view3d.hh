@@ -1257,6 +1257,18 @@ bool ED_view3d_camera_view_pan(ARegion *region, const float event_ofs[2]);
  * \return true when the 3D Viewport is locked to its camera.
  */
 bool ED_view3d_camera_lock_check(const View3D *v3d, const RegionView3D *rv3d);
+
+/* -=S=- (12-09, decision 45): "rotation by the gizmo only" (#RV3D_LOCK_ROTATION_GIZMO_ONLY).
+ * `view3d_navigate.cc`. */
+
+/** The view's rotation is the navigation gizmo's alone. */
+bool ED_view3d_rotation_gizmo_only(const RegionView3D *rv3d);
+/** The navigation gizmo (its ball or one of its buttons) is what the user holds in this region:
+ * the gizmo map marks its gizmo before it calls the gizmo's operator. */
+bool ED_view3d_navigate_gizmo_is_modal(const ARegion *region);
+/** The one check every door to orbiting asks: true where this region's view may not be rotated
+ * by the caller (the lock is on and the caller is not the navigation gizmo). */
+bool ED_view3d_rotation_gizmo_only_refuses(const ARegion *region);
 /**
  * Copy the camera to the view before starting a view transformation.
  *
@@ -1486,6 +1498,13 @@ void ED_view3d_ios_navigation_hold(ARegion *region);
 void ED_view3d_ios_navigation_settle(bContext *C);
 #endif
 #ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * -=S=- (editors, 12-10): Frame Selected with room around it (the axis puck's Frame key): the
+ * selection centred, its box on screen filling `fill` (0..1) of the view's shorter side; a tiny
+ * selection framed as a quarter of its object's size at least. The view's rotation stays; smooth
+ * view. False: nothing selected (or not a 3D view's main region).
+ */
+bool ED_view3d_ios_frame_selected_padded(bContext *C, ScrArea *area, ARegion *region, float fill);
 /**
  * Touch: the main view's info text (the view's name, the selection, the grid unit, the engines'
  * info, the performance figures, the statistics) read for Touch's native readouts, nothing

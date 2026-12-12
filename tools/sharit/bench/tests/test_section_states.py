@@ -33,7 +33,7 @@ FACTORY = ("import bpy\nbpy.ops.wm.read_homefile(use_factory_startup=True, use_e
 
 
 def _object_tab(b):
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
     b.wait_for(text="Transform", cls="SKSectionHeader")
     time.sleep(0.6)

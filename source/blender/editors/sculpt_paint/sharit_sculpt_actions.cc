@@ -345,6 +345,20 @@ bool multires_reconstruct(bContext *C, Object *ob)
   return true;
 }
 
+bool brush_size_is_scene(bContext *C)
+{
+  /* Blender's own rule for which size a Grease Pencil draw brush draws with
+   * (`grease_pencil_utils.cc` #brush_radius_at_location: the unprojected size when the brush's
+   * size is locked to the scene; its Size field then shows that one too,
+   * `brush_basic_grease_pencil_paint_settings`). The erasers work in pixels (`erase.cc`). */
+  const Object *ob = CTX_data_active_object(C);
+  Paint *paint = BKE_paint_get_active_from_context(C);
+  const Brush *brush = paint ? BKE_paint_brush(paint) : nullptr;
+  return ob && ob->type == OB_GREASE_PENCIL && ob->mode == OB_MODE_PAINT_GREASE_PENCIL && brush &&
+         (brush->flag & BRUSH_LOCK_SIZE) != 0 &&
+         brush->gpencil_brush_type == GPAINT_BRUSH_TYPE_DRAW;
+}
+
 bool brush_value_get(bContext *C, const BrushValue which, double *r_value)
 {
   Paint *paint = BKE_paint_get_active_from_context(C);
@@ -414,6 +428,15 @@ bool brush_value_set(bContext *C, const BrushValue which, double value)
   value = std::clamp(value, range.hard_min, range.hard_max);
   switch (which) {
     case BrushValue::Size:
+      if (brush_size_is_scene(C)) {
+        /* The size the stroke is drawn at follows by the same ratio, as when Blender's own
+         * `Brush.size` is set (`rna_brush.cc` #rna_Brush_set_size: "scale unprojected size so
+         * it stays consistent with brush size"), which is what its radial control does here. */
+        const int size = std::clamp(int(std::lround(value)), 1, MAX_BRUSH_PIXEL_DIAMETER);
+        float unprojected = BKE_brush_unprojected_size_get(paint, brush);
+        BKE_brush_scale_unprojected_size(&unprojected, size, BKE_brush_size_get(paint, brush));
+        BKE_brush_unprojected_size_set(paint, brush, unprojected);
+      }
       BKE_brush_size_set(paint, brush, int(std::lround(value)));
       break;
     case BrushValue::Strength:
@@ -446,6 +469,53 @@ void symmetry_toggle(bContext *C, Object *ob, const char axis)
   if (prop) {
     RNA_property_boolean_set(&ptr, prop, !RNA_property_boolean_get(&ptr, prop));
     RNA_property_update(C, &ptr, prop);
+  }
+  WM_main_add_notifier(NC_GEOM | ND_DATA, ob->data);
+}
+
+void symmetry_tap(bContext *C, Object *ob, const bool on)
+{
+  if (ob == nullptr || ob->type != OB_MESH || ob->data == nullptr) {
+    return;
+  }
+  ID *mesh = static_cast<ID *>(ob->data);
+  PointerRNA ptr = RNA_id_pointer_create(mesh);
+  PropertyRNA *props[3] = {RNA_struct_find_property(&ptr, "use_mirror_x"),
+                           RNA_struct_find_property(&ptr, "use_mirror_y"),
+                           RNA_struct_find_property(&ptr, "use_mirror_z")};
+  int now = 0;
+  for (int i = 0; i < 3; i++) {
+    if (props[i] == nullptr) {
+      return;
+    }
+    if (RNA_property_boolean_get(&ptr, props[i])) {
+      now |= 1 << i;
+    }
+  }
+  /* The axes a tap last switched off, by mesh (its session's number: undo keeps it, another file
+   * has others). */
+  static Map<uint, int> remembered;
+  int want = 0;
+  if (on) {
+    if (now != 0) {
+      return;
+    }
+    want = remembered.lookup_default(mesh->session_uid, 1);
+    if (want == 0) {
+      want = 1;
+    }
+  }
+  else {
+    if (now == 0) {
+      return;
+    }
+    remembered.add_overwrite(mesh->session_uid, now);
+  }
+  for (int i = 0; i < 3; i++) {
+    if (((now ^ want) >> i) & 1) {
+      RNA_property_boolean_set(&ptr, props[i], ((want >> i) & 1) != 0);
+      RNA_property_update(C, &ptr, props[i]);
+    }
   }
   WM_main_add_notifier(NC_GEOM | ND_DATA, ob->data);
 }

@@ -245,6 +245,7 @@ if(WITH_APPLE_CROSSPLATFORM)
     mesh/sculpt_gpu_texture.cc
     mesh/sculpt_gpu_texture.hh
     mesh/sculpt_gpu_texture_msl.hh
+    mesh/sculpt_gpu_warm.hh
     mesh/sculpt_filter_mask_sharit.cc
     mesh/sculpt_filter_mask_sharit.hh
     mesh/sculpt_filter_mesh_sharit.cc

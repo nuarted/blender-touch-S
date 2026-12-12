@@ -95,6 +95,7 @@
 #include "draw_subdivision.hh"
 #include "draw_view_c.hh"
 #include "draw_view_data.hh"
+#include "sharit_eevee_left_out.hh" /* -=S=-: EEVEE left out of a plain background. */
 #include "sharit_view_motion.hh"
 
 /* only for callbacks */
@@ -1498,7 +1499,11 @@ void DRWContext::enable_engines(bool gpencil_engine_needed, RenderEngineType *re
       case OB_RENDER:
       default:
         if (render_engine_type == &DRW_engine_viewport_eevee_type) {
-          view_data.eevee.set_used(true);
+          /* -=S=- (12-09): not where EEVEE would draw nothing but a plain background; the view
+           * is cleared to it in `drw_draw_render_loop_3d` (`sharit_eevee_left_out.hh`). */
+          if (!draw::sharit_eevee::viewport_left_out(*this, nullptr, true)) {
+            view_data.eevee.set_used(true);
+          }
         }
         else if (render_engine_type == &DRW_engine_viewport_workbench_type) {
           view_data.workbench.set_used(true);
@@ -1871,6 +1876,16 @@ static void drw_draw_render_loop_3d(DRWContext &draw_ctx, RenderEngineType *engi
   BLI_assert(GPU_framebuffer_active_get() == GPU_framebuffer_back_get());
   GPU_framebuffer_bind(draw_ctx.default_framebuffer());
   GPU_framebuffer_clear_depth_stencil(draw_ctx.default_framebuffer(), 1.0f, 0xFF);
+  /* -=S=- (12-09): EEVEE left out of this frame (`enable_engines`): the background it would
+   * have drawn. */
+  const DrawEngine *sharit_eevee = draw_ctx.view_data_active->eevee.instance;
+  float sharit_background[4];
+  if (engine_type == &DRW_engine_viewport_eevee_type &&
+      (sharit_eevee == nullptr || !sharit_eevee->used) &&
+      draw::sharit_eevee::viewport_left_out(draw_ctx, sharit_background, false))
+  {
+    GPU_framebuffer_clear_color(draw_ctx.default_framebuffer(), double4(float4(sharit_background)));
+  }
 
   drw_callbacks_pre_scene(draw_ctx);
   draw_ctx.engines_draw_scene();

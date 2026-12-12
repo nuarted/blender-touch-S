@@ -73,10 +73,16 @@ extern "C" int GHOST_iosDocumentAccessBorrowed()
   return int(ghost_import_access.count);
 }
 
-/** The types a drop is taken for: the ones the app's Info.plist declares it opens. */
+/** The types a drop is taken for: the ones the app's Info.plist declares it opens (-=S=- audio,
+ * 12-08: add-ons too, a `.zip` or `.py`, installed after a question: `wm_sharit_open_document.cc`). */
 static NSArray<NSString *> *ghost_drop_types()
 {
-  return @[ @"org.blenderfoundation.blender.file", @"com.pixar.universal-scene-description" ];
+  return @[
+    @"org.blenderfoundation.blender.file",
+    @"com.pixar.universal-scene-description",
+    @"public.zip-archive",
+    @"public.python-script",
+  ];
 }
 
 /** The first type `provider` has that conforms to one the app takes, or nil. */

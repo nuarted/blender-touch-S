@@ -145,9 +145,32 @@ def test_the_arrow_shows_only_on_the_hovered_row(b):
     row = _row(b, "Deform")
     assert len(arrows) == 1, "%d arrows" % len(arrows)
     assert _inside(arrows[0].frame, row.frame), "the arrow is not on the hovered row"
-    # In the leading column: left of the label's middle.
-    assert arrows[0].frame[0] + arrows[0].frame[2] < row.frame[0] + row.frame[2] * 0.3, (
-        "the arrow is not in the leading column: %s in %s" % (arrows[0].frame, row.frame))
+    # -=S=- (12-09, the user: "object has an arrow pointing to the left, but then the menu pops
+    # to the right"): the arrow stands on the side its submenu opens on (a chevron.left in the
+    # leading column, a chevron.right at the trailing end), already before the submenu shows, and
+    # it stays there once the submenu is open.
+    before = _side(arrows[0].frame, row.frame)
+    b.wait_for(text="Armature", cls=ROW, timeout=3.0)
+    time.sleep(0.4)
+    sub, row = _submenus(b)[0].frame, _row(b, "Deform")
+    opened = "leading" if sub[0] + sub[2] * 0.5 < row.frame[0] + row.frame[2] * 0.5 else "trailing"
+    arrows = _arrows(b)
+    assert len(arrows) == 1, "%d arrows with the submenu open" % len(arrows)
+    after = _side(arrows[0].frame, row.frame)
+    assert after == opened, "the submenu opened %s, the arrow is %s: %s in %s" % (
+        opened, after, arrows[0].frame, row.frame)
+    assert before == opened, "before the submenu showed, the arrow was %s; it opened %s" % (
+        before, opened)
+
+
+def _side(arrow, row):
+    """Which end of its row an arrow stands at: the leading column (left of 30 % of the row) or
+    the trailing end (right of 70 %)."""
+    if arrow[0] + arrow[2] < row[0] + row[2] * 0.3:
+        return "leading"
+    if arrow[0] > row[0] + row[2] * 0.7:
+        return "trailing"
+    return "in the middle"
 
 
 def test_a_hover_that_rests_opens_the_submenu_beside_the_menu(b):

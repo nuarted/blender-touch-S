@@ -60,6 +60,9 @@ typedef NS_ENUM(NSInteger, SKOverlayRowKind) {
 /** The row whose submenu is open (-1: none): it keeps the highlight while the pointer is in the
  * submenu, and its arrow. */
 @property(nonatomic) NSInteger openIndex;
+/** The side this list's submenus open on (-=S=- 12-09): NO, the right (the arrows trailing,
+ * pointing right), YES, the left (leading, pointing left). The menu sets it as a submenu opens. */
+@property(nonatomic) BOOL submenuLeading;
 /** The highlight: one piece of the kit's glass, tinted with the accent, that moves from row to
  * row (it is not made again for each row). Hidden while no row is highlighted or open. */
 @property(nonatomic, readonly) UIView *highlightView;

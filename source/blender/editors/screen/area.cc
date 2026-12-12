@@ -1891,7 +1891,7 @@ static void region_rect_recursive(
   if (region->regiontype == RGN_TYPE_HEADER) {
     prefsizey = ED_area_headersize();
 #ifdef WITH_APPLE_CROSSPLATFORM
-    /* Classic on iOS: a taller top bar, room for SHARiT's app menu button (the orange S). */
+    /* Classic on iOS: a taller top bar, room for SHARiT's app menu button (the S mark). */
     if (area->spacetype == SPACE_TOPBAR && WM_ios_touch_ux()) {
       prefsizey = int(prefsizey * ED_IOS_TOPBAR_SCALE);
     }

@@ -169,7 +169,15 @@ extern "C" void GHOST_iosTouchPadHitTest(bool (*contains)(double x, double y))
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
 {
   UIView *hit = [super hitTest:point withEvent:event];
-  if (hit == self || hit == self.rootViewController.view) {
+  /* -=S=- (12-08, GitHub issue 1): on iPadOS 26 UIKit puts a plain UIView between the window's
+   * drop-shadow view and the root view controller's view (iPadOS 27 has none). The root view lets
+   * a touch through by answering nil, so the hit is then that wrapper: neither the window nor the
+   * root view, and this window kept every touch meant for the window below. The app took no touch
+   * outside a native control ("it freezes when the welcome sheet closes"). Whatever the root view
+   * sits in is the window's own wrapping, never a control: all of it lets the touch through.
+   * (`isDescendantOfView:` holds for the view itself.) */
+  UIView *root = self.rootViewController.view;
+  if (hit == self || (hit != nil && root != nil && [root isDescendantOfView:hit])) {
     return nil;
   }
   return hit;
@@ -217,6 +225,9 @@ static GHOSTPieGeometry pie_geometry(NSString *size)
 }
 
 /** One brush or tool in the pie: a material circle with a symbol, its name below. */
+/* -=S=- (sculpt, 12-09): the app's own pictures by name (#GHOST_iosNativeUISetImage). */
+static UIImage *native_image(NSString *name);
+
 @interface GHOSTPieElement : UIView
 @property(nonatomic) NSInteger slot;
 @property(nonatomic) NSInteger sub;
@@ -269,7 +280,14 @@ static GHOSTPieGeometry pie_geometry(NSString *size)
   NSString *symbol = empty ? @"plus" : ([entry[@"symbol"] isKindOfClass:[NSString class]] ?
                                             entry[@"symbol"] :
                                             @"paintbrush.pointed");
-  UIImage *image = [UIImage systemImageNamed:symbol] ?: [UIImage systemImageNamed:@"circle"];
+  /* (-=S=- sculpt, 12-09) "app:<name>": a picture of the app's own (the Mask's), drawn by Blender
+   * from its SVG, in the box a symbol of that size takes. */
+  UIImage *app_image = [symbol hasPrefix:@"app:"] ? native_image([symbol substringFromIndex:4]) :
+                                                     nil;
+  UIImage *image = app_image ?: ([symbol hasPrefix:@"app:"] ?
+                                     [UIImage systemImageNamed:@"circle"] :
+                                     ([UIImage systemImageNamed:symbol] ?:
+                                          [UIImage systemImageNamed:@"circle"]));
   UIImageView *icon = [[UIImageView alloc] initWithImage:image];
   icon.preferredSymbolConfiguration = [UIImageSymbolConfiguration
       configurationWithPointSize:diameter * 0.36
@@ -277,6 +295,13 @@ static GHOSTPieGeometry pie_geometry(NSString *size)
   icon.tintColor = empty ? UIColor.tertiaryLabelColor : UIColor.labelColor;
   icon.contentMode = UIViewContentModeCenter;
   icon.frame = self.bounds;
+  if (app_image) {
+    const CGFloat side = diameter * 0.36 * 1.25;
+    icon.image = [app_image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    icon.frame = CGRectMake((self.bounds.size.width - side) * 0.5,
+                            (self.bounds.size.height - side) * 0.5, side, side);
+  }
   [self addSubview:icon];
 
   if (_active) {
@@ -986,6 +1011,21 @@ static CGFloat angle_difference(CGFloat a, CGFloat b)
 
 /* ---- Touches (finger or Pencil on the glass) ---- */
 
+/* (-=S=- sculpt, 12-09) The on-screen controller keeps its own touches while the pie is up (as
+ * under a quick meter, #GHOSTQuickMeterCapture): its stick points in the pie and its tap picks,
+ * as a controller's stick and its click do. Else a finger on the stick would be a touch beside
+ * the pie's entries, which closes the pie. */
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  if (g_touch_pad_contains && self.window) {
+    const CGPoint p = [self convertPoint:point toCoordinateSpace:self.window.screen.coordinateSpace];
+    if (g_touch_pad_contains(p.x, p.y)) {
+      return NO;
+    }
+  }
+  return [super pointInside:point withEvent:event];
+}
+
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
   CGPoint point = [touches.anyObject locationInView:self];
@@ -1428,6 +1468,104 @@ static NSMutableDictionary *pie_op(NSString *name, NSString *idname, NSDictionar
   return entry;
 }
 
+/* (-=S=- sculpt, 12-09, the user: "also make a pie menu for grease pencil so when you use it there
+ * is a pie menu in like 2d animation or other layouts that use grease pencil") Grease Pencil's
+ * pies: the same view and store as the sculpt pie's, a file of the user's changes per mode. What
+ * is in them is Blender's own: the brushes its libraries ship for the mode
+ * (`assets/brushes/essentials_brushes-gp_*.blend`, every one of them in a slot) and the mode's
+ * toolbar (`space_toolsystem_toolbar.py`). `notes/sculpt-1209-gp-pie.md` has the tables. */
+
+/** A brush of one of Blender's Grease Pencil libraries (`gp_draw`, ...), with its own symbol. */
+static NSMutableDictionary *pie_gp_brush(NSString *library, NSString *name, NSString *symbol)
+{
+  return [@{
+    @"kind" : @"brush",
+    @"name" : name,
+    @"symbol" : symbol,
+    @"library_type" : @"ESSENTIALS",
+    @"library_id" : @"",
+    @"relative" : [NSString stringWithFormat:@"brushes/essentials_brushes-%@.blend/Brush/%@", library, name],
+  } mutableCopy];
+}
+
+static NSMutableDictionary *pie_gp_tool(NSString *name, NSString *idname, NSString *symbol)
+{
+  NSMutableDictionary *entry = pie_tool(name, idname);
+  entry[@"symbol"] = symbol;
+  return entry;
+}
+
+static NSMutableDictionary *pie_config(NSArray *palettes)
+{
+  return [@{
+    @"version" : @1,
+    @"slot_count" : @6,
+    @"size" : @"M",
+    @"active" : @0,
+    @"palettes" : [palettes mutableCopy],
+  } mutableCopy];
+}
+
+/**
+ * Draw Mode: Draw (the pens and, with them, the erasers: drawing and erasing alternate, and the
+ * Pencil's double tap then goes between the two), Fill (Fill, Tint, the Eyedropper), Shapes (the
+ * toolbar's primitives) and Edit (Trim, Carver, Interpolate, the selects).
+ */
+static NSMutableDictionary *pie_gpencil_draw_default_config()
+{
+  NSString *lib = @"gp_draw";
+  return pie_config(@[
+    pie_palette(@"Draw",
+                @[
+                  @[ pie_gp_brush(lib, @"Pencil", @"pencil"), pie_gp_brush(lib, @"Pencil Soft", @"pencil.line") ],
+                  @[ pie_gp_brush(lib, @"Pen", @"pencil.tip") ],
+                  @[ pie_gp_brush(lib, @"Ink Pen", @"paintbrush.pointed"),
+                     pie_gp_brush(lib, @"Ink Pen Rough", @"paintbrush.pointed.fill") ],
+                  @[ pie_gp_brush(lib, @"Marker Bold", @"highlighter"),
+                     pie_gp_brush(lib, @"Marker Chisel", @"pencil.tip.crop.circle") ],
+                  @[ pie_gp_brush(lib, @"Airbrush", @"aqi.medium") ],
+                  @[ pie_gp_brush(lib, @"Eraser Soft", @"eraser"), pie_gp_brush(lib, @"Eraser Hard", @"eraser.fill"),
+                     pie_gp_brush(lib, @"Eraser Stroke", @"eraser.line.dashed") ],
+                ]),
+    pie_palette(@"Fill",
+                @[
+                  @[ pie_gp_brush(lib, @"Fill", @"drop.fill") ],
+                  @[ pie_gp_brush(lib, @"Tint", @"paintpalette") ],
+                  @[ pie_gp_tool(@"Eyedropper", @"builtin.eyedropper", @"eyedropper") ],
+                ]),
+    pie_palette(@"Shapes",
+                @[
+                  @[ pie_gp_tool(@"Line", @"builtin.line", @"line.diagonal"),
+                     pie_gp_tool(@"Polyline", @"builtin.polyline", @"point.topleft.down.to.point.bottomright.curvepath") ],
+                  @[ pie_gp_tool(@"Box", @"builtin.box", @"rectangle") ],
+                  @[ pie_gp_tool(@"Circle", @"builtin.circle", @"circle") ],
+                  @[ pie_gp_tool(@"Arc", @"builtin.arc", @"circle.bottomhalf.filled"),
+                     pie_gp_tool(@"Curve", @"builtin.curve", @"scribble") ],
+                ]),
+    pie_palette(@"Edit",
+                @[
+                  @[ pie_gp_tool(@"Trim", @"builtin.trim", @"scissors"),
+                     pie_gp_tool(@"Carver", @"builtin.carver", @"scissors.badge.ellipsis") ],
+                  @[ pie_gp_tool(@"Interpolate", @"builtin.interpolate", @"arrow.left.and.right") ],
+                  @[ pie_gp_tool(@"Tweak", @"builtin.select", @"cursorarrow"),
+                     pie_gp_tool(@"Select Box", @"builtin.select_box", @"rectangle.dashed"),
+                     pie_gp_tool(@"Select Lasso", @"builtin.select_lasso", @"lasso"),
+                     pie_gp_tool(@"Select Circle", @"builtin.select_circle", @"circle.dashed") ],
+                ]),
+  ]);
+}
+
+/** The default palettes of Grease Pencil's pie for `context` ("gpencil_draw", ...), or nil. */
+static NSMutableDictionary * (^pie_gpencil_defaults(NSString *context))(void)
+{
+  if ([context isEqualToString:@"gpencil_draw"]) {
+    return ^NSMutableDictionary * {
+      return pie_gpencil_draw_default_config();
+    };
+  }
+  return nil;
+}
+
 /**
  * The modeling pie (Edit Mesh): a palette per select mode (the pie opens on the one for the
  * current mode), Mesh (any mode: the Mesh menu's operations) and Transform (selection and
@@ -1458,7 +1596,7 @@ static NSMutableDictionary *pie_model_default_config()
                   @[ pie_tool(@"Bevel", @"builtin.bevel"),
                      pie_op(@"Bevel Edges", @"mesh.bevel", @{@"affect" : @"EDGES"}) ],
                   @[ pie_tool(@"Loop Cut", @"builtin.loop_cut"),
-                     pie_tool(@"Offset Edge Loop Cut", @"builtin.offset_edge_loops_slide") ],
+                     pie_tool(@"Offset Edge Loop Cut", @"builtin.offset_edge_loop_cut") ],
                   @[ pie_op(@"Bridge Edge Loops", @"mesh.bridge_edge_loops"),
                      pie_op(@"Grid Fill", @"mesh.fill_grid"), pie_op(@"Fill Faces", @"mesh.fill") ],
                   @[ pie_tool(@"Edge Slide", @"builtin.edge_slide"),
@@ -1555,6 +1693,11 @@ static NSString *pie_symbol(NSDictionary *entry)
     @[ @"smooth vertices", @"drop" ],
     /* Sculpting. */
     @[ @"draw sharp", @"pencil.tip.crop.circle" ], @[ @"draw", @"pencil.tip" ],
+    @[ @"sharpen", @"chevron.up" ], @[ @"relax slide", @"wind" ], @[ @"relax pinch", @"wind" ],
+    /* (The cloth brushes keep the pictures they had: their action's, the shirt for the rest.) */
+    @[ @"grab cloth", @"hand.point.up.left" ], @[ @"grab planar cloth", @"hand.point.up.left" ],
+    @[ @"grab random cloth", @"hand.point.up.left" ], @[ @"push cloth", @"arrow.left.arrow.right" ],
+    @[ @"boundary cloth", @"tshirt" ], @[ @"cloth filter", @"tshirt" ],
     @[ @"clay strips", @"line.3.horizontal" ], @[ @"clay thumb", @"hand.thumbsup" ],
     @[ @"clay", @"circle.bottomhalf.filled" ], @[ @"layer", @"square.3.layers.3d" ],
     @[ @"inflate", @"circle.circle" ], @[ @"blob", @"circle.fill" ],
@@ -1565,7 +1708,12 @@ static NSString *pie_symbol(NSDictionary *entry)
     @[ @"flatten", @"rectangle.compress.vertical" ], @[ @"scrape", @"rectangle.and.pencil.and.ellipsis" ],
     @[ @"fill", @"arrowtriangle.down.fill" ], @[ @"plateau", @"rectangle" ],
     @[ @"pose", @"figure.arms.open" ], @[ @"cloth", @"tshirt" ], @[ @"boundary", @"square.dashed" ],
-    @[ @"mask", @"theatermask.and.paintbrush" ], @[ @"face set", @"square.grid.3x3" ],
+    /* (-=S=- 12-09, the user: the Mask is "just a picture of a mask", not a mask and a brush:
+     * the app's own, `sharit_mask.svg`. The mask tools show their shapes, as their tool column's.) */
+    @[ @"box mask", @"rectangle.dashed" ], @[ @"lasso mask", @"lasso" ],
+    @[ @"polyline mask", @"point.3.connected.trianglepath.dotted" ],
+    @[ @"line mask", @"line.diagonal" ],
+    @[ @"mask", @"app:mask" ], @[ @"face set", @"square.grid.3x3" ],
     @[ @"trim", @"scissors" ], @[ @"multires", @"square.stack.3d.up" ], @[ @"twist", @"tornado" ],
     @[ @"project", @"line.diagonal" ], @[ @"hide", @"eye.slash" ], @[ @"filter", @"slider.horizontal.3" ],
     @[ @"move", @"arrow.up.and.down.and.arrow.left.and.right" ],
@@ -1573,11 +1721,25 @@ static NSString *pie_symbol(NSDictionary *entry)
     @[ @"scale", @"arrow.up.left.and.arrow.down.right" ], @[ @"paint", @"paintbrush" ],
     @[ @"smear", @"hand.draw" ], @[ @"density", @"aqi.medium" ],
   ];
+  /* (-=S=- sculpt, 12-09) An entry that names its symbol has it (Grease Pencil's: "Fill" there is
+   * not the sculpt brush of that name). */
+  if ([entry[@"symbol"] isKindOfClass:[NSString class]] && [entry[@"symbol"] length] > 0 &&
+      ([entry[@"symbol"] hasPrefix:@"app:"] || [UIImage systemImageNamed:entry[@"symbol"]] != nil))
+  {
+    return entry[@"symbol"];
+  }
   NSString *name = [entry[@"name"] isKindOfClass:[NSString class]] ? [entry[@"name"] lowercaseString] : @"";
+  /* (-=S=- sculpt, 12-09) The LONGEST word of the table found in the name wins, so a brush's own
+   * row beats a shorter word inside its name ("clay strips" over the modeling "rip", "draw sharp"
+   * over "sharp", "box mask" over "mask"); on equal lengths the first row. */
+  NSArray<NSString *> *best = nil;
   for (NSArray<NSString *> *row in table) {
-    if ([name containsString:row[0]]) {
-      return row[1];
+    if ([name containsString:row[0]] && (best == nil || row[0].length > best[0].length)) {
+      best = row;
     }
+  }
+  if (best != nil) {
+    return best[1];
   }
   return [entry[@"kind"] isEqual:@"brush"] ? @"paintbrush.pointed" : @"circle";
 }
@@ -2785,6 +2947,81 @@ static void files_remember_folder(NSURL *folder)
 /** \name Native Interface
  * \{ */
 
+/**
+ * -=S=- (sculpt, 12-09): a bar's menu button (File, the mode, the workspace) is drawn 36 points
+ * high and answers a touch 44 high and at least 44 wide, Apple's minimum (the layout check found
+ * "File" 60 x 36). The picture stays as it is: only where a touch counts as on it grows, inside
+ * the bar's group, which is 48 high.
+ */
+@interface GHOSTMenuButton : UIButton
+@end
+
+@implementation GHOSTMenuButton
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event
+{
+  const CGRect bounds = self.bounds;
+  const CGFloat dx = MIN(0.0, (bounds.size.width - 44.0) * 0.5);
+  const CGFloat dy = MIN(0.0, (bounds.size.height - 44.0) * 0.5);
+  return CGRectContainsPoint(CGRectInset(bounds, dx, dy), point);
+}
+@end
+
+/* -=S=- (sculpt, 12-09): pictures Blender draws for the native menus, by name, as templates
+ * (Save's floppy disk: the system has no such symbol). Main thread. */
+static NSMutableDictionary<NSString *, UIImage *> *g_native_images = nil;
+
+static UIImage *native_image(NSString *name)
+{
+  return g_native_images[name];
+}
+
+extern "C" void GHOST_iosNativeUISetImage(
+    const char *name, const unsigned char *rgba, int width, int height, double scale)
+{
+  if (name == nullptr || rgba == nullptr || width <= 0 || height <= 0 || scale <= 0.0) {
+    return;
+  }
+  @autoreleasepool {
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(nullptr,
+                                             width,
+                                             height,
+                                             8,
+                                             size_t(width) * 4,
+                                             space,
+                                             (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (ctx == nullptr) {
+      return;
+    }
+    uint8_t *dst = static_cast<uint8_t *>(CGBitmapContextGetData(ctx));
+    const size_t stride = CGBitmapContextGetBytesPerRow(ctx);
+    for (int y = 0; y < height; y++) {
+      const uint8_t *s = rgba + size_t(y) * size_t(width) * 4;
+      uint8_t *d = dst + size_t(y) * stride;
+      for (int x = 0; x < width; x++) {
+        const uint8_t a = s[x * 4 + 3];
+        d[x * 4 + 0] = uint8_t(s[x * 4 + 0] * a / 255);
+        d[x * 4 + 1] = uint8_t(s[x * 4 + 1] * a / 255);
+        d[x * 4 + 2] = uint8_t(s[x * 4 + 2] * a / 255);
+        d[x * 4 + 3] = a;
+      }
+    }
+    CGImageRef cg = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (cg == nullptr) {
+      return;
+    }
+    UIImage *image = [[UIImage imageWithCGImage:cg scale:scale orientation:UIImageOrientationUp]
+        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    CGImageRelease(cg);
+    if (g_native_images == nil) {
+      g_native_images = [NSMutableDictionary dictionary];
+    }
+    g_native_images[@(name)] = image;
+  }
+}
+
 @interface GHOSTNativeUI : NSObject
 + (GHOSTNativeUI *)shared;
 - (void)setHostWindow:(UIWindow *)window;
@@ -2817,6 +3054,8 @@ static void files_remember_folder(NSURL *folder)
   GHOSTPieStore *_pieStore;
   /** The modeling pie's palettes (Edit Mesh). */
   GHOSTPieStore *_modelPieStore;
+  /** (-=S=- sculpt, 12-09) Grease Pencil's pies, by context ("gpencil_draw", ...). */
+  NSMutableDictionary<NSString *, GHOSTPieStore *> *_gpencilPieStores;
 
   GHOSTNativePassthroughView *_container;
   /** Covers Blender's own interface while it starts, when the last session used this one. */
@@ -2847,6 +3086,11 @@ static void files_remember_folder(NSURL *folder)
   NSString *_orientationShown;
   UIButton *_symmetryButton;
   NSString *_symmetryShown;
+  /** -=S=- (12-09) The Symmetry button's taps: how many were taken, whether the app has caught
+   * up with the last one (#symmetryTapped:event:), and when it had (the system's uptime). */
+  NSInteger _symmetryTap;
+  BOOL _symmetrySettling;
+  NSTimeInterval _symmetryCaughtUp;
   /** The Files picker showing (its delegate is kept while it shows). */
   GHOSTDocumentPickerDelegate *_pickerDelegate;
 
@@ -2874,6 +3118,10 @@ static void files_remember_folder(NSURL *folder)
   /** Last Apple Pencil position (hover or touch), in window points, and when. */
   CGPoint _pencilPoint;
   CFTimeInterval _pencilPointTime;
+  /** -=S=- (sculpt, 12-10): where a finger last touched the view (working with fingers, the
+   * pie and the quick meters open there when it is later than the Pencil's point). */
+  CGPoint _fingerPoint;
+  CFTimeInterval _fingerPointTime;
   /**
    * Quick meter under the brush (L1 Size, L2 Strength, D-pad left Falloff), shown while its
    * button is held; the left stick changes the value (and doesn't move the view meanwhile).
@@ -3139,17 +3387,46 @@ static NSString *const last_enabled_key = @"BlenderNativeInterfaceLastEnabled";
 
 - (void)openFileFromFiles
 {
-  NSMutableArray<UTType *> *types = [NSMutableArray array];
-  if (UTType *blend = [UTType typeWithIdentifier:@"org.blenderfoundation.blender.file"]) {
-    [types addObject:blend];
-  }
-  if (UTType *by_extension = [UTType typeWithFilenameExtension:@"blend"]) {
-    [types addObject:by_extension];
-  }
+  /* -=S=- (editors, 12-09): any file, the name checked after the pick. A picker given the
+   * .blend types greys out every file whose type as its file provider reports it is not one of
+   * them: a third-party provider (Google Drive, Dropbox, OneDrive) types a file by its own MIME
+   * type, not by its name, so every .blend there was dimmed. */
   __weak GHOSTNativeUI *weak_self = self;
-  [self pickFileOfTypes:types
+  [self pickFileOfTypes:@[ UTTypeItem ]
                    done:^(NSString *path) {
-                     [weak_self send:@{@"cmd" : @"open_file", @"path" : path}];
+                     GHOSTNativeUI *s = weak_self;
+                     if (s == nil) {
+                       return;
+                     }
+                     /* A .blend, or one of Blender's backups (.blend1, .blend2, ...), as Open's
+                      * own filter takes them; any case. */
+                     NSString *ext = path.pathExtension.lowercaseString;
+                     NSString *digits = [ext hasPrefix:@"blend"] ? [ext substringFromIndex:5] : nil;
+                     const bool is_blend =
+                         digits != nil &&
+                         [digits stringByTrimmingCharactersInSet:NSCharacterSet.decimalDigitCharacterSet]
+                                 .length == 0;
+                     if (is_blend) {
+                       [s send:@{@"cmd" : @"open_file", @"path" : path}];
+                       return;
+                     }
+                     UIAlertController *alert = [UIAlertController
+                         alertControllerWithTitle:[NSString stringWithFormat:@"\u201c%@\u201d isn\u2019t a Blender file",
+                                                                             path.lastPathComponent]
+                                          message:@"Choose a .blend file."
+                                   preferredStyle:UIAlertControllerStyleAlert];
+                     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                                               style:UIAlertActionStyleCancel
+                                                             handler:nil]];
+                     UIAlertAction *again = [UIAlertAction
+                         actionWithTitle:@"Choose Another\u2026"
+                                   style:UIAlertActionStyleDefault
+                                 handler:^(UIAlertAction *) {
+                                   [weak_self openFileFromFiles];
+                                 }];
+                     [alert addAction:again];
+                     alert.preferredAction = again;
+                     [s->_overlayController presentViewController:alert animated:YES completion:nil];
                    }];
 }
 
@@ -3319,12 +3596,32 @@ static UIColor *accent_color()
  * corners concentric with the screen's (at least `corner_radius`); before iPadOS 26 the chrome
  * material it replaces.
  */
+/** -=S=- (12-08): the canvas behind the controls is light (Grease Pencil's white one): glass
+ * with no tint of its own is pinned dark, as the kit's (`SKTheme.lightCanvas`). Set by
+ * #GHOST_iosSetLightCanvas. */
+static bool g_light_canvas = false;
+
+/** The near-black tint of the kit's dark glass ("obsidian": `SKTheme.obsidianTint`). */
+static UIColor *obsidian_tint()
+{
+  return [UIColor colorWithRed:14.0 / 255.0 green:14.0 / 255.0 blue:18.0 / 255.0 alpha:0.62];
+}
+
+/** Glass views made with no tint, by interactive or not: given their effect again when the
+ * canvas turns light or dark. */
+static NSHashTable<UIVisualEffectView *> *plain_glass_views(BOOL interactive)
+{
+  static NSHashTable *plain = [NSHashTable weakObjectsHashTable];
+  static NSHashTable *plain_interactive = [NSHashTable weakObjectsHashTable];
+  return interactive ? plain_interactive : plain;
+}
+
 static UIVisualEffect *glass_effect(BOOL interactive, UIColor *tint)
 {
   if (@available(iOS 26.0, *)) {
     UIGlassEffect *glass = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
     glass.interactive = interactive;
-    glass.tintColor = tint;
+    glass.tintColor = tint ?: (g_light_canvas ? obsidian_tint() : nil);
     return glass;
   }
   return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial];
@@ -3357,6 +3654,9 @@ static void set_capsule_corners(UIView *view, CGFloat height)
 static UIVisualEffectView *make_material_view(CGFloat corner_radius)
 {
   UIVisualEffectView *view = [[UIVisualEffectView alloc] initWithEffect:glass_effect(NO, nil)];
+  [plain_glass_views(NO) addObject:view];
+  view.overrideUserInterfaceStyle = g_light_canvas ? UIUserInterfaceStyleDark :
+                                                     UIUserInterfaceStyleUnspecified;
   view.translatesAutoresizingMaskIntoConstraints = NO;
   set_concentric_corners(view, corner_radius);
   view.clipsToBounds = YES;
@@ -3385,6 +3685,9 @@ static UIVisualEffectView *make_glass_container(CGFloat spacing)
 static UIVisualEffectView *make_glass_group(NSArray<UIView *> *items)
 {
   UIVisualEffectView *group = [[UIVisualEffectView alloc] initWithEffect:glass_effect(YES, nil)];
+  [plain_glass_views(YES) addObject:group];
+  group.overrideUserInterfaceStyle = g_light_canvas ? UIUserInterfaceStyleDark :
+                                                      UIUserInterfaceStyleUnspecified;
   group.translatesAutoresizingMaskIntoConstraints = NO;
   group.tintColor = UIColor.labelColor;
   set_capsule_corners(group, 48.0);
@@ -3457,7 +3760,7 @@ static UIButton *make_menu_button(NSString *title, NSString *symbol, BOOL promin
   }
   config.indicator = UIButtonConfigurationIndicatorPopup;
   config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-  UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:nil];
+  UIButton *button = [GHOSTMenuButton buttonWithConfiguration:config primaryAction:nil];
   button.translatesAutoresizingMaskIntoConstraints = NO;
   button.showsMenuAsPrimaryAction = YES;
   button.changesSelectionAsPrimaryAction = NO;
@@ -3570,12 +3873,33 @@ static UIButton *make_menu_button(NSString *title, NSString *symbol, BOOL promin
   _orientationButton.toolTip = @"Transform Orientation";
   _orientationButton.showsMenuAsPrimaryAction = YES;
   [self updateOrientationMenu:@"GLOBAL"];
-  /* Mesh symmetry (sculpt and edit mode mirror by it), beside the orientation: a menu of the three
-   * axes that stays open, so several can be turned on in one go. */
+  /* Mesh symmetry (sculpt and edit mode mirror by it), beside the orientation. -=S=- (12-09,
+   * the user: "if I just tap it, I want it to automatically just go to X symmetry ... if you want
+   * to change that, you can hold down the butterfly and then change it to Y or Z or something
+   * else"): a tap switches the mesh's mirror (#symmetryTapped:event:), a hold opens the menu of
+   * the three axes (the system's own hold: the menu is no longer the button's primary action),
+   * which stays open, so several can be turned on in one go. As Touch's Symmetry button. */
   _symmetryButton = make_symbol_button(
       @"arrow.left.and.right.righttriangle.left.righttriangle.right", @"Symmetry");
   _symmetryButton.toolTip = @"Symmetry";
-  _symmetryButton.showsMenuAsPrimaryAction = YES;
+  _symmetryButton.showsMenuAsPrimaryAction = NO;
+  [_symmetryButton addTarget:self
+                      action:@selector(symmetryTapped:event:)
+            forControlEvents:UIControlEventPrimaryActionTriggered];
+  if (@available(iOS 17.0, *)) {
+    _symmetryButton.accessibilityTraits = UIAccessibilityTraitButton |
+                                          UIAccessibilityTraitToggleButton;
+  }
+  _symmetryButton.accessibilityHint = @"Touch and hold for options.";
+  {
+    /* VoiceOver reaches the hold's menu without a hold: the three axes as actions. */
+    __weak GHOSTNativeUI *weak_ui = self;
+    _symmetryButton.accessibilityCustomActions = @[ [[UIAccessibilityCustomAction alloc]
+        initWithName:@"Symmetry Options"
+        actionHandler:^BOOL(UIAccessibilityCustomAction *) {
+          return [weak_ui symmetryOptionsForVoiceOver];
+        }] ];
+  }
   _symmetryButton.hidden = YES;
   [self updateSymmetryMenu:@""];
   _settingsButton = make_symbol_button(@"gearshape", @"Settings");
@@ -3845,7 +4169,8 @@ static NSArray *arr(id value)
   }
 }
 
-/** The pie for what's being done: Sculpt Mode's or Edit Mesh's (modeling), else nil. */
+/** The pie for what's being done: Sculpt Mode's, Edit Mesh's (modeling) or one of Grease
+ * Pencil's, else nil. */
 - (GHOSTPieStore *)pieStore
 {
   NSString *context = str(_state[@"pie_context"], @"");
@@ -3863,6 +4188,18 @@ static NSArray *arr(id value)
                                                   }];
     }
     return _modelPieStore;
+  }
+  /* (-=S=- sculpt, 12-09) Grease Pencil's modes: a pie and a file each. */
+  if (NSMutableDictionary * (^defaults)(void) = pie_gpencil_defaults(context)) {
+    if (_gpencilPieStores == nil) {
+      _gpencilPieStores = [NSMutableDictionary dictionary];
+    }
+    if (_gpencilPieStores[context] == nil) {
+      _gpencilPieStores[context] = [[GHOSTPieStore alloc]
+          initWithFile:[NSString stringWithFormat:@"ios_%@_pie.json", context]
+              defaults:defaults];
+    }
+    return _gpencilPieStores[context];
   }
   return nil;
 }
@@ -4071,8 +4408,10 @@ static NSArray *arr(id value)
   if (pressed & GHOST_kGamepadButtonLeftStick) {
     NSDictionary *pie_state = [self pieState];
     if (pie_state != nil) {
-      const BOOL recent = _pencilPointTime > 0.0 && CACurrentMediaTime() - _pencilPointTime < 30.0;
-      [self openPie:pie_state at:_pencilPoint hasPoint:recent];
+      CFTimeInterval when = 0.0;
+      const CGPoint at = [self handPoint:&when];
+      const BOOL recent = when > 0.0 && CACurrentMediaTime() - when < 30.0;
+      [self openPie:pie_state at:at hasPoint:recent];
       _pieFromSqueeze = NO;
       return;
     }
@@ -4082,6 +4421,29 @@ static NSArray *arr(id value)
   if ((pressed & both_bits) && wanted_meter != nil) {
     [self showQuickSlider:wanted_meter button:both_bits];
   }
+}
+
+/** -=S=- (sculpt, 12-10): where the hand is for what opens at it (the pie, a quick meter): the
+ * Pencil's last point, or working with fingers the finger's when that is later. `r_time` is
+ * when it was noted (0: never). */
+- (CGPoint)handPoint:(CFTimeInterval *)r_time
+{
+  const BOOL fingers = [str(_state[@"work_with"], @"PENCIL") isEqualToString:@"FINGERS"];
+  if (fingers && _fingerPointTime > _pencilPointTime) {
+    *r_time = _fingerPointTime;
+    return _fingerPoint;
+  }
+  *r_time = _pencilPointTime;
+  return _pencilPoint;
+}
+
+- (void)setFingerPoint:(CGPoint)point
+{
+  if (_quickPanel != nil) {
+    return; /* The brush (and the meter under it) stay put while a meter is up. */
+  }
+  _fingerPoint = point;
+  _fingerPointTime = CACurrentMediaTime();
 }
 
 - (void)setPencilPoint:(CGPoint)point
@@ -4225,8 +4587,9 @@ static NSArray *arr(id value)
   if (_quickPanel == nil || _container == nil) {
     return;
   }
-  CGPoint point = _pencilPoint;
-  if (_pencilPointTime == 0.0) {
+  CFTimeInterval when = 0.0;
+  CGPoint point = [self handPoint:&when];
+  if (when == 0.0) {
     point = CGPointMake(CGRectGetMidX(_container.bounds), CGRectGetMidY(_container.bounds));
   }
   /* The ring's radius in points (Size is the brush diameter in Blender's pixels). */
@@ -4446,13 +4809,20 @@ static NSArray *arr(id value)
   NSArray *file_entries = @[
     @[ @"New", @"doc.badge.plus", @"wm.read_homefile" ],
     @[ @"Open…", @"folder", @"wm.open_mainfile" ],
-    @[ @"Save", @"square.and.arrow.down", @"wm.save_mainfile" ],
+    /* -=S=- (sculpt, 12-09): Save's floppy disk, the app's own picture ("app:", #native_image),
+     * as Touch's Save; the system's symbol stands in until Blender has sent it. */
+    @[ @"Save", @"app:save", @"wm.save_mainfile" ],
     @[ @"Save As…", @"square.and.arrow.down.on.square", @"wm.save_as_mainfile" ],
   ];
   for (NSArray *entry in file_entries) {
     NSString *idname = entry[2];
+    NSString *picture = entry[1];
+    UIImage *entry_image = [picture hasPrefix:@"app:"] ?
+                               (native_image([picture substringFromIndex:4]) ?:
+                                    [UIImage systemImageNamed:@"square.and.arrow.down"]) :
+                               [UIImage systemImageNamed:picture];
     [file_items addObject:[UIAction actionWithTitle:entry[0]
-                                              image:[UIImage systemImageNamed:entry[1]]
+                                              image:entry_image
                                          identifier:nil
                                             handler:^(UIAction *) {
                                               /* Open and save through the Files picker
@@ -4585,8 +4955,20 @@ static NSArray *arr(id value)
     NSString *axes = [_state[@"symmetry"] isKindOfClass:[NSString class]] ? _state[@"symmetry"] :
                                                                               nil;
     _symmetryButton.hidden = axes == nil;
-    if (axes != nil) {
+    /* (Not while a tap's own value is on its way to the mesh: the button shows that value.) */
+    if (axes != nil && (!_symmetrySettling || (axes.length > 0) == (_symmetryShown.length > 0))) {
       [self updateSymmetryMenu:axes];
+    }
+    /* Blender's loop has gone round again after the turn that ran the last tap: once it is back
+     * at the run loop, the app has caught up with that tap. */
+    if (_symmetrySettling && [_state[@"symmetry_tap"] isKindOfClass:[NSNumber class]] &&
+        [_state[@"symmetry_tap"] integerValue] == _symmetryTap)
+    {
+      const NSInteger tap = _symmetryTap;
+      __weak GHOSTNativeUI *weak_ui = self;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weak_ui symmetryCaughtUp:tap];
+      });
     }
   }
   update_group_visibility(_leftGroup, @[ _fileButton ]);
@@ -4611,6 +4993,79 @@ static NSArray<NSArray<NSString *> *> *orientation_items()
     @[ @"CURSOR", @"Cursor", @"scope" ],
     @[ @"PARENT", @"Parent", @"point.3.connected.trianglepath.dotted" ],
   ];
+}
+
+/**
+ * -=S=- (12-09): a tap on the Symmetry button switches the mesh's mirror: on is X, or the axes it
+ * had when a tap last switched it off (Blender's side keeps them, #symmetry_tap). The button
+ * shows the tap's value at once. A tap made before the app has caught up with the tap before it
+ * is not taken (the user kept tapping through a pause, and the taps switched it back and forth):
+ * no fixed time, Blender's loop says when (the state's "symmetry_tap").
+ */
+- (void)symmetryTapped:(UIButton *)button event:(UIEvent *)event
+{
+  UITouch *touch = event.allTouches.anyObject;
+  if (_symmetrySettling || (touch != nil && touch.timestamp > 0.0 &&
+                            touch.timestamp < _symmetryCaughtUp))
+  {
+    return;
+  }
+  const BOOL on = _symmetryShown.length == 0;
+  _symmetrySettling = YES;
+  _symmetryTap++;
+  [self updateSymmetryMenu:on ? @"?" : @""]; /* (Lit or plain now; the axes come from Blender.) */
+  [self send:@{@"cmd" : @"symmetry_tap", @"on" : @(on ? 1 : 0), @"tap" : @(_symmetryTap)}];
+  /* (The net under Blender's word, should the command be lost on its way: the button is never
+   * left refusing taps. Handed out by the main queue, so not while the app is busy.) */
+  const NSInteger tap = _symmetryTap;
+  __weak GHOSTNativeUI *weak_self = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(2.0 * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   [weak_self symmetryCaughtUp:tap];
+                 });
+}
+
+- (void)symmetryCaughtUp:(NSInteger)tap
+{
+  if (tap == _symmetryTap && _symmetrySettling) {
+    _symmetryCaughtUp = NSProcessInfo.processInfo.systemUptime;
+    _symmetrySettling = NO;
+    /* (What the button held back meanwhile.) */
+    NSString *axes = [_state[@"symmetry"] isKindOfClass:[NSString class]] ? _state[@"symmetry"] :
+                                                                              nil;
+    if (axes != nil) {
+      [self updateSymmetryMenu:axes];
+    }
+  }
+}
+
+/** VoiceOver's "Symmetry Options": the hold's three axes as a sheet of actions (the system's
+ * menu opens on a hold only). */
+- (BOOL)symmetryOptionsForVoiceOver
+{
+  if (_overlayController == nil) {
+    return NO;
+  }
+  NSString *axes = _symmetryShown ?: @"";
+  UIAlertController *sheet = [UIAlertController
+      alertControllerWithTitle:@"Symmetry"
+                       message:nil
+                preferredStyle:UIAlertControllerStyleActionSheet];
+  __weak GHOSTNativeUI *weak_self = self;
+  for (NSString *axis in @[ @"X", @"Y", @"Z" ]) {
+    NSString *title = [NSString stringWithFormat:@"Mirror %@: %@", axis,
+                                                 [axes containsString:axis] ? @"On" : @"Off"];
+    [sheet addAction:[UIAlertAction actionWithTitle:title
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *) {
+                                              [weak_self send:@{@"cmd" : @"symmetry", @"axis" : axis}];
+                                            }]];
+  }
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+  sheet.popoverPresentationController.sourceView = _symmetryButton;
+  sheet.popoverPresentationController.sourceRect = _symmetryButton.bounds;
+  [_overlayController presentViewController:sheet animated:YES completion:nil];
+  return YES;
 }
 
 /** The menu stays open: its check mark changes at once (the state from Blender follows). */
@@ -4663,7 +5118,17 @@ static NSArray<NSArray<NSString *> *> *orientation_items()
   config.background.cornerRadius = 20.0;
   config.baseForegroundColor = on ? UIColor.blackColor : nil;
   _symmetryButton.configuration = config;
-  _symmetryButton.accessibilityValue = on ? axes : @"Off";
+  /* (As Touch's button says it: "Mirror X, Z", "No mirror".) */
+  NSMutableArray<NSString *> *named = [NSMutableArray array];
+  for (NSString *axis in @[ @"X", @"Y", @"Z" ]) {
+    if ([axes containsString:axis]) {
+      [named addObject:axis];
+    }
+  }
+  _symmetryButton.accessibilityValue = !on ? @"No mirror" :
+                                       named.count ? [@"Mirror " stringByAppendingString:
+                                                          [named componentsJoinedByString:@", "]] :
+                                                     @"Mirror";
 }
 
 - (void)updateOrientationMenu:(NSString *)current
@@ -5146,6 +5611,11 @@ void GHOST_iosNativeUISetPencilPoint(CGPoint point)
   [[GHOSTNativeUI shared] setPencilPoint:point];
 }
 
+void GHOST_iosNativeUISetFingerPoint(CGPoint point)
+{
+  [[GHOSTNativeUI shared] setFingerPoint:point];
+}
+
 bool GHOST_iosNativeUIQuickMeterPencil(CGPoint point, int phase)
 {
   GHOSTNativeUI *ui = [GHOSTNativeUI shared];
@@ -5174,6 +5644,23 @@ extern "C" bool GHOST_iosPieSystemActive()
 }
 
 /** Touch: the pie system without the style's controls. */
+/** -=S=- (12-08): the canvas behind the controls is light or not (`sharit_touch_layout.mm`):
+ * GHOST's glass with no tint of its own is pinned dark over a light one. Main thread. */
+extern "C" void GHOST_iosSetLightCanvas(bool light)
+{
+  if (g_light_canvas == light) {
+    return;
+  }
+  g_light_canvas = light;
+  for (int interactive = 0; interactive < 2; interactive++) {
+    for (UIVisualEffectView *view in plain_glass_views(BOOL(interactive)).allObjects) {
+      view.effect = glass_effect(BOOL(interactive), nil);
+      view.overrideUserInterfaceStyle = light ? UIUserInterfaceStyleDark :
+                                                UIUserInterfaceStyleUnspecified;
+    }
+  }
+}
+
 extern "C" void GHOST_iosPieSystemSet(bool on)
 {
   run_on_main(^{

@@ -645,7 +645,7 @@
   /* Selection ring (accent), state tint, or a hairline. */
   UIColor *tint = self.stateTint;
   if (selected) {
-    [SKTheme.accent setStroke];
+    [SKTheme.highlight setStroke]; /* (-=S=- 12-09: the lit row's blue.) */
     UIBezierPath *ring = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(thumb, -1.5, -1.5)
                                                     cornerRadius:radius + 1.5];
     ring.lineWidth = 2.5;
@@ -667,7 +667,9 @@
     para.lineBreakMode = NSLineBreakByWordWrapping;
     NSDictionary *attrs = @{
       NSFontAttributeName : font,
-      NSForegroundColorAttributeName : selected ? UIColor.whiteColor : SKTheme.labelPrimary,
+      /* -=S=- (12-09): on the lit fill, the lit row's content (yellow, ~7.7:1 on the blue over
+       * the dark glass): white on the yellow was 1.8:1. */
+      NSForegroundColorAttributeName : selected ? SKTheme.accentContent : SKTheme.labelPrimary,
       NSParagraphStyleAttributeName : para,
     };
     const CGFloat top = CGRectGetMaxY(thumb) + 5.0 * u;
@@ -684,7 +686,7 @@
                                      top - 1.0,
                                      w,
                                      MIN(area.size.height, ceil(used.size.height)) + 2.0);
-      [SKTheme.accent setFill];
+      [SKTheme.accentFill setFill];
       [[UIBezierPath bezierPathWithRoundedRect:pill cornerRadius:MIN(6.0 * u, pill.size.height * 0.5)]
           fill];
     }

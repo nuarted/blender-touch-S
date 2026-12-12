@@ -9,7 +9,6 @@
  "source/blender/editors/sharit/sequencer/sharit_seq_preview.cc": 2,
  "source/blender/editors/sharit/sequencer/sharit_seq_tools.mm": 3,
  "source/blender/editors/sharit/sharit_action_editor.mm": 3,
- "source/blender/editors/sharit/sharit_addon_sidebar.cc": 1,
  "source/blender/editors/sharit/sharit_clip_editor.mm": 4,
  "source/blender/editors/sharit/sharit_editor_canvas.hh": 1,
  "source/blender/editors/sharit/sharit_editor_canvas.mm": 1,

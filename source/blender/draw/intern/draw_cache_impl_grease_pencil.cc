@@ -35,6 +35,7 @@
 
 #include "draw_cache.hh"
 #include "draw_cache_impl.hh"
+#include "sharit_grease_pencil_stroke.hh" /* -=S=-: the stroke being drawn. */
 
 #include "../engines/gpencil/gpencil_defines.hh"
 #include "../engines/gpencil/gpencil_shader_shared.hh"
@@ -1284,25 +1285,16 @@ static Array<float> get_radii_lengths(const Span<float> lengths,
   return radii_lengths;
 }
 
-static void grease_pencil_geom_batch_ensure(Object &object,
-                                            const GreasePencil &grease_pencil,
-                                            const Scene &scene)
+/* -=S=- (12-09): Blender's #grease_pencil_geom_batch_ensure, taking the drawings and giving the
+ * buffers back (`r_buffers` for `cache`), so that the stroke being drawn can have buffers of its
+ * own (`sharit_grease_pencil_stroke.hh`). The body is Blender's. */
+void grease_pencil_geom_buffers_build(
+    Object &object,
+    const GreasePencil &grease_pencil,
+    const Span<ed::greasepencil::DrawingInfo> drawings,
+    GreasePencilGeomBuffers &r_buffers)
 {
   using namespace blender::bke::greasepencil;
-  BLI_assert(grease_pencil.runtime != nullptr);
-  GreasePencilBatchCache *cache = grease_pencil.runtime->batch_cache;
-
-  if (cache->vbo != nullptr) {
-    return;
-  }
-
-  /* Should be discarded together. */
-  BLI_assert(cache->vbo == nullptr && cache->ibo == nullptr);
-  BLI_assert(cache->geom_batch == nullptr);
-
-  /* Get the visible drawings. */
-  const Vector<ed::greasepencil::DrawingInfo> drawings =
-      ed::greasepencil::retrieve_visible_drawings(scene, grease_pencil, true);
 
   /* First, count how many vertices and triangles are needed for the whole object. Also record the
    * offsets into the curves for the vertices. */
@@ -1310,6 +1302,7 @@ static void grease_pencil_geom_batch_ensure(Object &object,
   int total_triangles_num = 0;
   Vector<Array<int>> verts_start_offsets_per_visible_drawing;
   for (const ed::greasepencil::DrawingInfo &info : drawings) {
+    r_buffers.drawing_first_vert.append(total_verts_num);
     const bke::CurvesGeometry &curves = info.drawing.strokes();
     const OffsetIndices<int> points_by_curve = curves.evaluated_points_by_curve();
     const VArray<bool> cyclic = curves.cyclic();
@@ -1348,6 +1341,7 @@ static void grease_pencil_geom_batch_ensure(Object &object,
     });
 
     verts_start_offsets.last() = total_verts_num;
+    r_buffers.drawing_curves_end_vert.append(total_verts_num);
 
     for (const int fill_index : intersection_points.index_range()) {
       const Span<float3> inter_points = intersection_points[fill_index];
@@ -1364,14 +1358,16 @@ static void grease_pencil_geom_batch_ensure(Object &object,
   /* Create VBOs. */
   const GPUVertFormat *format = grease_pencil_stroke_format();
   const GPUVertFormat *format_col = grease_pencil_color_format();
-  cache->vbo = GPU_vertbuf_create_with_format_ex(*format, vbo_flag);
-  cache->vbo_col = GPU_vertbuf_create_with_format_ex(*format_col, vbo_flag);
+  r_buffers.vbo = GPU_vertbuf_create_with_format_ex(*format, vbo_flag);
+  r_buffers.vbo_col = GPU_vertbuf_create_with_format_ex(*format_col, vbo_flag);
+  r_buffers.verts_num = total_verts_num;
+  r_buffers.triangles_num = total_triangles_num;
   /* Add extra space at the end of the buffer because of quad load. */
-  GPU_vertbuf_data_alloc(*cache->vbo, total_verts_num + 2);
-  GPU_vertbuf_data_alloc(*cache->vbo_col, total_verts_num + 2);
+  GPU_vertbuf_data_alloc(*r_buffers.vbo, total_verts_num + 2);
+  GPU_vertbuf_data_alloc(*r_buffers.vbo_col, total_verts_num + 2);
 
-  MutableSpan<GreasePencilStrokeVert> verts = cache->vbo->data<GreasePencilStrokeVert>();
-  MutableSpan<GreasePencilColorVert> cols = cache->vbo_col->data<GreasePencilColorVert>();
+  MutableSpan<GreasePencilStrokeVert> verts = r_buffers.vbo->data<GreasePencilStrokeVert>();
+  MutableSpan<GreasePencilColorVert> cols = r_buffers.vbo_col->data<GreasePencilColorVert>();
   /* Create IBO. */
   GPUIndexBufBuilder ibo;
   GPU_indexbuf_init(&ibo, GPU_PRIM_TRIS, total_triangles_num, INT_MAX);
@@ -1823,12 +1819,40 @@ static void grease_pencil_geom_batch_ensure(Object &object,
   verts[0].mat = -1;
 
   /* Finish the IBO. */
-  cache->ibo = GPU_indexbuf_build_ex(&ibo, 0, INT_MAX, false);
+  r_buffers.ibo = GPU_indexbuf_build_ex(&ibo, 0, INT_MAX, false);
   /* Create the batches */
-  cache->geom_batch = GPU_batch_create(GPU_PRIM_TRIS, cache->vbo, cache->ibo);
+  r_buffers.batch = GPU_batch_create(GPU_PRIM_TRIS, r_buffers.vbo, r_buffers.ibo);
   /* Allow creation of buffer texture. */
-  GPU_vertbuf_use(cache->vbo);
-  GPU_vertbuf_use(cache->vbo_col);
+  GPU_vertbuf_use(r_buffers.vbo);
+  GPU_vertbuf_use(r_buffers.vbo_col);
+}
+
+static void grease_pencil_geom_batch_ensure(Object &object,
+                                            const GreasePencil &grease_pencil,
+                                            const Scene &scene)
+{
+  BLI_assert(grease_pencil.runtime != nullptr);
+  GreasePencilBatchCache *cache = grease_pencil.runtime->batch_cache;
+
+  if (cache->vbo != nullptr) {
+    return;
+  }
+
+  /* Should be discarded together. */
+  BLI_assert(cache->vbo == nullptr && cache->ibo == nullptr);
+  BLI_assert(cache->geom_batch == nullptr);
+
+  /* Get the visible drawings. */
+  const Vector<ed::greasepencil::DrawingInfo> drawings =
+      ed::greasepencil::retrieve_visible_drawings(scene, grease_pencil, true);
+
+  GreasePencilGeomBuffers buffers;
+  grease_pencil_geom_buffers_build(object, grease_pencil, drawings, buffers);
+  cache->vbo = buffers.vbo;
+  cache->vbo_col = buffers.vbo_col;
+  cache->ibo = buffers.ibo;
+  cache->geom_batch = buffers.batch;
+  grease_pencil_stroke_cache_count_whole_build();
 
   cache->is_dirty = false;
 }
@@ -1963,6 +1987,7 @@ void DRW_grease_pencil_batch_cache_free(GreasePencil *grease_pencil)
   grease_pencil_batch_cache_clear(*grease_pencil);
   MEM_delete(grease_pencil->runtime->batch_cache);
   grease_pencil->runtime->batch_cache = nullptr;
+  grease_pencil_stroke_cache_free(*grease_pencil); /* -=S=- */
 }
 
 gpu::Batch *DRW_cache_grease_pencil_get(const Scene *scene, Object *ob)

@@ -744,3 +744,348 @@ def test_uninstall_on_the_add_ons_page_removes_a_legacy_add_on(b):
             prefs.close_native(b)
         b.py("bpy.context.window_manager.addon_search = %r\nresult = None" % search)
         _clean(b)
+
+
+# --- "View Details" and the online-access buttons land in the native sheet (12-08, with interface)
+
+WINDOWS = "result = len(bpy.context.window_manager.windows)"
+# The blender.org repository off while Get Extensions shows (its synced listing got the page
+# killed by jetsam, 12-08: interface's fault to fix), put back after.
+ORG_OFF = ("_r = [r for r in bpy.context.preferences.extensions.repos if r.module == 'blender_org']\n"
+           "bpy.app.driver_namespace['sharit_bench_org'] = [r.enabled for r in _r]\n"
+           "for r in _r:\n"
+           "    r.enabled = False\n"
+           "result = None")
+ORG_BACK = ("_s = bpy.app.driver_namespace.pop('sharit_bench_org', None)\n"
+            "_r = [r for r in bpy.context.preferences.extensions.repos if r.module == 'blender_org']\n"
+            "if _s is not None:\n"
+            "    for r, e in zip(_r, _s):\n"
+            "        r.enabled = e\n"
+            "result = None")
+
+
+def _no_blender_window(b, windows):
+    """Blender's own Preferences window did not open over the sheet: no new window, and the sheet
+    (its sidebar) still up."""
+    assert b.py(WINDOWS) == windows, "Blender's Preferences window opened"
+    assert not b.find(text="Done", cls="UIButton"), "Blender's Preferences window opened"
+    assert b.find(ident=prefs.SIDEBAR), "the native sheet went"
+
+
+def test_view_details_shows_the_add_on_in_the_native_sheet(b):
+    """Get Extensions > an installed add-on > View Details (`preferences.addon_show`, the item
+    menu's entry in Blender): the native sheet goes to Add-ons, narrowed to that add-on (its name
+    as the search) with its row open, and Blender's own Preferences window does not open over it
+    (it did: the operator opens it when no Preferences editor is in the screen, and -=S=- has
+    none)."""
+    _clean(b)
+    b.py(ORG_OFF)
+    windows = b.py(WINDOWS)
+    try:
+        assert _install(b, _zip(b)) == ["FINISHED"]
+        b.py("bpy.context.window_manager.extension_search = ''\nresult = None")
+        prefs.open_native(b)
+        prefs.show_section(b, "Get Extensions")
+        scroller = b.first(cls="SKScrollView", inside=b.one(ident=prefs.DETAIL))
+        b.wait_until(lambda: b.find(text="SHARiT Bench Extension", cls="SKSectionHeader", shown=False),
+                     timeout=6.0, what="the extension listed under Installed")
+        b.tap(b.scroll_to(scroller, text="SHARiT Bench Extension", cls="SKSectionHeader"), settle=0.8)
+        b.tap(b.scroll_to(scroller, text="View Details", cls="SKButton"), settle=1.0)
+        b.wait_until(lambda: b.py("result = bpy.context.preferences.active_section") == "ADDONS",
+                     timeout=4.0, what="Add-ons")
+        _no_blender_window(b, windows)
+        assert b.py("result = bpy.context.window_manager.addon_search") == "SHARiT Bench Extension"
+        # The native Add-ons page, narrowed to it, its row open (its switch and the row's lines).
+        b.wait_for(ident="addon.enable:" + MODULE, shown=False, timeout=5.0)
+        headers = [v.text for v in b.find(cls="SKSectionHeader", inside=b.one(ident=prefs.DETAIL), shown=False)]
+        assert "SHARiT Bench Extension" in headers and "Rigify" not in headers, headers
+        b.wait_for(text="SHARiT bench", shown=False, timeout=4.0)   # (its maintainer: the row is open)
+    finally:
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        b.py("bpy.context.window_manager.addon_search = ''\n"
+             "bpy.context.window_manager.extension_search = ''\nresult = None")
+        b.py(ORG_BACK)
+        _clean(b)
+
+
+def test_the_online_access_buttons_show_system_in_the_native_sheet(b):
+    """`extensions.userpref_show_online` and `extensions.userpref_allow_online_popup` (Blender's
+    buttons that take you to System > Network to allow online access), run with the native sheet
+    up: the sheet shows System, and Blender's own Preferences window does not open."""
+    section = b.py("result = bpy.context.preferences.active_section")
+    windows = b.py(WINDOWS)
+    prefs.open_native(b)
+    try:
+        for op in ("userpref_show_online", "userpref_allow_online_popup"):
+            prefs.show_section(b, "Interface")
+            b.py("bpy.ops.extensions.%s()\nresult = None" % op)
+            b.wait_until(lambda: b.py("result = bpy.context.preferences.active_section") == "SYSTEM",
+                         timeout=4.0, what="System (%s)" % op)
+            _no_blender_window(b, windows)
+            b.wait_until(lambda: b.find(text="Network", cls="SKSectionHeader", shown=False), timeout=5.0,
+                         what="the native System page (its Network panel) after %s" % op)
+    finally:
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        b.py("bpy.context.preferences.active_section = %r\nresult = None" % section)
+
+
+# --- A legacy add-on package zip, as a tester installs Fast64 (the master, 12-08) ---------------
+
+PKG = "sharit_bench_pkg"
+PKG_NAME = "SHARiT Bench Package"
+PKG_INIT = '''bl_info = {"name": "%s", "author": "SHARiT bench", "version": (1, 0, 0),
+           "blender": (4, 2, 0), "location": "View3D > Sidebar > Bench Pkg", "category": "Development"}
+from . import ops
+def register():
+    ops.register()
+def unregister():
+    ops.unregister()
+''' % PKG_NAME
+PKG_OPS = '''import bpy
+import numpy as np
+VALUE = int(np.arange(4).sum())
+class SHARIT_OT_bench_pkg(bpy.types.Operator):
+    bl_idname = "sharit_bench_pkg.run"
+    bl_label = "Bench Package"
+    def execute(self, context):
+        return {'FINISHED'}
+class VIEW3D_PT_sharit_bench_pkg(bpy.types.Panel):
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Bench Pkg"
+    bl_label = "Bench Package"
+    def draw(self, context):
+        self.layout.operator("sharit_bench_pkg.run")
+classes = (SHARIT_OT_bench_pkg, VIEW3D_PT_sharit_bench_pkg)
+def register():
+    for c in classes:
+        bpy.utils.register_class(c)
+def unregister():
+    for c in reversed(classes):
+        bpy.utils.unregister_class(c)
+'''
+# What the app holds: the package's folder among the user's add-ons, enabled, its sub-module's numpy
+# value, its operator and panel registered.
+PKG_STATE = ("import os, sys\n"
+             "_d = [os.path.join(p, %r) for p in bpy.utils.script_paths_pref() +"
+             " [bpy.utils.user_resource('SCRIPTS', path='addons')]]\n"
+             "_m = sys.modules.get(%r)\n"
+             "result = {'files': any(os.path.isdir(d) for d in _d),\n"
+             "          'enabled': %r in bpy.context.preferences.addons,\n"
+             "          'numpy': getattr(_m, 'VALUE', None) if %r in bpy.context.preferences.addons else None,\n"
+             "          'operator': hasattr(bpy.types, 'SHARIT_BENCH_PKG_OT_run'),\n"
+             "          'panel': hasattr(bpy.types, 'VIEW3D_PT_sharit_bench_pkg')}"
+             % (PKG, PKG + ".ops", PKG, PKG))
+
+
+def _pkg_zip(b):
+    """A legacy add-on as GitHub releases ship them (Fast64): a zip holding one folder, a package
+    with `bl_info` in its `__init__.py` and no manifest, whose sub-module imports numpy and
+    registers an operator and a panel."""
+    name = "%s-v1.0.0.zip" % PKG
+    with zipfile.ZipFile(os.path.join(_dir(b), name), "w", zipfile.ZIP_DEFLATED) as f:
+        f.writestr(PKG + "/__init__.py", PKG_INIT)
+        f.writestr(PKG + "/ops.py", PKG_OPS)
+        f.writestr(PKG + "/README.md", "A bench add-on.\n")
+    return name
+
+
+def _pkg_clean(b):
+    b.py("import os, shutil, addon_utils\n"
+         "if %r in bpy.context.preferences.addons:\n"
+         "    addon_utils.disable(%r, default_set=True)\n"
+         "for _p in bpy.utils.script_paths_pref() + [bpy.utils.user_resource('SCRIPTS', path='addons')]:\n"
+         "    shutil.rmtree(os.path.join(_p, %r), ignore_errors=True)\n"
+         "addon_utils.modules_refresh()\n"
+         "bpy.context.window_manager.addon_search = ''\n"
+         "result = None" % (PKG, PKG, PKG))
+
+
+def _pkg_headers(b):
+    return [v.text for v in b.find(cls="SKSectionHeader", inside=b.one(ident=prefs.DETAIL), shown=False)]
+
+
+def test_a_legacy_package_zip_installs_from_the_add_ons_page_and_is_removed_there(b):
+    """Fast64's way, end to end in the native sheet: Preferences > Add-ons > Install from Disk...
+    (the page's own button), the zip of a legacy package (a folder with `bl_info`, no manifest;
+    Blender's manual, Add-ons > Installing: "Install from Disk... a .zip or .py file") picked in the
+    native file sheet; the add-on is then listed under its own name (search), its toggle switches
+    it on (its sub-module's numpy import works, its operator and its Sidebar panel register) and
+    off (both gone), and Uninstall with the native question removes its folder."""
+    import test_core as core
+    import test_search as ts
+    usd._selector_closed(b)
+    _pkg_clean(b)
+    name = _pkg_zip(b)
+    prefs.open_native(b)
+    try:
+        prefs.show_section(b, "Add-ons")
+        detail = b.one(ident=prefs.DETAIL)
+        b.tap(b.scroll_to(b.first(cls="SKScrollView", inside=detail), ident="op:extensions.package_install_files"),
+              settle=0.8)
+        usd.picker.wait_selector(b, "open")
+        assert usd.picker.files(b, "pick:ext_bench/" + name).startswith("picked")
+        b.wait_until(lambda: b.py(PKG_STATE)["files"], timeout=15.0,
+                     what="the package installed (%r)" % b.py(PKG_STATE))
+        installed = b.py(PKG_STATE)
+
+        b.tap(b.first(cls="SKTextField", inside=b.one(ident=prefs.DETAIL)), settle=0.6)
+        ts.keys(b, PKG_NAME + "{RETURN}")
+        b.wait_until(lambda: PKG_NAME in _pkg_headers(b), timeout=6.0,
+                     what="the add-on listed by its name (%r)" % _pkg_headers(b))
+        toggle = lambda: b.one(ident="addon.enable:" + PKG)
+        if installed["enabled"]:
+            # (Install from Disk enabled it, as its "Enable on Install" asks.)
+            b.tap(toggle(), settle=0.8)
+            b.wait_until(lambda: not b.py(PKG_STATE)["enabled"], timeout=5.0, what="switched off")
+        b.tap(toggle(), settle=0.8)
+        b.wait_until(lambda: b.py(PKG_STATE)["enabled"], timeout=8.0, what="switched on by its toggle")
+        state = b.py(PKG_STATE)
+        assert state == {"files": True, "enabled": True, "numpy": 6, "operator": True, "panel": True}, state
+        b.tap(toggle(), settle=0.8)
+        b.wait_until(lambda: not b.py(PKG_STATE)["enabled"], timeout=5.0, what="switched off by its toggle")
+        state = b.py(PKG_STATE)
+        assert not state["operator"] and not state["panel"], state
+
+        scroller = b.first(cls="SKScrollView", inside=b.one(ident=prefs.DETAIL))
+        if not b.find(ident="op:preferences.addon_remove", shown=False):
+            b.tap(b.scroll_to(scroller, text=PKG_NAME, cls="SKSectionHeader"), settle=0.8)
+        b.tap(b.scroll_to(scroller, ident="op:preferences.addon_remove"), settle=1.0)
+        b.wait_until(lambda: "Uninstall “%s”?" % PKG_NAME in core._header_step(b, "dialog:read"),
+                     timeout=5.0, what="the native question (%r)" % core._header_step(b, "dialog:read"))
+        assert core._header_step(b, "dialog:ok") == "pressed"
+        b.wait_until(lambda: not b.py(PKG_STATE)["files"], timeout=6.0, what="its folder removed")
+        b.wait_until(lambda: PKG_NAME not in _pkg_headers(b), timeout=5.0, what="gone from the list")
+        row = reports._row(b)
+        assert "rror" not in row and "Traceback" not in row, row
+    finally:
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        _pkg_clean(b)
+
+
+# --- An add-on opened from the Files app (or dropped): asked first, then installed (12-08) ------
+#
+# Handed over as Launch Services hands a document (`open -b`, the scene delegate's
+# `openURLContexts`, the iPad's path; `test_usd`'s U3 tests), from a folder outside the app's
+# container, so only the access the document lends reaches it. The native question is read and
+# answered through the app's own action (`dialog:read`, `dialog:ok` / `dialog:cancel`): on the Mac
+# UIKit draws the alert outside the app's views. A drag from another app can't be made on the
+# bench (a drop session comes only from a real drag); a drop takes the same path once the file is
+# in hand (`GHOST_DropIOS.mm` hands it to `handleOpenDocumentRequest`).
+
+def _question(b):
+    import test_core as core
+    return core._header_step(b, "dialog:read")
+
+
+def _answer(b, ok):
+    import test_core as core
+    assert core._header_step(b, "dialog:ok" if ok else "dialog:cancel") == "pressed"
+
+
+def _hand_over_asked(b, path):
+    """`path` handed over; the native question it brings, once shown."""
+    usd._hand_over(path)
+    name = os.path.basename(path)
+    b.wait_until(lambda: name in _question(b), timeout=10.0, what="the question about %s (%r)" % (name, _question(b)))
+    return _question(b)
+
+
+def _outside_file(name, data):
+    path = usd._outside(name)
+    mode = "wb" if isinstance(data, bytes) else "w"
+    with open(path, mode) as f:
+        f.write(data)
+    return path
+
+
+def _outside_zip(name, files):
+    path = usd._outside(name)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as f:
+        for arc, text in files.items():
+            f.writestr(arc, text)
+    return path
+
+
+def _asked_then(b, path, check_none, check_installed, installed_report):
+    """Handed over twice: Cancel installs nothing; Install installs, and the report says so."""
+    asked = _hand_over_asked(b, path)
+    title = "Install “%s”?" % os.path.basename(path)
+    assert asked == "alert '%s | Install', top, key, default 'Install'" % title, asked
+    _answer(b, False)
+    time.sleep(1.0)
+    assert check_none(), "installed although Cancel was pressed"
+    assert _question(b) == "no alert", _question(b)
+    _hand_over_asked(b, path)
+    _answer(b, True)
+    b.wait_until(check_installed, timeout=15.0, what="installed after Install")
+    b.wait_until(lambda: installed_report in reports._row(b), timeout=5.0,
+                 what="the report %r (%r)" % (installed_report, reports._row(b)))
+
+
+def test_a_legacy_py_opened_from_files_asks_then_installs(b):
+    """A single-file legacy add-on (`.py`) opened in -=S=- from the Files app: Install "<file>"?,
+    Cancel installs nothing, Install installs and enables it (Install from Disk's way)."""
+    _clean(b)
+    path = _outside_file("sharit_bench_legacy.py", LEGACY)
+    try:
+        _asked_then(b, path, lambda: b.py(LEGACY_PRESENT) == [False, False],
+                    lambda: b.py(LEGACY_PRESENT) == [True, True], "Installed sharit_bench_legacy.py")
+        assert b.py("result = hasattr(bpy.types, 'SHARIT_BENCH_OT_legacy')")
+    finally:
+        _clean(b)
+
+
+def test_a_legacy_package_zip_opened_from_files_asks_then_installs(b):
+    """Fast64's kind (a package folder with `bl_info`, no manifest) opened from the Files app:
+    asked, Cancel installs nothing, Install installs and enables it; its sub-module's numpy works."""
+    _pkg_clean(b)
+    path = _outside_zip("%s-v1.0.0.zip" % PKG, {PKG + "/__init__.py": PKG_INIT, PKG + "/ops.py": PKG_OPS})
+    try:
+        _asked_then(b, path, lambda: not b.py(PKG_STATE)["files"],
+                    lambda: b.py(PKG_STATE)["enabled"], "Installed %s-v1.0.0.zip" % PKG)
+        state = b.py(PKG_STATE)
+        assert state == {"files": True, "enabled": True, "numpy": 6, "operator": True, "panel": True}, state
+    finally:
+        _pkg_clean(b)
+
+
+def test_an_extension_zip_opened_from_files_asks_then_installs(b):
+    """An extension (its manifest) opened from the Files app: asked, Cancel installs nothing,
+    Install puts it in User Default and enables it; the report names it by its manifest's name; no
+    lock is left."""
+    _clean(b)
+    path = _outside_zip("%s-1.0.0.zip" % EXT_ID, {"blender_manifest.toml": MANIFEST % (EXT_ID, "1.0.0"),
+                                                   "__init__.py": INIT % "1.0.0"})
+    try:
+        _asked_then(b, path, lambda: not b.py(STATE)["files"], lambda: b.py(STATE)["enabled"],
+                    "Installed SHARiT Bench Extension")
+        assert b.py(STATE) == {"enabled": True, "operator": True, "files": True, "lock": False}
+    finally:
+        _clean(b)
+
+
+def test_a_zip_that_is_no_add_on_and_an_unknown_file_say_so_by_name(b):
+    """A zip of something else opened from the Files app: no question, nothing installed, one
+    sentence naming the file. A file of a format nothing reads: refused by its name, never the
+    app's container path (Blender's own message named the whole path)."""
+    _clean(b)
+    path = _outside_zip("holiday_photos.zip", {"photo.txt": "not an add-on\n", "notes/a.txt": "x\n"})
+    usd._hand_over(path)
+    b.wait_until(lambda: "holiday_photos.zip" in reports._row(b), timeout=10.0,
+                 what="the refusal (%r)" % reports._row(b))
+    row = reports._row(b)
+    assert "“holiday_photos.zip” is not an add-on or an extension." in row, row
+    assert "Traceback" not in row and "/Users" not in row and "Containers" not in row, row
+    assert _question(b) == "no alert", _question(b)
+    assert b.py(STATE)["lock"] is False and not b.py(STATE)["files"]
+
+    other = _outside_file("drawing.xyz", "neither\n")
+    usd._hand_over(other)
+    b.wait_until(lambda: "drawing.xyz" in reports._row(b), timeout=10.0, what="the refusal (%r)" % reports._row(b))
+    row = reports._row(b)
+    assert "“drawing.xyz” can't be opened: its format isn't supported" in row, row
+    assert "/Users" not in row and "Containers" not in row, row

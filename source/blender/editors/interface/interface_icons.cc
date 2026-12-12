@@ -1190,7 +1190,9 @@ static const char *ios_symbol_for_icon(const uint icon_id)
       {ICON_STATUS_WARNING, "exclamationmark.triangle"},
       {ICON_STATUS_WARNING_FILLED, "exclamationmark.triangle.fill"},
       {ICON_CHECKMARK, "checkmark@0.8"},
-      {ICON_FILE_TICK, "checkmark"},
+      /* -=S=- (12-09): `ICON_FILE_TICK` is Save, not a tick: it was "checkmark" here, and the
+       * user did not read that as Save. The system has no floppy disk: `SHARIT_SAVE` is drawn
+       * (`svg_icons.cc.in`). */
       {ICON_ADD, "plus"},
       {ICON_PLUS, "plus"},
       {ICON_REMOVE, "minus"},
@@ -1208,7 +1210,9 @@ static const char *ios_symbol_for_icon(const uint icon_id)
       {ICON_URL, "link"},
       {ICON_CONSTRAINT, "link"},
       {ICON_OPTIONS, "slider.horizontal.3"},
-      {ICON_COLLAPSEMENU, "line.3.horizontal"},
+      /* -=S=- (sculpt, 12-09): a menu's button is the More glyph, not three lines (the user);
+       * the kit's #SKMoreSymbol names the same symbol for the native controls. */
+      {ICON_COLLAPSEMENU, "ellipsis"},
       {ICON_GRIP, "line.3.horizontal"},
       {ICON_THREE_DOTS, "ellipsis"},
       {ICON_QUIT, "power"},

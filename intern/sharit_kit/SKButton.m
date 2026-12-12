@@ -44,6 +44,8 @@ static const CGFloat k_release_slop = 24.0;
   UILongPressGestureRecognizer *_hold_gesture;
   BOOL _direct_touch;
   CFTimeInterval _hold_fired_time;
+  /** #titleWraps: the width the title's lines were last measured for. */
+  CGFloat _wrap_width;
 }
 
 + (instancetype)buttonWithTitle:(NSString *)title icon:(NSString *)icon style:(SKButtonStyle)style
@@ -92,6 +94,9 @@ static const CGFloat k_release_slop = 24.0;
                                          selector:@selector(sk_traitsDidChange)
                                              name:UIAccessibilityReduceMotionStatusDidChangeNotification
                                            object:nil];
+  /* -=S=- (12-08): the accent and the content on it follow a light canvas. */
+  [self registerForTraitChanges:@[ SKLightCanvasTrait.class ]
+                     withAction:@selector(sk_updateAppearance)];
   [self sk_traitsDidChange];
   return self;
 }
@@ -265,6 +270,42 @@ static const CGFloat k_release_slop = 24.0;
   return _icon_view.image != nil;
 }
 
+- (void)setTitleWraps:(BOOL)titleWraps
+{
+  if (_titleWraps == titleWraps) {
+    return;
+  }
+  _titleWraps = titleWraps;
+  _title_label.numberOfLines = titleWraps ? 0 : 1;
+  _title_label.lineBreakMode = titleWraps ? NSLineBreakByWordWrapping :
+                                            NSLineBreakByTruncatingTail;
+  _wrap_width = 0.0;
+  [self invalidateIntrinsicContentSize];
+  [self setNeedsLayout];
+}
+
+/** (#titleWraps) The width the title has beside the icon in a button \a width wide. */
+- (CGFloat)sk_titleWidthIn:(CGFloat)width
+{
+  const CGFloat icon = [self sk_hasIcon] ? [SKTheme iconSizeForTraits:self.traitCollection] *
+                                               (_iconScale > 0.0 ? _iconScale : 1.0) :
+                                           0.0;
+  const CGFloat gap = (icon > 0.0 && _title.length) ?
+                          round(6.0 * [SKTheme scaleForTraits:self.traitCollection]) :
+                          0.0;
+  return MAX(0.0, width - 2.0 * [self sk_horizontalPadding] - icon - gap);
+}
+
+/** (#titleWraps) The title's height on its lines in \a text_w, at least one line's. */
+- (CGFloat)sk_titleHeightIn:(CGFloat)text_w
+{
+  const CGFloat line = ceil(_title_label.font.lineHeight);
+  if (!_titleWraps || _title.length == 0 || text_w <= 0.0) {
+    return line;
+  }
+  return MAX(line, ceil([_title_label sizeThatFits:CGSizeMake(text_w, CGFLOAT_MAX)].height));
+}
+
 - (CGSize)intrinsicContentSize
 {
   const CGFloat h = [self sk_visibleHeight];
@@ -277,7 +318,15 @@ static const CGFloat k_release_slop = 24.0;
   const CGFloat gap = (icon > 0.0) ? round(6.0 * [SKTheme scaleForTraits:self.traitCollection]) :
                                      0.0;
   const CGFloat text = ceil([_title_label intrinsicContentSize].width);
-  return CGSizeMake(ceil(2.0 * [self sk_horizontalPadding] + icon + gap + text), h);
+  const CGFloat width = ceil(2.0 * [self sk_horizontalPadding] + icon + gap + text);
+  if (_titleWraps && _wrap_width > 0.0) {
+    /* As tall as the lines the title takes in the width the layout gave it (one line's padding
+     * above and below them). */
+    const CGFloat line = ceil(_title_label.font.lineHeight);
+    const CGFloat lines = [self sk_titleHeightIn:[self sk_titleWidthIn:_wrap_width]];
+    return CGSizeMake(width, MAX(h, ceil(h - line + lines)));
+  }
+  return CGSizeMake(width, h);
 }
 
 - (void)sk_traitsDidChange
@@ -321,14 +370,74 @@ static const CGFloat k_release_slop = 24.0;
                                                                  UIImageRenderingModeAlwaysTemplate];
 }
 
+- (void)setSectionShaped:(BOOL)sectionShaped
+{
+  _sectionShaped = sectionShaped;
+  [self sk_applyGlassShape];
+}
+
+/** -=S=- (12-09) The glass's corners: a capsule; its own group's (#sectionShaped); or, inside a
+ * #SKGlassShapeSection group, concentric with it: the group's radius less the glass's distance
+ * from the group's nearest edge (Apple's concentric rule, as the tool sits in its section), so no
+ * full-round lit shape stands in a squared group. */
+- (void)sk_applyGlassShape
+{
+  if (_glass == nil) {
+    return;
+  }
+  if (_sectionShaped) {
+    _glass.shape = SKGlassShapeSection;
+    return;
+  }
+  SKGlassView *group = nil;
+  for (UIView *v = self.superview; v != nil; v = v.superview) {
+    if ([v isKindOfClass:SKGlassView.class]) {
+      group = (SKGlassView *)v;
+      break;
+    }
+    if ([v isKindOfClass:SKButton.class]) {
+      break;
+    }
+  }
+  if (group == nil || group.shape != SKGlassShapeSection) {
+    _glass.shape = SKGlassShapeCapsule;
+    return;
+  }
+  const CGRect r = [_glass convertRect:_glass.bounds toView:group];
+  const CGRect g = group.bounds;
+  const CGFloat inset = MAX(0.0, MIN(MIN(CGRectGetMinX(r) - CGRectGetMinX(g),
+                                         CGRectGetMaxX(g) - CGRectGetMaxX(r)),
+                                     MIN(CGRectGetMinY(r) - CGRectGetMinY(g),
+                                         CGRectGetMaxY(g) - CGRectGetMaxY(r))));
+  const CGFloat radius = MIN(MAX(SKSectionCornerRadius - round(inset * 2.0) * 0.5, 4.0),
+                             MIN(r.size.width, r.size.height) * 0.5);
+  _glass.minimumCornerRadius = radius;
+  _glass.shape = SKGlassShapeFixed;
+}
+
+- (void)didMoveToSuperview
+{
+  [super didMoveToSuperview];
+  [self setNeedsLayout];
+}
+
 - (void)layoutSubviews
 {
   [super layoutSubviews];
   const CGRect b = self.bounds;
-  const CGFloat h = MIN(b.size.height, [self sk_visibleHeight]);
+  if (_titleWraps && b.size.width > 0.0 && b.size.width != _wrap_width) {
+    /* The lines depend on the width: measured again, the height follows. */
+    _wrap_width = b.size.width;
+    [self invalidateIntrinsicContentSize];
+  }
+  const CGFloat one_line = ceil(_title_label.font.lineHeight);
+  const CGFloat wrapped = _titleWraps ? [self sk_titleHeightIn:[self sk_titleWidthIn:b.size.width]] :
+                                        one_line;
+  const CGFloat h = MIN(b.size.height, [self sk_visibleHeight] - one_line + wrapped);
   const CGRect visible = CGRectMake(0.0, round((b.size.height - h) * 0.5), b.size.width, h);
   _glass.bounds = CGRectMake(0.0, 0.0, visible.size.width, visible.size.height);
   _glass.center = CGPointMake(CGRectGetMidX(visible), CGRectGetMidY(visible));
+  [self sk_applyGlassShape];
 
   const CGFloat scale = [SKTheme scaleForTraits:self.traitCollection];
   const CGFloat icon = [self sk_hasIcon] ? [SKTheme iconSizeForTraits:self.traitCollection] *
@@ -358,7 +467,7 @@ static const CGFloat k_release_slop = 24.0;
   }
   const CGFloat mid = CGRectGetMidY(visible);
   _icon_view.frame = CGRectMake(x, round(mid - icon * 0.5), icon, icon);
-  const CGFloat line = ceil(_title_label.font.lineHeight);
+  const CGFloat line = _titleWraps ? MIN(wrapped, h) : one_line;
   _title_label.frame = CGRectMake(x + icon + gap, round(mid - line * 0.5), text_w, line);
 
   /* Hold triangle in the bottom-right corner, as Blender draws on tools with variants. */
@@ -415,10 +524,10 @@ static const CGFloat k_release_slop = 24.0;
       return tint;
     }
     if ([self sk_isMixed] && [self sk_isToggle]) {
-      return [SKTheme.accent colorWithAlphaComponent:0.4];
+      return [SKTheme.highlight colorWithAlphaComponent:0.4];
     }
     if ([self sk_tintOn]) {
-      return self.highlighted ? [SKTheme.accent colorWithAlphaComponent:0.8] : SKTheme.accent;
+      return self.highlighted ? [SKTheme.highlight colorWithAlphaComponent:0.4] : SKTheme.accentFill;
     }
     return self.highlighted ? SKTheme.fieldFillActive : SKTheme.fieldFill;
   }
@@ -433,13 +542,16 @@ static const CGFloat k_release_slop = 24.0;
   UIColor *tint = self.stateTint;
   switch (_style) {
     case SKButtonStyleProminent:
-      return UIColor.whiteColor;
+      return SKTheme.accentContent;
     case SKButtonStyleLink:
       return SKTheme.accent;
     case SKButtonStyleField: {
       UIColor *fill = [self sk_fieldFill];
-      if (tint || [self sk_tintOn]) {
+      if (tint) {
         return SKTextColorOnColor(fill);
+      }
+      if ([self sk_tintOn]) {
+        return SKTheme.accentContent;
       }
       return SKTheme.labelPrimary;
     }
@@ -447,7 +559,7 @@ static const CGFloat k_release_slop = 24.0;
       if (tint) {
         return SKTextColorOnColor(tint);
       }
-      return [self sk_tintOn] ? UIColor.whiteColor : SKTheme.labelPrimary;
+      return [self sk_tintOn] ? SKTheme.accentContent : SKTheme.labelPrimary;
     case SKButtonStyleBareIcon:
       /* Emboss None-or-status: a bare icon still shows the property state by its color. */
       if (tint) {
@@ -475,20 +587,20 @@ static const CGFloat k_release_slop = 24.0;
   switch (_style) {
     case SKButtonStyleGlass:
       _glass.hidden = NO;
-      _glass.tint = tint ?: ([self sk_tintOn]  ? SKTheme.accent :
-                             [self sk_isMixed] ? [SKTheme.accent colorWithAlphaComponent:0.4] :
+      _glass.tint = tint ?: ([self sk_tintOn]  ? SKTheme.accentFill :
+                             [self sk_isMixed] ? [SKTheme.highlight colorWithAlphaComponent:0.4] :
                                                  nil);
-      _glass.shape = SKGlassShapeCapsule;
+      [self sk_applyGlassShape];
       break;
     case SKButtonStyleProminent:
       _glass.hidden = NO;
-      _glass.tint = SKTheme.accent;
-      _glass.shape = SKGlassShapeCapsule;
+      _glass.tint = SKTheme.accentFill;
+      [self sk_applyGlassShape];
       break;
     case SKButtonStyleBareIcon:
       _glass.hidden = NO;
       _glass.tint = nil;
-      _glass.shape = SKGlassShapeCapsule;
+      [self sk_applyGlassShape];
       break;
     case SKButtonStyleField:
     case SKButtonStyleLink:

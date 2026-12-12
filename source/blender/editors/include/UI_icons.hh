@@ -925,6 +925,16 @@ DEF_ICON_COLOR(SHARIT_MARK)
 /* -=S=- (editors, 12-06): Touch's Tools button, the user's toolbox; tinted (white folded, blue
  * open). After the S mark for the same reason. */
 DEF_ICON(SHARIT_TOOLBOX)
+/* -=S=- (12-09, the user: "change that check mark to like a standard floppy disk save icon"):
+ * Save's floppy disk (outline, shutter, label), drawn with the weight and rounding of the system
+ * symbols the other icons are. Wherever Blender asks for `FILE_TICK` this is drawn
+ * (`svg_icons.cc.in`). After the S mark for the same reason. */
+DEF_ICON(SHARIT_SAVE)
+/* -=S=- (12-09, the user: "just a picture of a mask ... a straight view, front view ... Get rid
+ * of the brush"): the Mask's picture, the system's mask shape seen from the front with its eye
+ * holes, at Save's weight. The pie's Mask entries show it (`GHOST_NativeUIIOS.mm`). After the S
+ * mark for the same reason. */
+DEF_ICON(SHARIT_MASK)
 
 /* The items above are initiated sequentially while the ones that
  * follow are initiated individually. Therefore this item marks

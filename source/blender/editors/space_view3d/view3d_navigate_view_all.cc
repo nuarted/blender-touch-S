@@ -19,6 +19,9 @@
 #include "BLI_bounds.hh"
 #include "BLI_listbase.hh"
 #include "BLI_math_matrix.hh"
+#include "BLI_math_vector.hh"
+
+#include "DNA_userdef_types.h"
 #include "BLI_math_vector_c.hh"
 
 #include "DEG_depsgraph_query.hh"
@@ -569,5 +572,154 @@ void VIEW3D_OT_view_selected(wmOperatorType *ot)
 }
 
 /** \} */
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* -------------------------------------------------------------------- */
+/** \name Frame Selected with room around it (-=S=-, iOS)
+ *
+ * (-=S=- editors, 12-10, the user) Blender's View Selected zooms in close (#VIEW3D_MARGIN). The
+ * axis puck's Frame key centres the selection and zooms so its box on screen fills only `fill`
+ * of the view's shorter side, with the room around it to see what is near. Blender's View
+ * Selected and its key are unchanged; this follows #view3d_from_minmax (the selection's bounds,
+ * #view3d_calc_minmax_selected, every mode's; the view's rotation kept; smooth view).
+ * \{ */
+
+/** The box a selection is framed as at least: a quarter of the active object's largest size
+ * (one vertex frames with its object's neighbourhood round it), 1 m without one. */
+static float frame_padded_min_size(Depsgraph *depsgraph)
+{
+  ViewLayer *view_layer_eval = DEG_get_evaluated_view_layer(depsgraph);
+  Object *ob = BKE_view_layer_active_object_get(view_layer_eval);
+  if (ob) {
+    if (const std::optional<Bounds<float3>> bounds = BKE_object_boundbox_get(ob)) {
+      float3 lo(FLT_MAX), hi(-FLT_MAX);
+      for (int i = 0; i < 8; i++) {
+        const float3 corner((i & 1) ? bounds->max.x : bounds->min.x,
+                            (i & 2) ? bounds->max.y : bounds->min.y,
+                            (i & 4) ? bounds->max.z : bounds->min.z);
+        const float3 w = math::transform_point(ob->object_to_world(), corner);
+        lo = math::min(lo, w);
+        hi = math::max(hi, w);
+      }
+      const float3 d = hi - lo;
+      const float largest = std::max({d.x, d.y, d.z});
+      if (largest > 1e-4f) {
+        return largest * 0.25f;
+      }
+    }
+  }
+  return 1.0f;
+}
+
+/** The screen box (larger side, pixels) of the world box `lo`..`hi` seen from the view as it is
+ * now, its middle's offset from the region's in `r_mid`; -1 when part of it is behind the view. */
+static float frame_padded_extent(const ARegion *region,
+                                 const RegionView3D *rv3d,
+                                 const float3 &lo,
+                                 const float3 &hi,
+                                 float2 &r_mid)
+{
+  float2 smin(FLT_MAX), smax(-FLT_MAX);
+  for (int i = 0; i < 8; i++) {
+    const float3 corner((i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z);
+    const float4 v = float4x4(rv3d->persmat) * float4(corner, 1.0f);
+    if (v.w <= 1e-6f) {
+      return -1.0f;
+    }
+    const float2 p((v.x / v.w + 1.0f) * 0.5f * region->winx, (v.y / v.w + 1.0f) * 0.5f * region->winy);
+    smin = math::min(smin, p);
+    smax = math::max(smax, p);
+  }
+  r_mid = (smin + smax) * 0.5f - float2(region->winx, region->winy) * 0.5f;
+  return std::max(smax.x - smin.x, smax.y - smin.y);
+}
+
+bool ED_view3d_ios_frame_selected_padded(bContext *C,
+                                         ScrArea *area,
+                                         ARegion *region,
+                                         const float fill)
+{
+  if (area == nullptr || region == nullptr || area->spacetype != SPACE_VIEW3D ||
+      region->regiontype != RGN_TYPE_WINDOW || region->regiondata == nullptr)
+  {
+    return false;
+  }
+  View3D *v3d = area->spacedata.first_as<View3D>();
+  RegionView3D *rv3d = static_cast<RegionView3D *>(region->regiondata);
+  Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
+  Scene *scene = DEG_get_evaluated_scene(depsgraph);
+  bool do_zoom = true;
+  const std::optional<Bounds<float3>> bounds = view3d_calc_minmax_selected(
+      depsgraph, area, region, false, true, &do_zoom);
+  if (!bounds.has_value()) {
+    return false;
+  }
+  const float3 center = math::midpoint(bounds->min, bounds->max);
+  /* At least the minimum box, on every side (one vertex is a point). */
+  const float3 half_min(frame_padded_min_size(depsgraph) * 0.5f);
+  const float3 half = math::max((bounds->max - bounds->min) * 0.5f, half_min);
+  const float3 lo = center - half, hi = center + half;
+
+  ED_view3d_smooth_view_force_finish(C, v3d, region);
+  const bool leave_camera = rv3d->persp == RV3D_CAMOB && !ED_view3d_camera_lock_check(v3d, rv3d);
+
+  /* The distance at which the box fills `fill` of the shorter side, and the view's middle on the
+   * box's middle on screen (the user's: the selection's screen box centred; in perspective its
+   * near side shows larger, so that is not quite its middle in space): the view as it would be
+   * (the same rotation), measured, moved and scaled, measured again (a perspective view's size
+   * goes as the inverse of the depth: a few rounds settle it). */
+  const float3 ofs_old = float3(rv3d->ofs);
+  const float dist_old = rv3d->dist;
+  const eRegionView3D_Persp persp_old = eRegionView3D_Persp(rv3d->persp);
+  if (leave_camera) {
+    rv3d->persp = RV3D_PERSP;
+  }
+  const float target = std::clamp(fill, 0.05f, 1.0f) * float(std::min(region->winx, region->winy));
+  const float dist_min = rv3d->is_persp ? ED_view3d_dist_soft_min_get(v3d, true) : 1e-4f;
+  float dist = std::max(rv3d->dist, dist_min);
+  float3 ofs_new = -center;
+  for (int round = 0; round < 12; round++) {
+    rv3d->dist = dist;
+    copy_v3_v3(rv3d->ofs, ofs_new);
+    ED_view3d_update_viewmat(depsgraph, scene, v3d, region, nullptr, nullptr, nullptr, false);
+    float2 mid;
+    const float extent = frame_padded_extent(region, rv3d, lo, hi, mid);
+    if (extent < 0.0f) {
+      dist *= 2.0f; /* (Behind the view: further out.) */
+      continue;
+    }
+    if (extent < 1e-3f) {
+      break;
+    }
+    /* The view's middle onto the box's middle (a pixel offset at the box's depth). */
+    float3 shift;
+    ED_view3d_win_to_delta(region, mid, ED_view3d_calc_zfac(rv3d, center), shift);
+    ofs_new -= shift;
+    const float next = std::max(dist * extent / target, dist_min);
+    const bool settled = std::abs(next - dist) <= dist * 1e-3f && math::length(mid) < 0.5f;
+    dist = next;
+    if (settled) {
+      break;
+    }
+  }
+  copy_v3_v3(rv3d->ofs, ofs_old);
+  rv3d->dist = dist_old;
+  rv3d->persp = persp_old;
+  ED_view3d_update_viewmat(depsgraph, scene, v3d, region, nullptr, nullptr, nullptr, false);
+
+  V3D_SmoothParams sview = {nullptr};
+  sview.ofs = ofs_new;
+  sview.dist = &dist;
+  sview.undo_str = nullptr;
+  if (leave_camera) {
+    rv3d->persp = RV3D_PERSP;
+    sview.camera_old = v3d->camera;
+  }
+  ED_view3d_smooth_view(C, v3d, region, U.smooth_viewtx, &sview);
+  return true;
+}
+
+/** \} */
+#endif
 
 }  // namespace blender

@@ -3425,7 +3425,20 @@ static eHandlerActionFlag wm_handlers_do_gizmo_handler(bContext *C,
 
     if (wm_gizmomap_highlight_set(gzmap, C, gz, part)) {
       if (gz != nullptr) {
-        if ((U.flag & USER_TOOLTIPS) && (gz->flag & WM_GIZMO_NO_TOOLTIP) == 0) {
+        if ((U.flag & USER_TOOLTIPS) && (gz->flag & WM_GIZMO_NO_TOOLTIP) == 0
+#ifdef WITH_APPLE_CROSSPLATFORM
+            /* -=S=- (editors, 12-10) In the Touch style no gizmo tooltip at all, from any input
+             * (decision 40, the master's ruling: Blender-drawn; the Pencil's hover and tap, a
+             * trackpad, a mouse). In Classic, Blender's, only under a pointer that hovers (the
+             * Pencil's hover, a trackpad, a mouse): a finger can't hover, and the cursor stays
+             * where it lifted, so the gizmo stayed lit and the tooltip opened over it until the
+             * next touch. Not "the last was no finger": Blender's own cursor warp (the view's move
+             * and orbit put the cursor back over the button they started on) comes with no touch
+             * flags at all. */
+            && WM_ios_classic_active() && WM_ios_touch_last_is_hover()
+#endif
+        )
+        {
           WM_tooltip_timer_init(C, CTX_wm_window(C), area, region, WM_gizmomap_tooltip_init);
         }
       }

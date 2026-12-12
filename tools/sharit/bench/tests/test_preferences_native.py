@@ -31,6 +31,26 @@ def _flip_switch(b, text, prop):
     return before
 
 
+def _put_back(b, *props):
+    """Each preference (`bpy.context.preferences.<owner>.<name>`) as Blender ships it (its RNA
+    default), and saved if one was not. Every test here that changes a preference ends with it,
+    not with the value the copy held before: a run cut between the change and its putting back
+    leaves the change, Blender saves it, and a test that read its "before" from the copy would
+    carry it on for ever (copy 3's Global Undo, 12-08; copy 2's Wire color, 12-09).
+    (editors, 12-09, the master's word.)"""
+    code = "_changed = []\n"
+    for prop in props:
+        owner, name = prop.rsplit(".", 1)
+        code += ("_r = %s.bl_rna.properties[%r]\n"
+                 "_d = tuple(_r.default_array) if getattr(_r, 'is_array', False) else _r.default\n"
+                 "_v = %s\n"
+                 "if (tuple(_v) if getattr(_r, 'is_array', False) else _v) != _d:\n"
+                 "    setattr(%s, %r, _d)\n"
+                 "    _changed.append(%r)\n") % (owner, name, prop, owner, name, prop)
+    code += "if _changed:\n    bpy.ops.wm.save_userpref()\nresult = _changed\n"
+    return b.py(code)
+
+
 def test_preferences_is_a_native_sheet_with_blenders_sections(b):
     """The Preferences button opens the native sheet: a sidebar of Blender's sections in its
     order, Interface's panels as native rows (Resolution Scale), and Done closes it. No Blender
@@ -61,6 +81,7 @@ def test_a_switch_in_interface_sets_the_preference(b):
         assert b.py("result = " + VIEW + ".show_splash") == before
     finally:
         prefs.close_native(b)
+        _put_back(b, VIEW + ".show_splash")
 
 
 def test_viewport_is_native_too(b):
@@ -76,6 +97,7 @@ def test_viewport_is_native_too(b):
         assert b.py("result = bpy.context.preferences.active_section") == "VIEWPORT"
     finally:
         prefs.close_native(b)
+        _put_back(b, VIEW + ".show_object_info")
 
 
 def test_a_section_not_native_yet_opens_blenders_own(b):
@@ -127,8 +149,8 @@ def test_save_preferences_shows_while_auto_save_is_off(b):
         time.sleep(1.2)  # (The bar follows within half a second.)
         assert not [v for v in b.find(text="Save Preferences") if v.visible[2] > 0]
     finally:
-        b.py("bpy.context.preferences.use_preferences_save = True")
         prefs.close_native(b)
+        _put_back(b, "bpy.context.preferences.use_preferences_save")
 
 
 # Piece 2 (-=S=- 12-06): a switch of each further native section, by Blender's name for it
@@ -145,6 +167,8 @@ SWITCHES = (
 def test_each_further_section_is_native_and_its_switch_sets_the_preference(b):
     """Editing, Animation, Input, System and Save & Load: native rows (no Blender window opens);
     a switch of each, tapped, sets its preference; a second tap puts it back."""
+    # (editors, by the master's word, 12-08: a run cut between the two taps left copy 3's Global
+    # Undo off, and Blender saved it; `finally` puts each as Blender ships it, and saves.)
     prefs.open_native(b)
     faults = []
     try:
@@ -163,6 +187,7 @@ def test_each_further_section_is_native_and_its_switch_sets_the_preference(b):
     finally:
         if b.find(ident=prefs.SIDEBAR):
             prefs.close_native(b)
+        _put_back(b, *[prop for _section, _text, prop in SWITCHES])
     assert not faults, "; ".join(faults)
 
 
@@ -195,7 +220,6 @@ def test_file_paths_is_native_with_path_rows_and_script_directories(b):
     import os
     for name in ("bench_fonts", "bench_scripts_a", "bench_scripts_b"):
         os.makedirs(os.path.join(b.docs, name), exist_ok=True)
-    fonts_before = b.py("result = " + FONTS)
     b.py(CLEAR_DIRS)
     prefs.open_native(b)
     try:
@@ -235,7 +259,7 @@ def test_file_paths_is_native_with_path_rows_and_script_directories(b):
         if b.find(ident=prefs.SIDEBAR):
             prefs.close_native(b)
         b.py(CLEAR_DIRS)
-        b.py("%s = %r\nresult = 1" % (FONTS, fonts_before))
+        _put_back(b, FONTS)
 
 
 THEME_WIRE = "bpy.context.preferences.themes[0].view_3d.wire"
@@ -247,7 +271,13 @@ def test_themes_is_native_with_its_areas_and_reset(b):
     name (3D Viewport...), each with its struct's settings (`_theme_generic`: 3D Viewport's
     "Wire" color among them) and its pointers as sub-sections; Reset is Blender's
     `preferences.reset_default_theme`, tapped: a changed color comes back."""
-    default = b.py("result = list(%s)" % THEME_WIRE)
+    # Blender's default theme first, its Wire the color Reset must give back (editors, 12-09:
+    # read from the copy, a run cut after the magenta below left copy 2's Wire magenta, saved,
+    # and every later run compared Reset against magenta and put magenta back).
+    came, default = b.py("_c = [round(v, 4) for v in %s]\n"
+                         "bpy.ops.preferences.reset_default_theme()\n"
+                         "result = [_c, list(%s)]" % (THEME_WIRE, THEME_WIRE))
+    assert default != [1.0, 0.0, 1.0], default
     b.py("%s = (1.0, 0.0, 1.0)\nresult = 1" % THEME_WIRE)
     prefs.open_native(b)
     try:
@@ -274,7 +304,12 @@ def test_themes_is_native_with_its_areas_and_reset(b):
     finally:
         if b.find(ident=prefs.SIDEBAR):
             prefs.close_native(b)
-        b.py("%s = %r\nresult = 1" % (THEME_WIRE, tuple(default)))
+        # Blender's default theme again, saved if the test left it changed or the copy came with
+        # another (what is saved, not only what Blender holds now).
+        b.py("_w = [round(v, 4) for v in %s]\nbpy.ops.preferences.reset_default_theme()\n"
+             "_d = [round(v, 4) for v in %s]\n"
+             "if _w != _d or %r != _d:\n    bpy.ops.wm.save_userpref()\n"
+             "result = 1" % (THEME_WIRE, THEME_WIRE, came))
 
 
 USER_MATCAPS = ("result = [l.name for l in bpy.context.preferences.studio_lights\n"
@@ -327,6 +362,7 @@ def test_lights_is_native_and_a_matcap_is_removed_by_its_row(b):
         for name in b.py(USER_MATCAPS):
             b.py("l = [l for l in bpy.context.preferences.studio_lights if l.name == %r][0]\n"
                  "bpy.ops.preferences.studiolight_uninstall(index=l.index)\nresult = 1" % name)
+        _put_back(b, "bpy.context.preferences.system.use_studio_light_edit")
 
 
 SUPPORT_URL = "import bl_operators.wm as w\nresult = w.SHARIT_DONATE_URL"
@@ -387,6 +423,7 @@ def test_navigation_is_native_with_the_gamepads_live_lines(b):
         b.gamepad_off()
         if b.find(ident=prefs.SIDEBAR):
             prefs.close_native(b)
+        _put_back(b, "bpy.context.preferences.inputs.use_rotate_around_active")
 
 
 LIBS = "bpy.context.preferences.filepaths.asset_libraries"
@@ -409,7 +446,6 @@ def test_asset_libraries_is_native_and_a_library_is_added_set_and_removed(b):
     for name in ("bench_assets_a", "bench_assets_b"):
         os.makedirs(os.path.join(b.docs, name), exist_ok=True)
     b.py(CLEAR_LIBS)
-    essentials_before = b.py("result = " + ESSENTIALS)
     prefs.open_native(b)
     try:
         prefs.show_section(b, "Asset Libraries")
@@ -437,9 +473,9 @@ def test_asset_libraries_is_native_and_a_library_is_added_set_and_removed(b):
                      what="the second removed by its Remove, the first kept")
         # Essentials (closed): Include Online Essentials.
         b.tap(b.scroll_to(scroller, text="Essentials", cls="SKSectionHeader"), settle=0.8)
+        essentials = _flip_switch(b, "Include Online Essentials", ESSENTIALS)
         _flip_switch(b, "Include Online Essentials", ESSENTIALS)
-        _flip_switch(b, "Include Online Essentials", ESSENTIALS)
-        assert b.py("result = " + ESSENTIALS) == essentials_before
+        assert b.py("result = " + ESSENTIALS) == essentials
     finally:
         import test_modifier_reach as picker
         if not picker.files(b, "read").startswith("none"):
@@ -447,12 +483,7 @@ def test_asset_libraries_is_native_and_a_library_is_added_set_and_removed(b):
         if b.find(ident=prefs.SIDEBAR):
             prefs.close_native(b)
         b.py(CLEAR_LIBS)
-        b.py("%s = %r\nresult = 1" % (ESSENTIALS, essentials_before))
-
-
-ONLINE = ("p = bpy.context.preferences\n"
-          "result = [p.system.use_online_access, p.extensions.use_online_access_handled, "
-          "p.asset_libraries.use_online_essentials]")
+        _put_back(b, ESSENTIALS)
 
 
 def test_asset_libraries_internet_notice_continue_offline(b):
@@ -460,7 +491,6 @@ def test_asset_libraries_internet_notice_continue_offline(b):
     library (Online Essentials) is on, Blender asks "Internet Access Required"; its Continue
     Offline is `wm.context_set_boolean` on `preferences.extensions.use_online_access_handled`,
     after which the notice is gone."""
-    before = b.py(ONLINE)
     b.py("p = bpy.context.preferences\np.system.use_online_access = False\n"
          "p.extensions.use_online_access_handled = False\n"
          "p.asset_libraries.use_online_essentials = True\nresult = 1")
@@ -481,9 +511,8 @@ def test_asset_libraries_internet_notice_continue_offline(b):
     finally:
         if b.find(ident=prefs.SIDEBAR):
             prefs.close_native(b)
-        b.py("p = bpy.context.preferences\np.system.use_online_access = %r\n"
-             "p.extensions.use_online_access_handled = %r\n"
-             "p.asset_libraries.use_online_essentials = %r\nresult = 1" % tuple(before))
+        _put_back(b, "bpy.context.preferences.system.use_online_access",
+                  "bpy.context.preferences.extensions.use_online_access_handled", ESSENTIALS)
 
 
 NW = "node_wrangler"
@@ -553,6 +582,42 @@ def test_addons_is_native_a_search_finds_one_and_its_switch_enables_it(b):
     finally:
         if b.find(ident=prefs.SIDEBAR):
             prefs.close_native(b)
+        _addons_restore(b, state)
+
+
+NW_EXPANDED = ("import addon_utils\n"
+               "m = [m for m in addon_utils.modules(refresh=False) if m.__name__ == %r][0]\n"
+               "result = bool(addon_utils.module_bl_info(m).get('show_expanded'))" % NW)
+
+
+def test_addons_row_opens_with_blenders_own_open_state_and_folding_clears_it(b):
+    """An add-on's row open in Blender (`show_expanded`, as `preferences.addon_show` sets it for
+    View Details, and as a click on Blender's row arrow toggles it with
+    `preferences.addon_expand`): the native row is open with it, its lines shown; folded by a
+    tap, Blender's flag is cleared too, so the two agree."""
+    state = b.py(ADDON_STATE)
+    b.py("import addon_utils\n"
+         "m = [m for m in addon_utils.modules(refresh=False) if m.__name__ == %r][0]\n"
+         "addon_utils.module_bl_info(m)['show_expanded'] = True\n"
+         "bpy.context.window_manager.addon_search = 'Node Wrangler'\n"
+         "bpy.context.preferences.view.show_addons_enabled_only = False\nresult = 1" % NW)
+    prefs.open_native(b)
+    try:
+        prefs.show_section(b, "Add-ons")
+        b.wait_until(lambda: "Node Wrangler" in _addon_headers(b), timeout=5.0,
+                     what="Node Wrangler listed")
+        b.wait_for(text="Built-in", shown=False, timeout=4.0)
+        header = b.one(text="Node Wrangler", cls="SKSectionHeader", shown=False)
+        assert header.get("v") == "Expanded", "the row not open with Blender's show_expanded"
+        b.tap(header, settle=0.8)
+        b.wait_until(lambda: b.py(NW_EXPANDED) is False, timeout=5.0,
+                     what="folding the row clears Blender's show_expanded")
+    finally:
+        if b.find(ident=prefs.SIDEBAR):
+            prefs.close_native(b)
+        b.py("import addon_utils\n"
+             "m = [m for m in addon_utils.modules(refresh=False) if m.__name__ == %r][0]\n"
+             "addon_utils.module_bl_info(m)['show_expanded'] = False\nresult = 1" % NW)
         _addons_restore(b, state)
 
 

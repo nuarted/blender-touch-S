@@ -41,6 +41,20 @@
 				<string>com.pixar.universal-scene-description-mobile</string>
 			</array>
 		</dict>
+		<!-- -=S=- (audio, 12-08): add-ons from the Files app ("Open in"), installed after a question. -->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Add-on</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>public.python-script</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>Blender</string>
@@ -89,6 +103,14 @@
 			</array>
 		</dict>
 	</dict>
+	<!-- -=S=- (editors, 12-09, GitHub issue 3): a mouse or trackpad click as a touch of type
+	     UITouchTypeDirect, a tap, so Blender's window takes it. Without this key iOS 17 and later
+	     act as if it were YES: a click is a UITouchTypeIndirectPointer touch, which no recognizer of
+	     Blender's window allows, and clicks did nothing (the pointer only hovered). A compatibility
+	     setting (Apple: "a compatibility affordance"): the pointer patch (mouse buttons from
+	     UIEvent.buttonMask, scrolling by allowedScrollTypesMask) replaces it with YES. -->
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<false/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

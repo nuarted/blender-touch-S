@@ -8,6 +8,7 @@
 
 #import "SKHaptics.h"
 #import "SKListView.h"
+#import "SKGlass.h"
 #import "SKMenus.h"
 #import "SKTheme.h"
 
@@ -169,6 +170,7 @@ static const CGFloat k_list_drag_slop = 6.0;
 
 @implementation SKListRowCell {
   UIView *_fill;
+  SKGlassView *_fill_glass;
   UIButton *_chevron;
   UIImageView *_icon;
   UILabel *_name;
@@ -191,6 +193,12 @@ static const CGFloat k_list_drag_slop = 6.0;
   _fill = [[UIView alloc] init];
   _fill.layer.cornerCurve = kCACornerCurveContinuous;
   [self.contentView addSubview:_fill];
+  /* -=S=- (12-09) The selection is the lit menu row's glass (#SKMakeHighlightGlass). */
+  _fill_glass = SKMakeHighlightGlass();
+  _fill_glass.frame = _fill.bounds;
+  _fill_glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  _fill_glass.hidden = YES;
+  [_fill addSubview:_fill_glass];
   _chevron = [UIButton buttonWithType:UIButtonTypeCustom];
   [_chevron addTarget:self
                 action:@selector(sk_chevronTapped)
@@ -241,8 +249,10 @@ static const CGFloat k_list_drag_slop = 6.0;
   UITraitCollection *traits = self.traitCollection;
   const CGFloat icon = [SKTheme iconSizeForTraits:traits];
 
-  _fill.backgroundColor = active ? SKTheme.accent : UIColor.clearColor;
-  UIColor *ink = active ? UIColor.whiteColor : SKTheme.labelPrimary;
+  /* (Active: the glass over the lit blue; a glass inside another glass loses its own tint.) */
+  _fill.backgroundColor = active ? SKTheme.accentFill : UIColor.clearColor;
+  _fill_glass.hidden = !active; /* (-=S=- 12-09: the lit menu row's glass.) */
+  UIColor *ink = active ? SKTheme.accentContent : SKTheme.labelPrimary;
   _name.text = item.name;
   _name.font = [SKTheme bodyFontForTraits:traits];
   _name.textColor = ink;
@@ -258,7 +268,7 @@ static const CGFloat k_list_drag_slop = 6.0;
   _chevron.hidden = !has_children;
   [_chevron setImage:[SKIcons symbol:@"chevron.right" size:icon * 0.8]
             forState:UIControlStateNormal];
-  _chevron.tintColor = active ? UIColor.whiteColor : SKTheme.labelSecondary;
+  _chevron.tintColor = active ? SKTheme.accentContent : SKTheme.labelSecondary;
   _chevron.transform = item.expanded ? CGAffineTransformMakeRotation(M_PI_2) :
                                        CGAffineTransformIdentity;
 
@@ -283,7 +293,7 @@ static const CGFloat k_list_drag_slop = 6.0;
     SKListToggle *t = toggles[i];
     [b setImage:[SKIcons icon:(t.on ? t.onIcon : t.offIcon) size:icon]
         forState:UIControlStateNormal];
-    b.tintColor = active ? UIColor.whiteColor :
+    b.tintColor = active ? SKTheme.accentContent :
                            (t.on ? SKTheme.labelPrimary : SKTheme.labelSecondary);
     b.toolTip = t.name;
   }
@@ -651,8 +661,8 @@ static UIButton *small_toggle_button(NSString *icon, NSString *name, id target, 
     UIButton *b = d[0];
     const BOOL on = [d[1] boolValue];
     [b setImage:[SKIcons icon:d[2] size:icon] forState:UIControlStateNormal];
-    b.backgroundColor = on ? SKTheme.accent : SKTheme.fieldFill;
-    b.tintColor = on ? UIColor.whiteColor : SKTheme.labelPrimary;
+    b.backgroundColor = on ? SKTheme.accentFill : SKTheme.fieldFill;
+    b.tintColor = on ? SKTheme.accentContent : SKTheme.labelPrimary;
     b.accessibilityTraits = UIAccessibilityTraitButton | (on ? UIAccessibilityTraitSelected : 0);
   }
   [_filter_disclosure setImage:[SKIcons symbol:_showsFilterOptions ? @"chevron.down" :

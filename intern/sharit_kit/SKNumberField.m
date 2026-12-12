@@ -15,6 +15,7 @@
 
 #import "SKMisc.h"
 #import "SKTextField.h"
+#import "SKGlass.h"
 
 #if !__has_feature(objc_arc)
 #  error "sharit_kit must be compiled with -fobjc-arc"
@@ -324,7 +325,42 @@ static void (^g_pad_presenter)(SKNumberField *field) = nil;
 - (double)sk_softMaxEff;
 @end
 
+/** -=S=- (12-09) The field's text, drawn over the slider's glass bar (a subview draws over its
+ * view's own drawing, so the text needs a layer of its own above the glass). */
+@interface SKNumberFieldText : UIView
+@property(nonatomic, weak) SKNumberField *owner;
+@end
+
+@interface SKNumberField (SKDrawPass)
+- (void)sk_drawPass:(BOOL)ground;
+@end
+
+@implementation SKNumberFieldText
+- (instancetype)initWithFrame:(CGRect)frame
+{
+  if ((self = [super initWithFrame:frame])) {
+    self.opaque = NO;
+    self.backgroundColor = UIColor.clearColor;
+    self.userInteractionEnabled = NO;
+    self.contentMode = UIViewContentModeRedraw;
+    self.isAccessibilityElement = NO;
+  }
+  return self;
+}
+- (void)drawRect:(CGRect)rect
+{
+  [self.owner sk_drawPass:NO];
+}
+@end
+
 @implementation SKNumberField {
+  /* -=S=- (12-09, the user: the lit menu row's glass "with dimension", not a flat colour, for
+   * the bars too): the slider's fill as the menu's lit-row glass (#SKMakeHighlightGlass), in a
+   * view clipped to the field's shape, the text drawn over it by #_text_view. */
+  UIView *_bar_clip;
+  CAShapeLayer *_bar_mask;
+  SKGlassView *_bar_glass;
+  SKNumberFieldText *_text_view;
   SKScrubGestureRecognizer *_scrub;
   SKKitTextField *_inline;
   double _typed_start_value;
@@ -679,6 +715,72 @@ static NSString *without_negative_zero(NSString *s)
 
 - (void)drawRect:(CGRect)rect
 {
+  [self sk_ensureLayers];
+  [self sk_drawPass:YES];
+}
+
+- (void)setNeedsDisplay
+{
+  [super setNeedsDisplay];
+  [_text_view setNeedsDisplay];
+  [self setNeedsLayout];
+}
+
+/** The slider's fill width, and whether it is the glass (the accent's; a tinted state keeps its
+ * own flat colour). */
+- (CGFloat)sk_barWidth:(BOOL *)glass
+{
+  UIColor *tint = _rejected ? SKTheme.statusError : self.stateTint;
+  const BOOL slider = _showsSlider && [self sk_hasFiniteSoftRange] &&
+                      !(self.propertyState & SKPropertyStateIndeterminate);
+  CGFloat w = slider ? round(self.bounds.size.width * [self sk_fractionForValue:_value]) : 0.0;
+  /* (A range with no width gives no fraction: no bar, never a frame that is not a number.) */
+  if (!isfinite(w) || w < 0.0) {
+    w = 0.0;
+  }
+  w = MIN(w, self.bounds.size.width);
+  *glass = slider && tint == nil && w > 0.0;
+  return w;
+}
+
+- (void)sk_ensureLayers
+{
+  if (_text_view) {
+    return;
+  }
+  _bar_clip = [[UIView alloc] initWithFrame:self.bounds];
+  _bar_clip.userInteractionEnabled = NO;
+  _bar_mask = [CAShapeLayer layer];
+  _bar_clip.layer.mask = _bar_mask;
+  _bar_glass = SKMakeHighlightGlass();
+  [_bar_clip addSubview:_bar_glass];
+  [self insertSubview:_bar_clip atIndex:0];
+  _text_view = [[SKNumberFieldText alloc] initWithFrame:self.bounds];
+  _text_view.owner = self;
+  [self insertSubview:_text_view aboveSubview:_bar_clip];
+  [self setNeedsLayout];
+}
+
+- (void)sk_placeBar
+{
+  if (_text_view == nil) {
+    return;
+  }
+  const CGRect b = self.bounds;
+  _text_view.frame = b;
+  _bar_clip.frame = b;
+  _bar_mask.path = SKFieldPath(b, _sk_corners).CGPath;
+  BOOL glass = NO;
+  const CGFloat w = [self sk_barWidth:&glass];
+  _bar_clip.hidden = !glass;
+  _bar_clip.alpha = self.sk_contentAlpha;
+  [UIView performWithoutAnimation:^{
+    self->_bar_glass.frame = CGRectMake(0.0, 0.0, glass ? w : 0.0, b.size.height);
+  }];
+}
+
+- (void)sk_drawPass:(BOOL)ground
+{
   UITraitCollection *traits = self.traitCollection;
   const CGRect b = self.bounds;
   CGContextRef ctx = UIGraphicsGetCurrentContext();
@@ -694,7 +796,9 @@ static NSString *without_negative_zero(NSString *s)
     fill = [tint colorWithAlphaComponent:slider ? ([self sk_isActive] ? 0.55 : 0.4) :
                                          ([self sk_isActive] ? 1.0 : 0.85)];
   }
-  SKDrawFieldBackground(b, _sk_corners, fill);
+  if (ground) {
+    SKDrawFieldBackground(b, _sk_corners, fill);
+  }
 
   /* Text over the field (and over the unfilled part of a slider). */
   UIColor *text_color = SKTheme.labelPrimary;
@@ -713,17 +817,24 @@ static NSString *without_negative_zero(NSString *s)
   if (slider) {
     fill_w = round(b.size.width * [self sk_fractionForValue:_value]);
     if (fill_w > 0.0) {
-      UIColor *bar = tint ?: SKTheme.accent;
-      CGContextSaveGState(ctx);
-      [SKFieldPath(b, _sk_corners) addClip];
-      [bar setFill];
-      UIRectFill(CGRectMake(0.0, 0.0, fill_w, b.size.height));
-      CGContextRestoreGState(ctx);
-      fill_text = SKTextColorOnColor(bar);
+      UIColor *bar = tint ?: SKTheme.accentFill;
+      if (ground && tint) { /* (The accent's bar is the glass, #sk_placeBar.) */
+        CGContextSaveGState(ctx);
+        [SKFieldPath(b, _sk_corners) addClip];
+        [bar setFill];
+        UIRectFill(CGRectMake(0.0, 0.0, fill_w, b.size.height));
+        CGContextRestoreGState(ctx);
+      }
+      /* (On the accent itself: its own content colour, dark on the orange.) */
+      fill_text = tint ? SKTextColorOnColor(bar) : SKTheme.accentContent;
       fill_label = [fill_text colorWithAlphaComponent:0.85];
     }
   }
 
+  if (ground) {
+    CGContextRestoreGState(ctx);
+    return;
+  }
   if (_sk_multiSelected) {
     UIBezierPath *ring = SKFieldPath(CGRectInset(b, 0.75, 0.75), _sk_corners);
     ring.lineWidth = 1.5;
@@ -800,6 +911,7 @@ static NSString *without_negative_zero(NSString *s)
 - (void)layoutSubviews
 {
   [super layoutSubviews];
+  [self sk_placeBar];
   if (_inline) {
     const CGFloat pad = [self sk_padding];
     _inline.frame = CGRectInset(self.bounds, pad, 0.0);

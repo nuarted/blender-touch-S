@@ -74,6 +74,11 @@ static wmOperatorStatus vieworbit_exec(bContext *C, wmOperator *op)
   if ((RV3D_LOCK_FLAGS(vod.rv3d) & RV3D_LOCK_ROTATION) && (view_opposite == RV3D_VIEW_USER)) {
     return OPERATOR_CANCELLED;
   }
+  /* -=S=- (12-09, decision 45): rotation by the gizmo only (the step to the opposite named view
+   * stays, as the named views do). */
+  if (ED_view3d_rotation_gizmo_only(vod.rv3d) && (view_opposite == RV3D_VIEW_USER)) {
+    return OPERATOR_CANCELLED;
+  }
 
   const bool is_camera_lock = ED_view3d_camera_lock_check(vod.v3d, vod.rv3d);
   if (vod.rv3d->persp == RV3D_CAMOB && !is_camera_lock) {

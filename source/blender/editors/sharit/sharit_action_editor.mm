@@ -846,7 +846,7 @@ static SKToggleButton *anim_toggle_make(const int setting)
   if (self) {
     self.userInteractionEnabled = NO; /* (The canvas's own tap takes the touches.) */
     _fill = [[UIView alloc] initWithFrame:CGRectZero];
-    _fill.backgroundColor = SKTheme.accent;
+    _fill.backgroundColor = SKTheme.accentFill;
     _fill.layer.cornerRadius = 6.0;
     _fill.layer.cornerCurve = kCACornerCurveContinuous;
     _fill.hidden = YES;
@@ -1149,7 +1149,10 @@ static SKToggleButton *anim_toggle_make(const int setting)
   [view layoutIfNeeded];
   CGRect frame = [self convertRect:view.name.frame fromView:view];
   frame.size.width = MAX(self.bounds.size.width - frame.origin.x - 6.0, 60.0);
-  frame = CGRectInset(frame, 0.0, -2.0);
+  /* (editors, 12-09: the Grease Pencil keyframing audit) 44 pt, Apple's least touch target,
+   * centred on the row's name (it was the name's height and 2 pt: 28 pt); over the rows next to it
+   * while it is open, as an iPad's inline rename is. */
+  frame = CGRectInset(frame, 0.0, -MAX((44.0 - frame.size.height) / 2.0, 2.0));
   if (_rename != nil && _renameIndex == row.index) {
     _rename.frame = frame;
     return;
@@ -1879,6 +1882,62 @@ class AnimChannelsGestures : public GestureHandler {
     ANIM_animdata_freelist(&anim_data);
     return handled;
   }
+
+  /** (editors, 12-09: decision 40, the Grease Pencil keyframing audit) A long press on the list:
+   * the channels' context menu at the finger, Blender's right click there (the region's keymap:
+   * `DOPESHEET_MT_channel_context_menu` in the Dope Sheet and the Graph Editor,
+   * `NLA_MT_channel_context_menu` in the NLA). On a row that isn't selected, Blender's click on it
+   * first (`anim.channels_click`, the NLA's `nla.channels_click`; its own undo step: the row alone
+   * selected), as a long press acts on what it is on, and as the canvas's long press on a key
+   * does; on a selected row or below the rows the menu acts on the selection as it is. Until now
+   * a long press here did nothing. */
+  bool long_press(bContext &C, const Touch &t) override
+  {
+    ARegion *region = CTX_wm_region(&C);
+    ScrArea *sa = CTX_wm_area(&C);
+    bAnimContext ac;
+    if (region == nullptr || sa == nullptr || !ANIM_animdata_get_context(&C, &ac)) {
+      return true;
+    }
+    ListBaseT<bAnimListElem> anim_data = {nullptr, nullptr};
+    const ChannelSpec &spec = *shared->spec;
+    const size_t count = ANIM_animdata_filter(
+        &ac, &anim_data, spec.filter(), ac.data, eAnimCont_Types(ac.datatype));
+    float view_x, view_y;
+    ui::view2d_region_to_view(&region->v2d, t.region_px.x, t.region_px.y, &view_x, &view_y);
+    const int index = anim_channel_index_at(spec, ac, &region->v2d, view_y, int(count));
+    bAnimListElem *ale = index >= 0 ? static_cast<bAnimListElem *>(BLI_findlink(
+                                          reinterpret_cast<ListBase *>(&anim_data), index)) :
+                                      nullptr;
+    const bAnimChannelType *acf = ale ? ANIM_channel_get_typeinfo(ale) : nullptr;
+    const bool click = acf != nullptr && acf->has_setting(&ac, ale, ACHANNEL_SETTING_SELECT) &&
+                       !ANIM_channel_setting_get(&ac, ale, ACHANNEL_SETTING_SELECT);
+    ANIM_animdata_freelist(&anim_data);
+    const bool nla = sa->spacetype == SPACE_NLA;
+    const std::string menu = nla ? "NLA_MT_channel_context_menu" :
+                                   "DOPESHEET_MT_channel_context_menu";
+    /* (The NLA's own click, as its "NLA Channels" keymap has it.) */
+    const std::string click_op = nla ? "NLA_OT_channels_click" : "ANIM_OT_channels_click";
+    const int x = int(t.region_px.x), y = int(t.region_px.y);
+    door::run(door::Where::region_of(CTX_wm_window(&C), sa, region),
+              [click, click_op, menu, x, y](bContext *C) {
+                /* (The click and the menu are where Blender's cursor is: at the finger.) */
+                wmWindow *win = CTX_wm_window(C);
+                const ARegion *r = CTX_wm_region(C);
+                if (win == nullptr || r == nullptr || win->runtime->eventstate == nullptr) {
+                  return;
+                }
+                win->runtime->eventstate->xy[0] = r->winrct.xmin + x;
+                win->runtime->eventstate->xy[1] = r->winrct.ymin + y;
+                if (click) {
+                  if (wmOperatorType *ot = WM_operatortype_find(click_op.c_str(), true)) {
+                    door::operator_call(C, ot, true);
+                  }
+                }
+                WM_menu_name_call(C, menu.c_str(), wm::OpCallContext::InvokeRegionWin);
+              });
+    return true;
+  }
 };
 
 class AnimChannelsDrawer : public ContentDrawer {
@@ -1916,7 +1975,14 @@ class AnimChannelsDrawer : public ContentDrawer {
     shared->point_px = info.point_px;
     std::vector<AnimChannelRow> rows;
     std::string filter;
-    const float band_pt = UI_TIME_SCRUB_MARGIN_Y / (info.point_px > 0.0f ? info.point_px : 2.0f);
+    /* (editors, 12-09: F5) The search is the editor's native header's (a 44 pt field,
+     * `sharit_header_builtin.cc`) where that header stands in for Blender's: in the drawer's bar
+     * and as the main editor. No field in the band then (it could not be 44 pt there without
+     * covering the first channel). */
+    const float band_pt = frame_area_header_native(CTX_wm_screen(&C), CTX_wm_area(&C)) ?
+                              0.0f :
+                              UI_TIME_SCRUB_MARGIN_Y /
+                                  (info.point_px > 0.0f ? info.point_px : 2.0f);
     bAnimContext ac;
     if (ANIM_animdata_get_context(&C, &ac)) {
       if (ac.ads) {

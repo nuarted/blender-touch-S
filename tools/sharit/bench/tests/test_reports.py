@@ -115,3 +115,25 @@ def test_the_reports_list_is_empty_after_a_reset(b):
     assert any("a new error" in t for t in texts), texts
     assert not any("an old error" in t for t in texts), "the list shows the test before's: %r" % texts
     b.reset()
+
+
+LONG = ("Bench: a report longer than the capsule's widest line, which must wrap onto a second "
+        "line and never be cut at the end")
+
+
+def test_a_long_report_wraps_and_is_never_cut(b):
+    """(editors, 12-09; run 21's layout check found an error cut, '"drawing.xyz" can't be opened:
+    its forma...') A report too long for the capsule's widest line wraps: no label of the row is
+    cut, the capsule grows taller than a row and stays on screen."""
+    b.reset()
+    _error(b, "Bench: a short one")
+    one_row = _capsules(b)[0].frame[3]
+    _error(b, LONG)
+    time.sleep(0.6)
+    capsule = _capsules(b)[0]
+    rows = b.find(text="Reports and progress")
+    cut = [v for v in b.find(inside=rows[0]) if v.get("cut")]
+    assert not cut, "cut in the report row: %r" % cut
+    assert capsule.frame[3] > one_row + 8.0, "the capsule did not grow (%r, a row %r)" % (
+        capsule.frame, one_row)
+    assert capsule.reachable, "the grown capsule is covered or off screen: %r" % capsule

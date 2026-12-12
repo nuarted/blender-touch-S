@@ -30,6 +30,7 @@ static const CGFloat k_separator_size = 9.0;
 
 @implementation SKTabButton {
   UIView *_fill;
+  SKGlassView *_fill_glass;
   UIImageView *_icon;
   UILabel *_label;
 }
@@ -45,6 +46,12 @@ static const CGFloat k_separator_size = 9.0;
   _fill.userInteractionEnabled = NO;
   _fill.layer.cornerCurve = kCACornerCurveContinuous;
   [self addSubview:_fill];
+  /* -=S=- (12-09) The selection is the lit menu row's glass (#SKMakeHighlightGlass). */
+  _fill_glass = SKMakeHighlightGlass();
+  _fill_glass.frame = _fill.bounds;
+  _fill_glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  _fill_glass.hidden = YES;
+  [_fill addSubview:_fill_glass];
   if (item.icon.length) {
     _icon = [[UIImageView alloc] init];
     _icon.contentMode = UIViewContentModeCenter;
@@ -106,7 +113,8 @@ static const CGFloat k_separator_size = 9.0;
 {
   UIColor *fill = UIColor.clearColor;
   if (_selectedTab) {
-    fill = SKTheme.accent;
+    /* (The glass, over the lit blue: a glass inside the dock's glass loses its own tint.) */
+    fill = SKTheme.accentFill;
   }
   else if (self.highlighted) {
     fill = [UIColor colorWithWhite:1.0 alpha:0.14];
@@ -115,9 +123,10 @@ static const CGFloat k_separator_size = 9.0;
     fill = SKTheme.fieldFill; /* Button Shapes: a visible shape behind every icon tab. */
   }
   _fill.backgroundColor = fill;
-  UIColor *ink = _selectedTab ? UIColor.whiteColor : SKTheme.labelPrimary;
+  _fill_glass.hidden = !_selectedTab;
+  UIColor *ink = _selectedTab ? SKTheme.accentContent : SKTheme.labelPrimary;
   _icon.tintColor = ink;
-  _label.textColor = _selectedTab ? UIColor.whiteColor : SKTheme.labelSecondary;
+  _label.textColor = _selectedTab ? SKTheme.accentContent : SKTheme.labelSecondary;
   self.alpha = [self sk_contentAlpha];
   UIAccessibilityTraits t = UIAccessibilityTraitButton;
   if (_selectedTab) {

@@ -16,11 +16,13 @@
 #include "BLI_math_rotation_c.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_rect.hh"
+#include "BLI_string.hh"
 
 #include "BKE_context.hh"
 #include "BKE_layer.hh"
 #include "BKE_object.hh"
 #include "BKE_paint.hh"
+#include "BKE_screen.hh"
 #include "BKE_vfont.hh"
 
 #include "DEG_depsgraph_query.hh"
@@ -29,6 +31,7 @@
 #include "ED_transform.hh"
 
 #include "WM_api.hh"
+#include "WM_types.hh"
 
 #include "RNA_access.hh"
 #include "RNA_define.hh"
@@ -555,6 +558,12 @@ static eV3D_OpEvent view3d_navigate_event(ViewOpsData *vod, const wmEvent *event
         if (nav_type_new == vod->nav_type) {
           break;
         }
+        /* -=S=- (12-09): rotation by the gizmo only. */
+        if (nav_type_new == &ViewOpsType_rotate &&
+            ED_view3d_rotation_gizmo_only_refuses(vod->region))
+        {
+          break;
+        }
         vod->nav_type = nav_type_new;
         return VIEW_APPLY;
       }
@@ -713,6 +722,32 @@ bool view3d_rotation_poll(bContext *C)
 bool view3d_zoom_or_dolly_poll(bContext *C)
 {
   return view3d_navigation_poll_impl(C, RV3D_LOCK_ZOOM_AND_DOLLY);
+}
+
+/* -=S=- (12-09, decision 45): rotation by the gizmo only. */
+
+bool ED_view3d_rotation_gizmo_only(const RegionView3D *rv3d)
+{
+  return rv3d && (rv3d->viewlock & RV3D_LOCK_ROTATION_GIZMO_ONLY);
+}
+
+bool ED_view3d_navigate_gizmo_is_modal(const ARegion *region)
+{
+  if (region == nullptr || region->runtime->gizmo_map == nullptr) {
+    return false;
+  }
+  const wmGizmo *gz = WM_gizmomap_get_modal(region->runtime->gizmo_map);
+  return gz && gz->parent_gzgroup && gz->parent_gzgroup->type &&
+         STREQ(gz->parent_gzgroup->type->idname, "VIEW3D_GGT_navigate");
+}
+
+bool ED_view3d_rotation_gizmo_only_refuses(const ARegion *region)
+{
+  if (region == nullptr || region->regiontype != RGN_TYPE_WINDOW) {
+    return false;
+  }
+  return ED_view3d_rotation_gizmo_only(static_cast<const RegionView3D *>(region->regiondata)) &&
+         !ED_view3d_navigate_gizmo_is_modal(region);
 }
 
 bool view3d_zoom_or_dolly_or_rotation_poll(bContext *C)
@@ -1359,6 +1394,13 @@ bool ED_view3d_navigation_do(bContext *C,
       const ViewOpsType *nav_type = view3d_navigation_type_from_idname(kmi.idname);
       if (nav_type->poll_fn && !nav_type->poll_fn(C)) {
         break;
+      }
+      /* -=S=- (12-09): rotation by the gizmo only: what would orbit pans (a gesture's own
+       * function below does so itself). */
+      if (nav_type == &ViewOpsType_rotate && event->type != MOUSEPAN &&
+          ED_view3d_rotation_gizmo_only_refuses(CTX_wm_region(C)))
+      {
+        nav_type = &ViewOpsType_move;
       }
 
 #if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)

@@ -118,6 +118,14 @@ enum eRegionView3D_ViewLock : char {
   RV3D_BOXCLIP = (1 << 2),
   RV3D_LOCK_LOCATION = (1 << 3),
   RV3D_LOCK_ZOOM_AND_DOLLY = (1 << 4),
+  /**
+   * -=S=- (12-09, decision 45): the view's rotation is the navigation gizmo's alone. No gesture,
+   * stick, key or drag orbits (one that would have orbited pans); a drag on the gizmo's ball and
+   * its buttons work as ever, and with the gizmo off nothing rotates. Unlike #RV3D_LOCK_ROTATION
+   * it hides nothing of the gizmo and leaves named views alone. Not one of the transform locks
+   * below. See #ED_view3d_rotation_gizmo_only.
+   */
+  RV3D_LOCK_ROTATION_GIZMO_ONLY = (1 << 5),
 
   RV3D_LOCK_ANY_TRANSFORM = (RV3D_LOCK_LOCATION | RV3D_LOCK_ROTATION | RV3D_LOCK_ZOOM_AND_DOLLY),
 };

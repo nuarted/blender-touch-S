@@ -47,9 +47,15 @@ void SKDismissContextMenus(UIView *view);
 /** \name Scroll view
  * \{ */
 
-/** Kit controls that must keep a touch once it started on them (grips) implement this. */
+/** Kit controls that must keep a touch once it started on them (grips, the colour wheel and
+ * value bar) implement this. */
 @protocol SKTouchClaiming <NSObject>
 - (BOOL)sk_claimsTouchesFromScrollView;
+@optional
+/** -=S=- (12-09) Whether a touch that began at `point` (in the view's own space) is the view's:
+ * the scroll view then does not scroll for it at all, even for a drag that moves at once. Without
+ * this, every touch on the view is. */
+- (BOOL)sk_claimsTouchAtPoint:(CGPoint)point;
 @end
 
 /**

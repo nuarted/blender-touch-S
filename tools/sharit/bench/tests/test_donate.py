@@ -123,7 +123,10 @@ def test_preferences_has_a_donate_section_whose_button_opens_the_link(b):
     finally:
         b.py(SET_URL % shipped)
         b.py(HOOK_OFF)
-        b.py("bpy.context.preferences.active_section = %r\n" % section)
+        # (Read as "" when the section kept is one Blender hides now: Developer Tools without
+        # Developer Extras, Experimental outside an alpha. Nothing to put back then.)
+        if section:
+            b.py("bpy.context.preferences.active_section = %r\n" % section)
 
 
 def test_in_classic_the_donate_section_is_in_blenders_own_preferences(b):
@@ -137,5 +140,8 @@ def test_in_classic_the_donate_section_is_in_blenders_own_preferences(b):
         assert b.py(SECTION) == "DONATE"
         assert not _donate_button(b).get("disabled"), _donate_button(b)
     finally:
-        b.py("bpy.context.preferences.active_section = %r\n" % section)
+        # (Read as "" when the section kept is one Blender hides now: Developer Tools without
+        # Developer Extras, Experimental outside an alpha. Nothing to put back then.)
+        if section:
+            b.py("bpy.context.preferences.active_section = %r\n" % section)
         b.reset("TOUCH")

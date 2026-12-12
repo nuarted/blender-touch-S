@@ -8,6 +8,21 @@ import bpy
 from bpy.app.handlers import persistent
 
 
+def _view_rotation_by_gizmo_only(screen_names):
+    # -=S=- (12-09, decision 45): the drawing views of a 2D file. The navigation gizmo alone rotates
+    # them (a finger, the Pencil or a stick pans and zooms); the gizmo's camera button goes back to
+    # the camera's view, its frame centred and fitted.
+    for name in screen_names:
+        screen = bpy.data.screens.get(name)
+        if screen is None:
+            continue
+        for area in screen.areas:
+            if area.type == 'VIEW_3D':
+                for space in area.spaces:
+                    if space.type == 'VIEW_3D' and space.region_3d is not None:
+                        space.region_3d.lock_rotation_gizmo_only = True
+
+
 def update_factory_startup_screens():
     # Storyboarding.
     screen = bpy.data.screens["Storyboarding"]
@@ -20,6 +35,8 @@ def update_factory_startup_screens():
             # Open sidebar in Dope-sheet.
             space = area.spaces.active
             space.show_region_ui = True
+
+    _view_rotation_by_gizmo_only(("Storyboarding",))
 
 
 def update_factory_startup_scenes():

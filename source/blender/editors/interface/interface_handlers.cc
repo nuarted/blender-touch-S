@@ -13553,6 +13553,28 @@ void button_undo_queue(Button *but)
 {
   apply_but_undo(but);
 }
+
+/* -=S=- (interface, 12-09) The native sidebar's rows for Blender's own number buttons (the 3D
+ * view's Transform: Dimensions, Median): the value, limited as a typed one, goes in the
+ * handler's data, then the exit applies it as a typed or dragged value is applied. */
+void button_execute_value(bContext *C, ARegion *region, Button *but, double value)
+{
+  /* Limited as Blender limits a typed value on the button (`button_string_set`, its number
+   * editing): an integer rounded, then the hard limits. */
+  if (!button_is_float(but)) {
+    value = floor(value + 0.5);
+  }
+  if (value < double(but->hardmin)) {
+    value = but->hardmin;
+  }
+  if (value > double(but->hardmax)) {
+    value = but->hardmax;
+  }
+  void *active_back;
+  button_execute_begin(C, region, but, &active_back);
+  but->active->value = value;
+  button_execute_end(C, region, but, active_back);
+}
 #endif
 
 static void region_handler_remove(bContext *C, void * /*userdata*/)

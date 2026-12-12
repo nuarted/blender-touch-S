@@ -151,7 +151,7 @@ struct ClipChannelRow {
   if (self) {
     self.userInteractionEnabled = NO;
     _fill = [[UIView alloc] initWithFrame:CGRectZero];
-    _fill.backgroundColor = SKTheme.accent;
+    _fill.backgroundColor = SKTheme.accentFill;
     _fill.layer.cornerRadius = 6.0;
     _fill.layer.cornerCurve = kCACornerCurveContinuous;
     _fill.hidden = YES;

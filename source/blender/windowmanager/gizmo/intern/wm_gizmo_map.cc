@@ -44,6 +44,9 @@
 
 /* Own includes. */
 #include "wm_gizmo_intern.hh"
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "WM_ios_input_table.hh"
+#endif
 #include "wm_gizmo_wmapi.hh"
 
 namespace blender {
@@ -774,8 +777,17 @@ static wmGizmo *gizmo_find_intersected_3d(bContext *C,
         int(3.0f * UI_SCALE_FAC),
         /* Use a larger value as a fallback so wire gizmos aren't difficult to click on. */
         int(10.0f * UI_SCALE_FAC),
+#ifdef WITH_APPLE_CROSSPLATFORM
+        /* -=S=- (editors, 12-09; decision 44, T2): a finger's reach, last, while one finger works
+         * (0 otherwise: skipped). A handle within 22 points of the finger is taken, as the native
+         * canvases' finger reach takes theirs. */
+        WM_ios_gizmo_finger_reach_px(CTX_wm_window(C)),
+#endif
     };
     for (int i = 0; i < ARRAY_SIZE(hotspot_radii); i++) {
+      if (hotspot_radii[i] <= 0) {
+        continue;
+      }
       hit = gizmo_find_intersected_3d_intern(
           visible_gizmos, visible_gizmos_len_trim, C, co, hotspot_radii[i]);
       if (hit != -1) {
@@ -797,6 +809,73 @@ static wmGizmo *gizmo_find_intersected_3d(bContext *C,
 
   return result;
 }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+/**
+ * -=S=- (editors, 12-09): the shown handle of the 3D View's navigation gizmo whose touch area
+ * holds \a mval (region pixels): its own circle (`gizmo_button2d_test_select`: the centre
+ * `matrix_basis[3]`, the radius `scale_final`), or within \a reach_px of its centre; where two
+ * areas overlap, the nearest centre. With \a C, only a group its poll shows.
+ */
+static wmGizmo *ios_navigate_gizmo_near(wmGizmoMap *gzmap,
+                                        bContext *C,
+                                        const int mval[2],
+                                        const int reach_px)
+{
+  wmGizmo *best = nullptr;
+  float best_distance = FLT_MAX;
+  for (wmGizmoGroup &gzgroup : gzmap->groups) {
+    if (!STREQ(gzgroup.type->idname, "VIEW3D_GGT_navigate") || gzgroup.hide.any != 0 ||
+        (gzgroup.init_flag & WM_GIZMOGROUP_INIT_SETUP) == 0 ||
+        (C && !WM_gizmo_group_type_poll(C, gzgroup.type)))
+    {
+      continue;
+    }
+    for (wmGizmo &gz : gzgroup.gizmos) {
+      if (gz.flag & (WM_GIZMO_HIDDEN | WM_GIZMO_HIDDEN_SELECT)) {
+        continue;
+      }
+      const float distance = len_v2v2(float2{float(mval[0]), float(mval[1])},
+                                      float2{gz.matrix_basis[3][0], gz.matrix_basis[3][1]});
+      if (distance <= std::max(gz.scale_final, float(reach_px)) && distance < best_distance) {
+        best = &gz;
+        best_distance = distance;
+      }
+    }
+  }
+  return best;
+}
+
+bool WM_ios_navigate_gizmo_near(const ARegion *region, const int mval[2], const int reach_px)
+{
+  wmGizmoMap *gzmap = region ? region->runtime->gizmo_map : nullptr;
+  return gzmap && ios_navigate_gizmo_near(gzmap, nullptr, mval, reach_px) != nullptr;
+}
+
+void WM_ios_navigate_gizmos(const ARegion *region,
+                            void (*fn)(void *user_data, const char *op, float x, float y, float r),
+                            void *user_data)
+{
+  wmGizmoMap *gzmap = region ? region->runtime->gizmo_map : nullptr;
+  if (gzmap == nullptr) {
+    return;
+  }
+  for (wmGizmoGroup &gzgroup : gzmap->groups) {
+    if (!STREQ(gzgroup.type->idname, "VIEW3D_GGT_navigate")) {
+      continue;
+    }
+    for (wmGizmo &gz : gzgroup.gizmos) {
+      if (gz.flag & (WM_GIZMO_HIDDEN | WM_GIZMO_HIDDEN_SELECT)) {
+        continue;
+      }
+      const char *op = gz.op_data.is_empty() || gz.op_data[0].type == nullptr ?
+                           "" :
+                           gz.op_data[0].type->idname;
+      fn(user_data, op, gz.matrix_basis[3][0], gz.matrix_basis[3][1], gz.scale_final);
+    }
+  }
+}
+#endif
 
 bool wm_gizmomap_highlight_pending(const wmGizmoMap *gzmap)
 {
@@ -859,6 +938,25 @@ wmGizmo *wm_gizmomap_highlight_find(wmGizmoMap *gzmap,
       }
     }
   }
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (editors, 12-09): a finger's touch area for the navigation gizmo's handles, at least
+   * 44 points across (a button is 28): the nearest handle whose area holds the point, taken
+   * where its own test takes it (its centre). */
+  if (gz == nullptr) {
+    const int reach = WM_ios_gizmo_navigate_reach_px(CTX_wm_window(C));
+    wmGizmo *gz_near = reach > 0 ? ios_navigate_gizmo_near(gzmap, C, mval, reach) : nullptr;
+    if (gz_near && gz_near->type->test_select) {
+      const int centre[2] = {int(gz_near->matrix_basis[3][0]), int(gz_near->matrix_basis[3][1])};
+      const int part = gz_near->type->test_select(C, gz_near, mval);
+      const int part_found = part != -1 ? part : gz_near->type->test_select(C, gz_near, centre);
+      if (part_found != -1) {
+        gz = gz_near;
+        *r_part = part_found;
+      }
+    }
+  }
+#endif
 
   if (!visible_3d_gizmos.is_empty()) {
     /* 2D gizmos get priority. */

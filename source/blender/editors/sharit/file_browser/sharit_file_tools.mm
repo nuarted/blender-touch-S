@@ -334,7 +334,7 @@ using blender::ed::sharit::ToolsSection;
     button.accessibilityLabel = @"Add Bookmark";
   }
   else if (s.list == "recent_folders") {
-    button = [UIButton systemButtonWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] target:nil action:nil];
+    button = [UIButton systemButtonWithImage:[UIImage systemImageNamed:SKMoreSymbol] target:nil action:nil];
     button.menu = [UIMenu menuWithChildren:@[ [UIAction actionWithTitle:@"Clear Recent Items"
                                                                   image:[UIImage systemImageNamed:@"xmark"]
                                                              identifier:nil

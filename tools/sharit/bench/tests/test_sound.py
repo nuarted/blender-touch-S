@@ -323,7 +323,7 @@ def _strip_tab(b):
          "bpy.ops.ed.undo_push(message='strip')\n"
          "result = None")
     steps.switch_workspace(b, "Layout")
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
     b.tap(b.wait_for(text="Strip", cls="SKTabButton"))
     return b.wait_for(text="Volume", cls="SKNumberField")
@@ -462,7 +462,7 @@ def test_a_speaker_added_and_given_a_sound_by_touch_plays_in_the_scene(b):
     nla = b.py(SPEAKER + "result = [[st.type, st.frame_start] for t in o.animation_data.nla_tracks"
                " for st in t.strips] + [list(o.location)]")
     assert nla == [["SOUND", 1.0], [0.0, 0.0, -2.0]], nla
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
     b.tap(b.wait_for(text="Data", cls="SKTabButton"))
     field = b.wait_for(text="Sound", cls="SKSearchField")
@@ -520,7 +520,7 @@ def test_display_waveform_set_by_touch_draws_the_strips_waveform(b):
          "result = None")
     time.sleep(1.5)
     assert b.py(WAVEFORM) is None, "a waveform before Display Waveform"
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
     b.tap(b.wait_for(text="Strip", cls="SKTabButton"))
     b.tap(b.wait_for(text="Display Waveform", cls="SKSwitch"))

@@ -105,6 +105,7 @@
 #include "ED_screen.hh"
 #include "ED_sharit_frame.hh"
 #include "ED_sharit_panels.hh"
+#include "sharit_layout_reader.hh"
 #include "ED_undo.hh"
 #include "ED_view3d.hh"
 
@@ -740,6 +741,32 @@ static bool addon_tabs_door_on()
   return !SHARIT_DEV_SWITCH("touch_addon_tabs_off_");
 }
 
+/** An add-on's sidebar category the dock shows natively ("" none), and the set its Properties
+ * host shows then (see "An Add-on's Sidebar Category in the Dock"). */
+static std::string g_sidebar_native;
+static constexpr const char *k_sidebar_set = "sharit_sidebar";
+/** -=S=- (interface, 12-09) The 3D view's own sidebar in Touch (#view3d_sidebar_view): its chosen
+ * category's panels, read in the main 3D view's sidebar region. */
+static constexpr const char *k_view3d_sidebar_set = "sharit_view3d_sidebar";
+static ARegion *main_sidebar(wmWindow *win, ScrArea **r_area);
+static bool region_exists(wmWindow *win_ptr, ScrArea *area_ptr, ARegion *region_ptr);
+static bool sidebar_category_read(bContext *C,
+                                  wmWindow *win,
+                                  const std::string &category,
+                                  std::string &r_sections,
+                                  bool partial,
+                                  bool *r_addon_not_whole = nullptr);
+/** -=S=- (interface, 12-09) The 3D view's sidebar category shown last holds an add-on's panel the
+ * reader doesn't read whole: Blender's own sidebar draws it (#view3d_sidebar_blender_draws). */
+static bool g_view3d_sidebar_blender_draws = false;
+
+/** The layout reader for add-ons' panels (`Documents/touch_layout_reader_off_`: every add-on
+ * panel left to the "Show in Blender's Layout" row). */
+static bool layout_reader_on()
+{
+  return !SHARIT_DEV_SWITCH("touch_layout_reader_off_");
+}
+
 /** The Properties tabs (`SpaceProperties.mainb`) the user asked to see in Blender's layout. */
 static std::set<int> &blender_layout_tabs()
 {
@@ -801,6 +828,8 @@ static const char *tab_context_name(const int mainb)
 struct AddonPanels {
   std::string module;
   int count = 0;
+  /** Its panel types, in registration order. */
+  std::vector<PanelType *> types;
 };
 
 /** The add-ons' panels Blender would draw in this Properties region's tab now, by add-on in
@@ -830,10 +859,11 @@ static std::vector<AddonPanels> addon_panels_now(const bContext *C, const ARegio
       return a.module == pt.owner_id;
     });
     if (it == out.end()) {
-      out.push_back({pt.owner_id, 1});
+      out.push_back({pt.owner_id, 1, {&pt}});
     }
     else {
       it->count++;
+      it->types.push_back(&pt);
     }
   }
   return out;
@@ -1226,6 +1256,16 @@ struct OpTarget {
   int region_type = -1;
 };
 
+/** SHARiT (editors, 12-08: decision 40) A `main_editor` set shown in a popover from a drawer
+ * editor's bar (the Movie Clip editor's sidebar, #frame_drawer_sidebar_native): the host's own
+ * area is the editor the set is about, so its buttons poll and run there, not in the main
+ * editor (`sharit_panel_bind.cc` binds `main_space` to it the same way). */
+static bool sk_host_is_its_editor(bContext *C)
+{
+  const ScrArea *own = CTX_wm_area(C);
+  return own && frame_drawer_sidebar_native(own->spacetype);
+}
+
 /** A row's `op_context` naming Blender's operator context (`INVOKE_REGION_PREVIEW`,
  * `EXEC_REGION_WIN`, `INVOKE_REGION_CHANNELS`...): the region type it runs in; -1 for the area's
  * default (`INVOKE_DEFAULT`, `INVOKE_AREA`); -2 when it isn't one (a context pointer,
@@ -1287,6 +1327,67 @@ struct RampRow {
   std::string stamp;
   bool editing = false;
 };
+
+/**
+ * -=S=- (12-08): a palette's swatches in as many 44 pt columns as its width holds (Blender's
+ * `template_palette` flows them the same way). Six to a line, fixed, ran past a narrower panel's
+ * edge (the user's picture: the nested Palette in Grease Pencil's Color): the last column cut.
+ */
+@interface SHPaletteGrid : UIView
+- (instancetype)initWithItems:(NSArray<UIView *> *)items;
+@end
+
+@implementation SHPaletteGrid {
+  NSArray<UIView *> *_items;
+  CGFloat _laid_width;
+}
+static constexpr CGFloat k_palette_cell = 44.0;
+static constexpr CGFloat k_palette_gap = 6.0;
+- (instancetype)initWithItems:(NSArray<UIView *> *)items
+{
+  if (!(self = [super initWithFrame:CGRectZero])) {
+    return nil;
+  }
+  _items = [items copy];
+  for (UIView *item in _items) {
+    item.translatesAutoresizingMaskIntoConstraints = YES;
+    item.frame = CGRectMake(0.0, 0.0, k_palette_cell, k_palette_cell);
+    [self addSubview:item];
+  }
+  [self setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                        forAxis:UILayoutConstraintAxisVertical];
+  return self;
+}
+- (NSInteger)sk_columnsForWidth:(CGFloat)width
+{
+  return MAX(1, NSInteger(floor((width + k_palette_gap) / (k_palette_cell + k_palette_gap))));
+}
+- (CGSize)intrinsicContentSize
+{
+  const CGFloat width = self.bounds.size.width > 1.0 ? self.bounds.size.width : 294.0;
+  const NSInteger columns = [self sk_columnsForWidth:width];
+  const NSInteger lines = (NSInteger(_items.count) + columns - 1) / columns;
+  return CGSizeMake(UIViewNoIntrinsicMetric,
+                    lines > 0 ? lines * k_palette_cell + (lines - 1) * k_palette_gap : 0.0);
+}
+- (void)layoutSubviews
+{
+  [super layoutSubviews];
+  const CGFloat width = self.bounds.size.width;
+  const NSInteger columns = [self sk_columnsForWidth:width];
+  for (NSUInteger i = 0; i < _items.count; i++) {
+    const NSInteger c = NSInteger(i) % columns, l = NSInteger(i) / columns;
+    _items[i].frame = CGRectMake(c * (k_palette_cell + k_palette_gap),
+                                 l * (k_palette_cell + k_palette_gap),
+                                 k_palette_cell,
+                                 k_palette_cell);
+  }
+  if (fabs(width - _laid_width) > 0.5) {
+    _laid_width = width;
+    [self invalidateIntrinsicContentSize];
+  }
+}
+@end
 
 /** A palette row (`template_palette`): its swatches, the colours and the active one it showed. */
 struct PaletteRow {
@@ -2236,7 +2337,17 @@ static void host_msg_notify(bContext * /*C*/,
   host_schedule_message_refresh(host);
 }
 
+/** -=S=- (interface, 12-09) A row for one of Blender's own value buttons (#RowKind::BlenderButton):
+ * its control, set from Blender's value at each refresh. */
+struct BlenderButtonRow {
+  const RowDesc *desc = nullptr;
+  __weak UIControl *control = nil;
+};
+
 @implementation SHPanelHost {
+  std::vector<BlenderButtonRow> _blender_button_rows;
+  /** -=S=- (interface, 12-09) The 3D view's sidebar host: the category it shows. */
+  std::string _view3d_category;
   std::vector<LiveRow> _rows;
   /** The data-blocks the rows are bound to, as at their build (type, session uid, pointer):
    * a row's data deleted (its object, while a popover of its location is open) builds the rows
@@ -2259,9 +2370,14 @@ static void host_msg_notify(bContext * /*C*/,
    * at each refresh (#panel_rows_refresh). */
   PointerRNA _rows_node_raw;
   uint64_t _rows_node_generation;
-  /** -=S=-: a Properties tab's add-ons' panels at the last refresh, and that tab. */
+  /** -=S=-: a Properties tab's add-ons' panels not shown natively at the last refresh, and that
+   * tab. */
   std::vector<AddonPanels> _addon_panels;
   int _addon_panels_tab;
+  /** -=S=-: the reader's sections for the tab's add-ons' panels (its JSON, and the set parsed
+   * from it, which the rows built from it point into). */
+  std::string _reader_json;
+  std::shared_ptr<PanelSetDesc> _reader_desc;
   bool _rows_only;
   /** The set shown is `"plain"` (see #PanelSetDesc.plain). */
   bool _plain;
@@ -2505,6 +2621,19 @@ static std::string button_bits(const RowDesc &row, const RnaResolver &resolver)
     }
     PointerRNA ptr = live.binding.ptr;
     WM_msg_subscribe_rna(mbus, &ptr, live.binding.prop, &value, "SHARiT panel row");
+    /* (editors, 12-09) An icon toggles row: each toggle and gate, not only the first. */
+    if (live.desc && live.desc->kind == RowKind::IconToggles) {
+      for (const Binding &b : live.trailing) {
+        PointerRNA tptr = b.ptr;
+        WM_msg_subscribe_rna(mbus, &tptr, b.prop, &value, "SHARiT panel row");
+      }
+      for (const Binding &b : live.trailing_gate) {
+        if (b.valid()) {
+          PointerRNA gptr = b.ptr;
+          WM_msg_subscribe_rna(mbus, &gptr, b.prop, &value, "SHARiT panel row");
+        }
+      }
+    }
   }
 }
 
@@ -3138,22 +3267,146 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
       collect_visible(roots, section, root, visible);
     }
   }
+  /* -=S=-: a Properties tab's add-ons' panels. Each the reader reads whole is a native section
+   * after the tab's own (`sharit_layout_reader.cc`); the others are counted in the row that
+   * shows the tab in Blender's layout. */
+  _addon_panels.clear();
+  std::shared_ptr<PanelSetDesc> reader_before;
+  std::string reader_sig;
+  const bool sidebar_set = [_panelSetName isEqualToString:@(k_sidebar_set)];
+  const bool view3d_sidebar = [_panelSetName isEqualToString:@(k_view3d_sidebar_set)];
+  if (!_rows_only && !sidebar_set && self.area && self.area->spacetype == SPACE_PROPERTIES &&
+      addon_tabs_door_on())
+  {
+    const SpaceProperties *sbuts = reinterpret_cast<const SpaceProperties *>(self.area->spacedata.first());
+    if (sbuts) {
+      _addon_panels_tab = sbuts->mainb;
+      std::vector<AddonPanels> all = addon_panels_now(C, self.region, sbuts->mainb);
+      std::string sections;
+      for (AddonPanels &a : all) {
+        AddonPanels rest{a.module, 0, {}};
+        for (PanelType *pt : a.types) {
+          const ReadPanel read = layout_reader_on() ?
+                                     layout_reader_read_panel(C, pt, self.region ? self.region->winx : 600) :
+                                     ReadPanel{"", false};
+          {
+            /* (Each panel's reading, traced when it changes: what the reader can't read yet.) */
+            static std::map<std::string, std::string> last;
+            std::string what = read.whole ? (read.section_json.empty() ? "empty" : "whole") :
+                                            "not whole:";
+            for (const std::string &u : read.unread) {
+              what += " " + u + ";";
+            }
+            std::string &was = last[pt->idname];
+            what += " [" + std::to_string(read.buttons) + "]";
+            if (was != what) {
+              was = what;
+              trace("reader: %s (%s, %d buttons): %s", pt->idname, a.module.c_str(), read.buttons,
+                    what.c_str());
+              if (SHARIT_DEV_SWITCH("touch_layout_reader_trace_json_")) {
+                trace("reader json: %s", read.section_json.c_str());
+              }
+            }
+          }
+          if (read.whole && !read.section_json.empty()) {
+            sections += std::string(sections.empty() ? "" : ", ") + read.section_json;
+          }
+          else if (read.whole) {
+            /* (A panel that draws nothing now: Blender's shows an empty card; neither shown nor
+             * counted.) */
+          }
+          else {
+            rest.count++;
+            rest.types.push_back(pt);
+          }
+        }
+        if (rest.count) {
+          _addon_panels.push_back(rest);
+        }
+      }
+      if (sections != _reader_json) {
+        /* (The rows built from the last one keep pointers into it until this build.) */
+        reader_before = _reader_desc;
+        _reader_json = sections;
+        _reader_desc = sections.empty() ?
+                           nullptr :
+                           panel_set_parse("sharit_addon_reader",
+                                           "{\"root\": \"object\", \"needs\": \"\", \"sections\": [" +
+                                               sections + "]}");
+      }
+      if (_reader_desc) {
+        for (const SectionDesc &section : _reader_desc->sections) {
+          collect_visible(roots, section, root, visible);
+        }
+      }
+      reader_sig = "|reader:" + std::to_string(std::hash<std::string>()(_reader_json));
+      for (const AddonPanels &a : _addon_panels) {
+        reader_sig += "|addon-panels:" + a.module + "=" + std::to_string(a.count);
+      }
+    }
+  }
+  else if (!_rows_only && view3d_sidebar) {
+    /* -=S=- (interface, 12-09) The 3D view's own sidebar: the chosen category's panels read in
+     * the main 3D view's sidebar region; a panel not read whole yet is named, not drawn. */
+    std::string sections;
+    bool addon_not_whole = false;
+    if (!_view3d_category.empty()) {
+      sidebar_category_read(C, self.wmWin, _view3d_category, sections, true, &addon_not_whole);
+    }
+    g_view3d_sidebar_blender_draws = addon_not_whole;
+    if (sections != _reader_json) {
+      reader_before = _reader_desc;
+      _reader_json = sections;
+      _reader_desc = sections.empty() ?
+                         nullptr :
+                         panel_set_parse("sharit_view3d_sidebar_reader",
+                                         "{\"root\": \"scene\", \"needs\": \"\", \"sections\": [" +
+                                             sections + "]}");
+    }
+    if (_reader_desc) {
+      for (const SectionDesc &section : _reader_desc->sections) {
+        collect_visible(roots, section, root, visible);
+      }
+    }
+    reader_sig = "|view3d-sidebar:" + _view3d_category + ":" +
+                 std::to_string(std::hash<std::string>()(_reader_json));
+  }
+  else if (!_rows_only && sidebar_set) {
+    /* -=S=-: an add-on's sidebar category, read in the main editor's sidebar. No longer whole
+     * (a poll, a mode): the dock goes back to Properties' own tab. */
+    std::string sections;
+    if (!sidebar_category_read(C, self.wmWin, g_sidebar_native, sections, false)) {
+      trace("panels: the sidebar's %s no longer read whole: Properties again",
+            g_sidebar_native.c_str());
+      g_sidebar_native.clear();
+      sections.clear();
+    }
+    if (sections != _reader_json) {
+      reader_before = _reader_desc;
+      _reader_json = sections;
+      _reader_desc = sections.empty() ?
+                         nullptr :
+                         panel_set_parse("sharit_sidebar_reader",
+                                         "{\"root\": \"scene\", \"needs\": \"\", \"sections\": [" +
+                                             sections + "]}");
+    }
+    if (_reader_desc) {
+      for (const SectionDesc &section : _reader_desc->sections) {
+        collect_visible(roots, section, root, visible);
+      }
+    }
+    reader_sig = "|sidebar:" + std::to_string(std::hash<std::string>()(_reader_json));
+  }
+  else if (_reader_desc) {
+    reader_before = _reader_desc;
+    _reader_desc = nullptr;
+    _reader_json.clear();
+  }
   std::string sig = std::string(_panelSetName.UTF8String) + ":";
   append_signature(visible, sig);
   append_nodes_usage(visible, sig);
   append_addons(visible, sig);
-  /* -=S=-: a Properties tab's add-ons' panels (the row that shows them in Blender's layout). */
-  _addon_panels.clear();
-  if (!_rows_only && self.area && self.area->spacetype == SPACE_PROPERTIES && addon_tabs_door_on()) {
-    const SpaceProperties *sbuts = reinterpret_cast<const SpaceProperties *>(self.area->spacedata.first());
-    if (sbuts) {
-      _addon_panels_tab = sbuts->mainb;
-      _addon_panels = addon_panels_now(C, self.region, sbuts->mainb);
-      for (const AddonPanels &a : _addon_panels) {
-        sig += "|addon-panels:" + a.module + "=" + std::to_string(a.count);
-      }
-    }
-  }
+  sig += reader_sig;
   if ([self sk_undoReloaded:C]) {
     _signature = nil; /* Bindings may point at freed data: build again. */
   }
@@ -3181,6 +3434,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   [self sk_updateValuesWithContext:C roots:roots];
   [self sk_refreshCurvesWithContext:C];
   [self sk_refreshRamps];
+  [self sk_refreshBlenderButtonsWithContext:C];
   trace("panels refresh: values updated");
   _refreshCount++;
   _lastRefreshMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
@@ -3201,6 +3455,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
   _section_modifiers.clear();
   _section_modifier_index.clear();
   _rows.clear();
+  _blender_button_rows.clear();
   _curve_rows.clear();
   _list_rows.clear();
   _ramp_rows.clear();
@@ -3649,6 +3904,18 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
         else if (!b.active.evaluate(buttons_resolver)) {
           button.alpha = 0.5;
         }
+        /* -=S=- (12-08): an icon-only button keeps its 44 pt; the others share the rest (a
+         * preset's menu with its + and -, as Blender lays them out). */
+        if (b.text == "-" && !b.icon.empty()) {
+          [button.widthAnchor constraintEqualToConstant:44.0].active = YES;
+          [button setContentHuggingPriority:UILayoutPriorityRequired
+                                    forAxis:UILayoutConstraintAxisHorizontal];
+          row.distribution = UIStackViewDistributionFill;
+        }
+        else {
+          [button setContentHuggingPriority:UILayoutPriorityDefaultLow
+                                    forAxis:UILayoutConstraintAxisHorizontal];
+        }
         [row addArrangedSubview:button];
         shown++;
       }
@@ -3694,6 +3961,10 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
       return [self sk_buildRampRow:rd data:data context:C roots:roots key:key];
     case RowKind::Palette:
       return [self sk_buildPaletteRow:rd data:data context:C roots:roots key:key];
+    case RowKind::IconToggles: /* (editors, 12-09) */
+      return [self sk_buildIconTogglesRow:rd data:data context:C roots:roots key:key];
+    case RowKind::BlenderButton: /* -=S=- (interface, 12-09) */
+      return [self sk_buildBlenderButtonRow:rd];
   }
 
   LiveRow live;
@@ -3949,6 +4220,111 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
     [stack addArrangedSubview:t];
   }
   return stack;
+}
+
+/**
+ * (editors, 12-09: the 3D view's Selectability & Visibility showed every type twice, as two switch
+ * rows.) A label with its icon, then Blender's icon toggles at the row's end (#RowKind::IconToggles,
+ * the layout reader's row for a label followed by only those): 44 pt toggles with their on and off
+ * icons, each named for VoiceOver by its label and what it does ("Mesh, selectable"), a toggle
+ * with a gate dimmed while it is closed (and still answering, as Blender's). One live row: its toggles are its
+ * trailing ones, refreshed and edited as a row's locks are.
+ */
+static NSString *icon_toggle_role(const TrailingDesc &td, const PropInfo &info)
+{
+  const std::string &icon = td.icon_on;
+  if (icon.rfind("RESTRICT_SELECT", 0) == 0) {
+    return @"selectable";
+  }
+  if (icon.rfind("HIDE", 0) == 0 || icon.rfind("RESTRICT_VIEW", 0) == 0) {
+    return @"visible";
+  }
+  if (icon.rfind("RESTRICT_RENDER", 0) == 0) {
+    return @"renderable";
+  }
+  return ns(info.name);
+}
+
+- (UIView *)sk_buildIconTogglesRow:(const RowDesc &)rd
+                              data:(const PointerRNA &)data
+                           context:(bContext *)C
+                             roots:(const Roots &)roots
+                               key:(const std::string &)key
+{
+  LiveRow live;
+  live.desc = &rd;
+  live.key = key;
+  RnaResolver resolver(roots, data);
+  live.active = rd.active.evaluate(resolver);
+  live.enabled = rd.enabled.evaluate(resolver);
+  live.controls = [NSMutableArray array];
+  live.decorators = [NSMutableArray array];
+  live.trailing_views = [NSMutableArray array];
+  const size_t row_index = _rows.size();
+  SKLabel *label = [SKLabel labelWithText:ns(rd.text) icon:rd.icon.empty() ? nil : ns(rd.icon)];
+  label.style = SKLabelStyleBody;
+  [label setContentHuggingPriority:UILayoutPriorityDefaultLow
+                           forAxis:UILayoutConstraintAxisHorizontal];
+  [label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                         forAxis:UILayoutConstraintAxisHorizontal];
+  UIStackView *line = [[UIStackView alloc] initWithArrangedSubviews:@[ label ]];
+  line.axis = UILayoutConstraintAxisHorizontal;
+  line.alignment = UIStackViewAlignmentCenter;
+  line.spacing = 0.0;
+  for (const TrailingDesc &td : rd.trailing) {
+    const Binding tb = resolve_property(roots, data, td.prop, td.index);
+    if (!tb.valid()) {
+      return nil; /* (What it names is gone: no row, as a property row.) */
+    }
+    const PropInfo tinfo = prop_info(C, tb);
+    if (!live.binding.valid()) {
+      live.binding = tb; /* (The row's own: the refresh skips a row without one.) */
+      live.info = tinfo;
+    }
+    /* (The description's icons are the value's: `icon` while it is on. An inverted toggle is
+     * shown on while it is off.) */
+    SKToggleButton *t = [SKToggleButton buttonWithTitle:nil
+                                                   icon:ns(td.invert ? td.icon_on : td.icon_off)
+                                                  style:SKButtonStyleBareIcon];
+    t.onIcon = ns(td.invert ? td.icon_off : td.icon_on);
+    t.inverted = td.invert;
+    t.tintsWhenOn = td.icon_on == td.icon_off; /* (One icon: lit while on.) */
+    t.dragToggleEnabled = YES;
+    t.accessibilityLabel = [NSString
+        stringWithFormat:@"%@, %@", ns(rd.text), icon_toggle_role(td, tinfo)];
+    t.tooltip = ns(tinfo.description);
+    [t.widthAnchor constraintEqualToConstant:44.0].active = YES;
+    [t.heightAnchor constraintEqualToConstant:44.0].active = YES;
+    Binding gate;
+    bool gate_not = false;
+    if (!td.active.empty()) {
+      std::string path = td.active;
+      gate_not = path.rfind("not ", 0) == 0;
+      if (gate_not) {
+        path = path.substr(4);
+      }
+      gate = resolve_property(roots, data, path, -1);
+    }
+    const size_t trailing_slot = live.trailing.size();
+    live.trailing.push_back(tb);
+    live.trailing_index.push_back(td.index);
+    live.trailing_enum.emplace_back(-1, -1);
+    live.trailing_gate.push_back(gate);
+    live.trailing_gate_not.push_back(gate_not);
+    [live.trailing_views addObject:t];
+    __weak SHPanelHost *weak_self = self;
+    [t addAction:[UIAction actionWithHandler:^(UIAction *action) {
+         [weak_self sk_trailingChanged:row_index slot:trailing_slot];
+       }]
+        forControlEvents:UIControlEventValueChanged];
+    [line addArrangedSubview:t];
+  }
+  if (!live.binding.valid()) {
+    return nil;
+  }
+  line.accessibilityIdentifier = ns("icon_toggles:" + rd.text);
+  _rows.push_back(std::move(live));
+  return line;
 }
 
 - (UIView *)sk_makeControlFor:(LiveRow &)live rowIndex:(size_t)row_index label:(NSString *)label
@@ -5144,7 +5520,7 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
      * context names (the Sequencer's Preview for its Set Overlay Region); else, or without
      * one, the editor's main region. */
     std::optional<door::Scope> in_main;
-    if (panel_set_get(host.panelSetName.UTF8String)->main_context) {
+    if (panel_set_get(host.panelSetName.UTF8String)->main_context && !sk_host_is_its_editor(C)) {
       if (target.region_type >= 0) {
         in_main.emplace(
             C, door::Where::editor(SPACE_EMPTY, door::Role::Main, short(target.region_type)));
@@ -5210,6 +5586,21 @@ static void append_nodes_usage(const std::vector<VisibleSection> &sections, std:
     button.accessibilityLabel = op_name;
   }
   button.tooltip = ot->description ? ns(ot->description) : nil;
+  /* (An icon-only menu: what Blender's tooltip says of the menu, for VoiceOver and the pointer.)
+   * -=S=- 12-09 */
+  if (icon_only && rd.op == "wm.call_menu") {
+    for (const auto &prop : rd.op_props) {
+      std::string name = prop.second;
+      if (name.size() > 2 && (name.front() == '\'' || name.front() == '"')) {
+        name = name.substr(1, name.size() - 2);
+      }
+      MenuType *mt = prop.first == "name" ? WM_menutype_find(name, true) : nullptr;
+      if (mt && mt->description && mt->description[0]) {
+        button.tooltip = ns(mt->description);
+        button.accessibilityHint = ns(mt->description);
+      }
+    }
+  }
   /* (Its operator, for the checks' press: an operator row isn't one of the host's live rows.) */
   button.accessibilityIdentifier = ns("op:" + rd.op);
   const std::string idname = rd.op;
@@ -5463,9 +5854,17 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
     SKSection *sub = [[SKSection alloc] initWithTitle:ns(name) identifier:identifier];
     sub.subsection = YES;
     NSNumber *open = open_states()[identifier];
-    sub.expanded = open ? open.boolValue : NO;
+    /* -=S=- (12-08): Blender's own open state (`show_expanded`: View Details sets it) opens the
+     * row; folding it clears Blender's too (`preferences.addon_expand`, its own toggle), so the
+     * two agree. */
+    const bool blender_open = item->lookup_bool("expanded").value_or(false);
+    sub.expanded = blender_open || (open ? open.boolValue : NO);
+    const std::vector<std::pair<std::string, std::string>> expand_props = {{"module", py_quoted(module)}};
     sub.onToggle = ^(SKSection *s, BOOL expanded) {
       open_states()[s.identifier] = @(expanded);
+      if (!expanded && blender_open) {
+        [weak_self sk_runOperator:"preferences.addon_expand" props:expand_props target:OpTarget()];
+      }
     };
 
     SKSwitch *sw = [SKSwitch switchWithLabel:nil style:SKCheckStyleSwitch];
@@ -5927,6 +6326,38 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
     list.visibleRows = 10;
     list.items = list_items;
     [group_section addRow:list];
+    /* -=S=- (12-08): the page is built again whenever Blender's listing changes (its "Checking
+     * for Extension Updates" ending, a search): the new list takes the old one's place in the
+     * listing, so a finger scrolling it doesn't lose its place. */
+    {
+      static __weak SKListView *last_list = nil;
+      UITableView *(^table_of)(UIView *) = ^UITableView *(UIView *root) {
+        NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:root];
+        while (queue.count) {
+          UIView *v = queue.firstObject;
+          [queue removeObjectAtIndex:0];
+          if ([v isKindOfClass:UITableView.class]) {
+            return (UITableView *)v;
+          }
+          [queue addObjectsFromArray:v.subviews];
+        }
+        return nil;
+      };
+      SKListView *old = last_list;
+      const CGPoint offset = old ? (table_of(old).contentOffset) : CGPointZero;
+      last_list = list;
+      if (old && offset.y > 0.0) {
+        __weak SKListView *weak_list = list;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          SKListView *l = weak_list;
+          UITableView *table = l ? table_of(l) : nil;
+          if (table) {
+            const CGFloat end = MAX(0.0, table.contentSize.height - table.bounds.size.height);
+            table.contentOffset = CGPointMake(0.0, MIN(offset.y, end));
+          }
+        });
+      }
+    }
     SKSection *card = [[SKSection alloc] initWithTitle:@"" identifier:ns(key + "/extensions/picked")];
     card.subsection = YES;
     card.expanded = YES;
@@ -7296,19 +7727,11 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
   NSArray<SKColorSwatch *> *swatches = [row.swatches copy];
   _palette_rows.push_back(std::move(row));
 
-  /* Six to a line (44 pt targets in the dock's width), then Add and Remove. */
+  /* As many 44 pt targets to a line as the row's width holds (#SHPaletteGrid), then Add and
+   * Remove. */
   NSMutableArray<UIView *> *lines = [NSMutableArray array];
-  for (NSUInteger i = 0; i < swatches.count; i += 6) {
-    NSArray *part = [swatches subarrayWithRange:NSMakeRange(i, MIN(6, swatches.count - i))];
-    UIStackView *line = [[UIStackView alloc] initWithArrangedSubviews:part];
-    line.axis = UILayoutConstraintAxisHorizontal;
-    line.spacing = 6.0;
-    line.alignment = UIStackViewAlignmentCenter;
-    UIView *spacer = [[UIView alloc] init];
-    [spacer setContentHuggingPriority:UILayoutPriorityDefaultLow
-                              forAxis:UILayoutConstraintAxisHorizontal];
-    [line addArrangedSubview:spacer];
-    [lines addObject:line];
+  if (swatches.count) {
+    [lines addObject:[[SHPaletteGrid alloc] initWithItems:swatches]];
   }
   SKButton * (^button)(NSString *, NSString *, const char *) =
       ^SKButton *(NSString *icon, NSString *name, const char *op) {
@@ -7330,11 +7753,15 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
   ]];
   buttons.axis = UILayoutConstraintAxisHorizontal;
   buttons.spacing = 4.0;
+  UIView *rest = [[UIView alloc] init]; /* (The buttons at the line's start, the rest empty.) */
+  [rest setContentHuggingPriority:UILayoutPriorityDefaultLow
+                          forAxis:UILayoutConstraintAxisHorizontal];
+  [buttons addArrangedSubview:rest];
   [lines addObject:buttons];
   UIStackView *grid = [[UIStackView alloc] initWithArrangedSubviews:lines];
   grid.axis = UILayoutConstraintAxisVertical;
   grid.spacing = 6.0;
-  grid.alignment = UIStackViewAlignmentLeading;
+  grid.alignment = UIStackViewAlignmentFill; /* (The grid as wide as the row: its columns.) */
   return grid;
 }
 
@@ -7671,10 +8098,14 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
       }
     }
     for (size_t t = 0; t < live.trailing.size() && t < live.trailing_views.count; t++) {
+      /* (editors, 12-09) A toggle's own gate (a type's pointer: while its eye is open): it only
+       * dims, the toggle still answers, as Blender's `rowsub.active = False`. */
+      const bool gate = t >= live.trailing_gate.size() || !live.trailing_gate[t].valid() ||
+                        get_bool(live.trailing_gate[t], -1) != live.trailing_gate_not[t];
       live.trailing_views[t].enabled = live.enabled;
       /* Dimmed with the row's control: Blender's `sub.active` (the row's `active`, its leading
        * switch) covers the toggles beside it too. */
-      live.trailing_views[t].propertyState = kit_state(0, active);
+      live.trailing_views[t].propertyState = kit_state(0, active && gate);
       const std::pair<int, int> e = t < live.trailing_enum.size() ? live.trailing_enum[t] :
                                                                     std::pair<int, int>(-1, -1);
       live.trailing_views[t].value = e.first >= 0 ?
@@ -7772,6 +8203,168 @@ static UILabel *addon_value_label(NSString *text, UITraitCollection *traits)
                                              field_trace::describe(b)]];
     }
   });
+}
+
+/* -------------------------------------------------------------------- */
+/* -=S=- (interface, 12-09) Blender's own value buttons (#RowKind::BlenderButton): the 3D view's
+ * Transform (Dimensions, the edit modes' Median, Global / Local), read by the layout reader. The
+ * value is Blender's, read at each refresh; a change runs the button through Blender as a click
+ * (`layout_reader_button_apply`): its function, the block's handle function, its undo step. */
+
+/** Where a Blender button row's panel is laid out and run: the region the host's set reads its
+ * panels in (an add-on's or the 3D view's sidebar category: the main editor's sidebar). */
+- (void)sk_setSidebarCategory:(const std::string &)category
+{
+  _view3d_category = category;
+}
+
+- (ARegion *)sk_blenderButtonRegion:(ScrArea **)r_area
+{
+  ScrArea *area = nullptr;
+  if ([_panelSetName isEqualToString:@(k_sidebar_set)] ||
+      [_panelSetName isEqualToString:@(k_view3d_sidebar_set)])
+  {
+    ARegion *sidebar = main_sidebar(self.wmWin, &area);
+    *r_area = area;
+    return sidebar;
+  }
+  *r_area = self.area;
+  return self.region;
+}
+
+- (UIView *)sk_buildBlenderButtonRow:(const RowDesc &)rd
+{
+  const BlenderButtonDesc &bd = rd.blender_button;
+  const RowDesc *desc = &rd;
+  __weak SHPanelHost *weak_self = self;
+  UIControl *control = nil;
+  NSString *ident = [NSString stringWithFormat:@"blender_button:%s:%d", rd.prop.c_str(), rd.index];
+  if (bd.number) {
+    SKNumberField *field = [[SKNumberField alloc] initWithFrame:CGRectZero];
+    field.integer = bd.integer;
+    field.hardMin = bd.min;
+    field.hardMax = bd.max;
+    field.softMin = bd.soft_min;
+    field.softMax = bd.soft_max;
+    field.step = bd.step;
+    field.precision = bd.precision;
+    field.showsSlider = bd.slider;
+    PropInfo info;
+    info.kind = bd.integer ? ValueKind::Int : ValueKind::Float;
+    info.precision = bd.precision;
+    info.unit_type = bd.unit == "length"   ? RNA_SUBTYPE_UNIT_VALUE(PROP_UNIT_LENGTH) :
+                     bd.unit == "rotation" ? RNA_SUBTYPE_UNIT_VALUE(PROP_UNIT_ROTATION) :
+                                             0;
+    field.formatter = ^NSString *(double value) {
+      if (door::context() == nullptr) {
+        return [NSString stringWithFormat:@"%.*f", int(info.precision), value];
+      }
+      return ns(format_number(door::context(), Binding(), info, value));
+    };
+    field.parser = ^BOOL(NSString *text, double *out_value) {
+      if (door::context() == nullptr) {
+        return [SKNumberField evaluateExpression:text unitSuffix:nil value:out_value];
+      }
+      return parse_number(door::context(), info, text.UTF8String, out_value);
+    };
+    __weak SKNumberField *weak_field = field;
+    /* (A drag applies as it goes, as Blender's does; its end, or a typed value, is one undo
+     * step. A cancel puts the first value back, with none.) */
+    [field addAction:[UIAction actionWithHandler:^(UIAction *) {
+             [weak_self sk_applyBlenderButton:desc value:weak_field.value undo:NO];
+           }]
+        forControlEvents:UIControlEventValueChanged];
+    [field addAction:[UIAction actionWithHandler:^(UIAction *) {
+             [weak_self sk_applyBlenderButton:desc value:weak_field.value undo:YES];
+           }]
+        forControlEvents:UIControlEventEditingDidEnd];
+    control = field;
+  }
+  else {
+    SKSwitch *sw = [SKSwitch switchWithLabel:ns(rd.text) style:SKCheckStyleSwitch];
+    __weak SKSwitch *weak_sw = sw;
+    [sw addAction:[UIAction actionWithHandler:^(UIAction *) {
+          [weak_self sk_applyBlenderButton:desc value:weak_sw.value ? 1.0 : 0.0 undo:YES];
+        }]
+        forControlEvents:UIControlEventValueChanged];
+    control = sw;
+  }
+  control.accessibilityIdentifier = ident;
+  control.accessibilityLabel = ns(rd.text);
+  _blender_button_rows.push_back({desc, control});
+  const BOOL label_beside = !bd.number;
+  SKPropertyRow *row = [[SKPropertyRow alloc] initWithLabel:label_beside ? nil : ns(rd.text)
+                                                    control:control
+                                                  decorator:nil];
+  if (label_beside) {
+    row.splitFraction = 0.0;
+  }
+  return row;
+}
+
+- (void)sk_applyBlenderButton:(const RowDesc *)desc value:(double)value undo:(BOOL)undo
+{
+  bContext *C = door::context();
+  if (C == nullptr || !region_exists(self.wmWin, self.area, self.region)) {
+    return;
+  }
+  ScrArea *area = nullptr;
+  ARegion *region = [self sk_blenderButtonRegion:&area];
+  if (region == nullptr) {
+    return;
+  }
+  const std::string panel = desc->prop;
+  const int index = desc->index;
+  const bool number = desc->blender_button.number;
+  bool ran = false;
+  with_region_context(C, self.wmWin, area, region, [&]() {
+    ran = layout_reader_button_apply(C, region, panel, index, number, value, undo);
+  });
+  trace("panels: Blender's button %s #%d %s %g%s", panel.c_str(), index,
+        ran ? "set to" : "not there now, not set to", value, undo ? " (undo step)" : "");
+}
+
+- (void)sk_refreshBlenderButtonsWithContext:(bContext *)C
+{
+  if (_blender_button_rows.empty() || C == nullptr) {
+    return;
+  }
+  ScrArea *area = nullptr;
+  ARegion *region = [self sk_blenderButtonRegion:&area];
+  if (region == nullptr) {
+    return;
+  }
+  /* (Each panel laid out once.) */
+  std::map<std::string, std::vector<BlenderButtonValue>> values;
+  with_region_context(C, self.wmWin, area, region, [&]() {
+    for (const BlenderButtonRow &r : _blender_button_rows) {
+      if (!values.count(r.desc->prop)) {
+        values[r.desc->prop] = layout_reader_button_values(C, region, r.desc->prop);
+      }
+    }
+  });
+  for (const BlenderButtonRow &r : _blender_button_rows) {
+    UIControl *control = r.control;
+    const std::vector<BlenderButtonValue> &v = values[r.desc->prop];
+    if (control == nil || r.desc->index < 0 || size_t(r.desc->index) >= v.size() ||
+        !v[size_t(r.desc->index)].found)
+    {
+      continue;
+    }
+    const BlenderButtonValue &bv = v[size_t(r.desc->index)];
+    if ([control isKindOfClass:SKNumberField.class]) {
+      SKNumberField *field = (SKNumberField *)control;
+      if (!field.dragging && !field.typedEditing && field.value != bv.value) {
+        field.value = bv.value;
+      }
+    }
+    else if ([control isKindOfClass:SKSwitch.class]) {
+      SKSwitch *sw = (SKSwitch *)control;
+      if (sw.value != bv.pushed) {
+        [sw setValue:bv.pushed animated:NO];
+      }
+    }
+  }
 }
 
 - (void)sk_editFinished:(size_t)row_index component:(int)component
@@ -8692,6 +9285,14 @@ static wmOperatorStatus run_property_operator(bContext *C,
  * whose editor is gone by then drops the action), as Blender's own button runs in its panel. */
 - (door::Where)sk_where
 {
+  /* -=S=-: an add-on's sidebar category runs where Blender runs it, in the main editor's
+   * sidebar (its operators' polls ask for the 3D view). */
+  if ([_panelSetName isEqualToString:@(k_sidebar_set)]) {
+    ScrArea *area = nullptr;
+    if (ARegion *sidebar = main_sidebar(self.wmWin, &area)) {
+      return door::Where::region_of(self.wmWin, area, sidebar);
+    }
+  }
   return door::Where::region_of(self.wmWin, self.area, self.region);
 }
 
@@ -8871,7 +9472,15 @@ extern "C" void GHOST_iosCommitTextEntry(void);
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
 {
   UIView *hit = [super hitTest:point withEvent:event];
-  if (hit == self || hit == self.rootViewController.view) {
+  /* -=S=- (12-08, GitHub issue 1): on iPadOS 26 UIKit puts a plain UIView between the window's
+   * drop-shadow view and the root view controller's view (iPadOS 27 has none). The root view lets
+   * a touch through by answering nil, so the hit is then that wrapper: neither the window nor the
+   * root view, and this window kept every touch meant for the window below. The app took no touch
+   * outside a native control ("it freezes when the welcome sheet closes"). Whatever the root view
+   * sits in is the window's own wrapping, never a control: all of it lets the touch through.
+   * (`isDescendantOfView:` holds for the view itself.) */
+  UIView *root = self.rootViewController.view;
+  if (hit == self || (hit != nil && root != nil && [root isDescendantOfView:hit])) {
     return nil;
   }
   /* Only a real touch: UIKit and SHARiT also hit-test with no event (the bench's view list,
@@ -9553,6 +10162,289 @@ static const char *panel_set_for_tab(const SpaceProperties *sbuts,
  * and for keeping a host (two rules disagreed once, and an earlier tab's host stayed over
  * Blender's own on the Collection tab, as on the scene tabs).
  */
+/* -------------------------------------------------------------------- */
+/** \name An Add-on's Sidebar Category in the Dock (-=S=-, 12-08)
+ *
+ * The user's "Blender-drawn today, native after", for the main editor's sidebar (Blender's N
+ * panel): editors' dock tab for an add-on's category (`sharit_addon_sidebar.cc`) opens Blender's
+ * sidebar on it; when the reader reads every panel of that category whole, the dock's Properties
+ * shows them natively instead (#addon_sidebar_native_show). The panels are read, and their rows
+ * run, in the main editor's sidebar region, as Blender draws and runs them there.
+ * \{ */
+
+/** The main editor's sidebar region, and its editor (null: none now). */
+static ARegion *main_sidebar(wmWindow *win, ScrArea **r_area)
+{
+  bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  ScrArea *area = screen ? frame_main_area(screen) : nullptr;
+  *r_area = area;
+  return area ? BKE_area_find_region_type(area, RGN_TYPE_UI) : nullptr;
+}
+
+/** -=S=- (interface, 12-09) Blender's own rule for a sidebar panel tagged for a mode
+ * (`panel_add_check` with the 3D view sidebar's contexts, `ED_view3d_buttons_contexts`): a panel
+ * whose `bl_context` is set shows only in that mode. (The add-on read of 12-08 skipped it, and a
+ * panel an add-on tagged for one mode showed in the dock in every mode.) Other editors' sidebars
+ * pass no contexts to Blender's check: every panel is in. */
+static bool sidebar_panel_in_mode(const bContext *C, const ScrArea *area, const PanelType &pt)
+{
+  if (pt.context[0] == '\0' || area == nullptr || area->spacetype != SPACE_VIEW3D) {
+    return true;
+  }
+  for (const char *c : ED_view3d_buttons_contexts(C)) {
+    if (c && STREQ(c, pt.context)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A sidebar category's panels Blender would draw now (`panel_add_check`'s rules, the category
+ * as the sidebar's tabs filter), read: their sections; false when one isn't read whole or none
+ * shows. */
+static bool sidebar_category_read(bContext *C,
+                                  wmWindow *win,
+                                  const std::string &category,
+                                  std::string &r_sections,
+                                  const bool partial,
+                                  bool *r_addon_not_whole)
+{
+  if (r_addon_not_whole) {
+    *r_addon_not_whole = false;
+  }
+  ScrArea *area = nullptr;
+  ARegion *region = main_sidebar(win, &area);
+  if (region == nullptr || region->runtime->type == nullptr || category.empty()) {
+    return false;
+  }
+  bool whole = true;
+  int count = 0;
+  r_sections.clear();
+  with_region_context(C, win, area, region, [&]() {
+    const WorkSpace *workspace = CTX_wm_workspace(C);
+    for (PanelType &pt : region->runtime->type->paneltypes) {
+      if (pt.parent != nullptr || !STREQ(pt.category, category.c_str())) {
+        continue;
+      }
+      if (!sidebar_panel_in_mode(C, area, pt)) {
+        continue;
+      }
+      if (pt.owner_id[0] && workspace && !BKE_workspace_owner_id_check(workspace, pt.owner_id)) {
+        continue;
+      }
+      if (pt.draw && pt.poll && !pt.poll(C, &pt)) {
+        continue;
+      }
+      const ReadPanel read = layout_reader_read_panel(C, &pt, region->winx > 100 ? region->winx : 500);
+      {
+        /* (Each panel's reading, traced when it changes.) */
+        static std::map<std::string, std::string> last;
+        std::string what = read.whole ? (read.section_json.empty() ? "empty" : "whole") :
+                                        "not whole:";
+        for (const std::string &u : read.unread) {
+          what += " " + u + ";";
+        }
+        what += " [" + std::to_string(read.buttons) + "]";
+        std::string &was = last[pt.idname];
+        if (was != what) {
+          was = what;
+          trace("reader: sidebar %s: %s (%s): %s", category.c_str(), pt.idname, pt.owner_id,
+                what.c_str());
+        }
+      }
+      if (!read.whole) {
+        whole = false; /* (Read on: the trace names every panel that isn't.) */
+        if (r_addon_not_whole && pt.owner_id[0]) {
+          *r_addon_not_whole = true;
+        }
+        if (partial) {
+          /* -=S=- (interface, 12-09) The 3D view's own sidebar shows what it reads whole, and
+           * names each panel it doesn't yet (#view3d_sidebar_view): nothing Blender-drawn. */
+          r_sections += std::string(r_sections.empty() ? "" : ", ") + "{\"id\": " +
+                        layout_reader_json_string(pt.idname) + ", \"title\": " +
+                        layout_reader_json_string(CTX_IFACE_(pt.translation_context, pt.label)) +
+                        ", \"rows\": [{\"label\": \"Not shown here yet\"}]}";
+          count++;
+        }
+        continue;
+      }
+      if (!read.section_json.empty()) {
+        r_sections += std::string(r_sections.empty() ? "" : ", ") + read.section_json;
+        count++;
+      }
+    }
+  });
+  return whole && count > 0;
+}
+
+bool blender::ed::sharit::addon_sidebar_native_show(bContext *C,
+                                                   ScrArea * /*main_area*/,
+                                                   const std::string &category)
+{
+  if (C == nullptr || !layout_reader_on()) {
+    return false;
+  }
+  std::string sections;
+  if (!sidebar_category_read(C, CTX_wm_window(C), category, sections, false)) {
+    return false;
+  }
+  panel_set_register(k_sidebar_set, R"({"root": "scene", "needs": "", "sections": []})");
+  g_sidebar_native = category;
+  trace("panels: the sidebar's %s natively in the dock", category.c_str());
+  if (bScreen *screen = CTX_wm_screen(C)) {
+    for (ScrArea &a : screen->areabase) {
+      if (a.spacetype == SPACE_PROPERTIES) {
+        ED_area_tag_redraw(&a);
+      }
+    }
+  }
+  return true;
+}
+
+std::string blender::ed::sharit::addon_sidebar_native_shown()
+{
+  return g_sidebar_native;
+}
+
+void blender::ed::sharit::addon_sidebar_native_clear()
+{
+  g_sidebar_native.clear();
+}
+
+/* -------------------------------------------------------------------- */
+/** -=S=- (interface, 12-09) The 3D view's own sidebar in Touch: a Liquid Glass panel at the
+ * window's trailing edge (`sharit_touch_layout.mm`), its tabs Blender's categories, its panels
+ * read in the main 3D view's sidebar region. Open and closed, and the chosen tab, stay Blender's
+ * (the region's hidden flag; its active category). */
+
+std::vector<std::string> blender::ed::sharit::view3d_sidebar_categories(
+    bContext *C, wmWindow *win, std::vector<std::string> *r_addon_only)
+{
+  std::vector<std::string> out;
+  /* (Each category shown now, in Blender's order, and whether a panel of Blender's own is in it:
+   * an add-on's panel has its module as owner.) -=S=- (interface, 12-09) */
+  std::vector<std::pair<std::string, bool>> found;
+  ScrArea *area = nullptr;
+  ARegion *region = main_sidebar(win, &area);
+  if (C == nullptr || region == nullptr || area->spacetype != SPACE_VIEW3D ||
+      region->runtime->type == nullptr)
+  {
+    return out;
+  }
+  with_region_context(C, win, area, region, [&]() {
+    const WorkSpace *workspace = CTX_wm_workspace(C);
+    for (PanelType &pt : region->runtime->type->paneltypes) {
+      if (pt.parent != nullptr || pt.category[0] == '\0' || (pt.flag & PANEL_TYPE_INSTANCED)) {
+        continue;
+      }
+      if (!sidebar_panel_in_mode(C, area, pt)) {
+        continue;
+      }
+      if (pt.owner_id[0] && workspace && !BKE_workspace_owner_id_check(workspace, pt.owner_id)) {
+        continue;
+      }
+      if (pt.draw && pt.poll && !pt.poll(C, &pt)) {
+        continue;
+      }
+      auto it = std::find_if(found.begin(), found.end(), [&](const auto &f) {
+        return f.first == pt.category;
+      });
+      if (it == found.end()) {
+        found.emplace_back(pt.category, pt.owner_id[0] == '\0');
+      }
+      else if (pt.owner_id[0] == '\0') {
+        it->second = true;
+      }
+    }
+  });
+  for (const auto &[category, blender_own] : found) {
+    if (blender_own || r_addon_only == nullptr) {
+      out.push_back(category);
+    }
+    else {
+      r_addon_only->push_back(category);
+    }
+  }
+  return out;
+}
+
+std::string blender::ed::sharit::view3d_sidebar_category(wmWindow *win,
+                                                        const std::vector<std::string> &categories)
+{
+  ScrArea *area = nullptr;
+  ARegion *region = main_sidebar(win, &area);
+  if (region == nullptr || categories.empty()) {
+    return {};
+  }
+  /* (Blender's own record of the tabs chosen, latest first: the first that shows now. Blender's
+   * `panel_category_active_get` asks its last layout's tabs, which a hidden region hasn't.) */
+  for (PanelCategoryStack &pc : region->panels_category_active) {
+    if (std::find(categories.begin(), categories.end(), pc.idname) != categories.end()) {
+      return pc.idname;
+    }
+  }
+  return categories.front();
+}
+
+void blender::ed::sharit::view3d_sidebar_category_set(wmWindow *win, const std::string &category)
+{
+  ScrArea *area = nullptr;
+  if (ARegion *region = main_sidebar(win, &area)) {
+    ui::panel_category_active_set(region, category.c_str());
+  }
+}
+
+bool blender::ed::sharit::view3d_sidebar_open(wmWindow *win)
+{
+  ScrArea *area = nullptr;
+  const ARegion *region = main_sidebar(win, &area);
+  return region && area->spacetype == SPACE_VIEW3D && !(region->flag & RGN_FLAG_HIDDEN);
+}
+
+void *blender::ed::sharit::view3d_sidebar_view(wmWindow *win)
+{
+  ScrArea *area = nullptr;
+  ARegion *region = main_sidebar(win, &area);
+  if (region == nullptr) {
+    return nullptr;
+  }
+  panel_set_register(k_view3d_sidebar_set, R"({"root": "scene", "needs": "", "sections": []})");
+  SHPanelHost *host = [[SHPanelHost alloc] initWithFrame:CGRectMake(0, 0, 320, 600)];
+  host.panelSetName = @(k_view3d_sidebar_set);
+  host.accessibilityIdentifier = @"view3d-sidebar.panels";
+  [host sk_setWin:win area:area region:region];
+  return (__bridge_retained void *)host;
+}
+
+void blender::ed::sharit::view3d_sidebar_view_refresh(void *view,
+                                                     bContext *C,
+                                                     wmWindow *win,
+                                                     const std::string &category)
+{
+  SHPanelHost *host = (__bridge SHPanelHost *)view;
+  if (host == nil || C == nullptr) {
+    return;
+  }
+  ScrArea *area = nullptr;
+  ARegion *region = main_sidebar(win, &area);
+  if (region == nullptr) {
+    return;
+  }
+  /* (The main 3D view's sidebar region now: another workspace's, after a switch.) */
+  [host sk_setWin:win area:area region:region];
+  [host sk_setSidebarCategory:category];
+  with_region_context(C, win, area, region, [&]() {
+    [host refreshWithContext:C];
+  });
+}
+
+bool blender::ed::sharit::view3d_sidebar_blender_draws()
+{
+  return g_view3d_sidebar_blender_draws;
+}
+
+/** \} */
+
 static const char *native_set_for_region(bContext *C, wmWindow *win, ScrArea *area, ARegion *region)
 {
   if (C == nullptr || area == nullptr || area->spacetype != SPACE_PROPERTIES) {
@@ -9561,6 +10453,13 @@ static const char *native_set_for_region(bContext *C, wmWindow *win, ScrArea *ar
   SpaceProperties *sbuts = reinterpret_cast<SpaceProperties *>(area->spacedata.first());
   if (sbuts == nullptr) {
     return nullptr;
+  }
+  /* -=S=-: an add-on's sidebar category shown natively in the dock (not the main editor's own
+   * Properties, when the main editor is one). */
+  if (!g_sidebar_native.empty() && win &&
+      area != frame_main_area(WM_window_get_active_screen(win)))
+  {
+    return k_sidebar_set;
   }
   const char *set = nullptr;
   with_region_context(C, win, area, region, [&]() {
@@ -9728,8 +10627,14 @@ static void run_pending_refreshes()
         trace("panels: host attached");
       }
       [host sk_setWin:p.win area:p.area region:p.region];
-      if (const SpaceProperties *sbuts = reinterpret_cast<const SpaceProperties *>(
-              p.area->spacedata.first()))
+      if (!g_sidebar_native.empty() &&
+          p.area != frame_main_area(WM_window_get_active_screen(p.win)))
+      {
+        /* -=S=-: an add-on's sidebar category shown natively in the dock (#native_set_for_region). */
+        host.panelSetName = @(k_sidebar_set);
+      }
+      else if (const SpaceProperties *sbuts = reinterpret_cast<const SpaceProperties *>(
+                   p.area->spacedata.first()))
       {
         /* (A pin to an object: that object's set, as #native_set_for_region.) */
         const Object *pinned = (sbuts->pinid && GS(sbuts->pinid->name) == ID_OB) ?
@@ -10158,7 +11063,7 @@ static void poll_buttons_tick(bContext *C)
       continue;
     }
     std::optional<door::Scope> in_main;
-    if (panel_set_get(host.panelSetName.UTF8String)->main_context) {
+    if (panel_set_get(host.panelSetName.UTF8String)->main_context && !sk_host_is_its_editor(C)) {
       /* A set about the main editor: its buttons run there (#sk_runOperator), so they are polled
        * there. In the Properties editor's context an editor's own operators fail their poll (the
        * Movie Clip editor's want its space: without this every clip button was

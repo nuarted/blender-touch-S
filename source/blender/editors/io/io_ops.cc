@@ -34,6 +34,10 @@
 #include "io_spz_ops.hh"
 #include "io_stl_ops.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+#  include "ED_sharit_frame.hh"
+#endif
+
 namespace blender {
 
 void ED_operatortypes_io()
@@ -106,6 +110,11 @@ void ED_operatortypes_io()
 
   WM_operatortype_append(WM_OT_drop_import_file);
   ED_dropbox_drop_import_file();
+
+#ifdef WITH_APPLE_CROSSPLATFORM
+  /* -=S=- (editors, 12-09): the top row's one Import (`sharit_files.mm`). */
+  ed::sharit::files_operatortypes();
+#endif
 }
 
 }  // namespace blender

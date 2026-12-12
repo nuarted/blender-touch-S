@@ -26,25 +26,34 @@ Use this for an add-on you downloaded as a `.zip`, or for one you wrote yourself
 Both kinds of add-on install this way: extensions (a `.zip` with a `blender_manifest.toml`) and
 older add-ons (a `.py`, or a `.zip` of a folder with `bl_info` in its `__init__.py`).
 
+You can also open a `.zip` or `.py` with -=S=- from the Files app, or drag it onto -=S=-. It
+asks first, then installs the add-on and switches it on.
+
 To remove one, open it in **Preferences > Add-ons** and tap **Uninstall**.
 
 ## Where an add-on's controls appear
 
-In the Touch style -=S=- draws its own panels, so an add-on's panels are reached like this:
+In the Touch style -=S=- draws its own panels. It reads what an add-on's panel holds and shows
+the panel as native controls when it can read all of it; a panel it can't read whole is shown as
+Blender draws it. An add-on's panels are reached like this:
 
-- **Properties.** A tab that has add-on panels ends with an **Add-ons** section naming them. Tap
-  **Show in Blender's Layout** to see that tab as Blender draws it, add-on panels included.
-  **Back to Touch's Layout** at the top returns.
+- **Properties.** A tab that has add-on panels shows the ones -=S=- can read as native sections.
+  Any it can't read are named in an **Add-ons** section at the end of the tab: tap **Show in
+  Blender's Layout** to see that tab as Blender draws it, every add-on panel included. **Back to
+  Touch's Layout** at the top returns.
 - **Sidebar tabs.** Each tab an add-on adds to the 3D view's sidebar is a button in the dock, with
-  the tab's name. Tap it to open Blender's sidebar on that tab; tap it again to close it.
+  the tab's name. Tap it: when every panel of the tab can be read, they show in the dock as native
+  sections; otherwise Blender's sidebar opens on that tab. Tap it again to close it.
+- **Popovers and popups.** The popovers an add-on's panels open, and the popups its operators
+  open, show as native popovers where they can be read.
 - **Menus.** Entries an add-on adds to menus (Add, File > Import and Export, the 3D view's menus,
   context menus) appear in those menus.
 - **Its own settings.** Open the add-on in **Preferences > Add-ons**.
 
 The Desktop style shows every add-on panel where Blender does.
 
-In this beta these panels look like Blender, not like the rest of Touch. Native versions are in
-the works.
+A panel that isn't read whole yet looks like Blender, not like the rest of Touch. More of them
+are read with each beta.
 
 ## What works and what doesn't
 
@@ -60,7 +69,8 @@ the works.
 
 [Fast64](https://github.com/Fast-64/fast64/releases) 2.6.1 installs from its release `.zip` with
 **Install from Disk...**, switches on without errors, and shows its SM64 and Fast64 tabs in the
-dock and its panels in Properties.
+dock and its panels in Properties. Its sidebar tabs and most of its Properties panels show as
+native controls.
 
 ## If something goes wrong
 

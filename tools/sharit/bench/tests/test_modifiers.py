@@ -212,7 +212,7 @@ def make_object(b, object_type):
 
 
 def open_modifiers_tab(b):
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
     b.tap(b.wait_for(text="Modifiers", cls="SKTabButton"))
     return b.wait_for(text="Add Modifier", cls="SKButton")

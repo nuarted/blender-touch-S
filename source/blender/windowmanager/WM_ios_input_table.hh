@@ -51,6 +51,10 @@ enum eWM_IOSRegionKind {
   WM_IOS_REGION_CANVAS_ITEM,
   /** A native canvas where a click paints (an Image editor in Paint mode). */
   WM_IOS_REGION_CANVAS_PAINT,
+  /** -=S=- (editors, 12-09) A 3D View's navigation gizmo (its ball and buttons), within a
+   * finger's touch area of a handle (#WM_ios_navigate_gizmo_near): a finger does what a click
+   * does there, in both modes and both interfaces. */
+  WM_IOS_REGION_VIEW3D_NAVIGATE,
 
   WM_IOS_REGION_ANY = -1,
 };
@@ -87,6 +91,12 @@ enum eWM_IOSRunning {
  * \a pie_on: the pie system is on (the SHARiT style and Touch). \a setting_ignore: iPadOS's own
  * setting for this gesture of the Pencil's barrel says Ignore. Both are read by the barrel's
  * rows only. \a running: what runs modally (#eWM_IOSRunning), read by two fingers' rows only.
+ * \a pencil_seen: Pencil mode (Preferences > Input > Work with), read by a finger's hold
+ * where a click paints only.
+ * \a fingers: one finger works (-=S=- decision 44: Preferences > Input > Work with, the way in
+ * force as `wm_window.cc` works it out, fixed when the gesture begins); false: Apple Pencil's
+ * way, today's rows. Read by a finger's rows only; the Pencil's never depend on it.
+ * \a r_fingers_row: set to whether the answer came from a row for working with fingers.
  */
 int WM_ios_input_action(int pointer,
                         int gesture,
@@ -95,7 +105,42 @@ int WM_ios_input_action(int pointer,
                         bool native_style,
                         bool pie_on = false,
                         bool setting_ignore = false,
-                        int running = WM_IOS_RUNNING_NONE);
+                        int running = WM_IOS_RUNNING_NONE,
+                        bool pencil_seen = false,
+                        bool fingers = false,
+                        bool *r_fingers_row = nullptr);
+
+/** -=S=- (editors, 12-09; decision 44) One finger works (Preferences > Input > Work with, the way
+ * in force in the Touch interface). */
+bool WM_ios_fingers_work();
+
+/**
+ * -=S=- (editors, 12-09) A finger's touch area for a handle of a 3D View's navigation gizmo: at
+ * least 44 points across (this, 22 points, from its centre), in window pixels, for a pointer in
+ * \a win that is not the Apple Pencil, in both modes; else 0. The ball keeps its own size.
+ */
+int WM_ios_gizmo_navigate_reach_px(const wmWindow *win);
+
+/**
+ * -=S=- (editors, 12-09) Whether \a mval (region pixels) is in the touch area of a shown handle
+ * of the navigation gizmo of the 3D View's main region \a region: the handle itself, or within
+ * \a reach_px of its centre. The caller checks that the View3D shows its navigation gizmo.
+ */
+bool WM_ios_navigate_gizmo_near(const ARegion *region, const int mval[2], int reach_px);
+
+/** -=S=- (editors, 12-09; tests) Each shown handle of the navigation gizmo of the 3D View's main
+ * region \a region: its operator's idname, its centre (region pixels) and radius. */
+void WM_ios_navigate_gizmos(const ARegion *region,
+                            void (*fn)(void *user_data, const char *op, float x, float y, float r),
+                            void *user_data);
+
+/**
+ * -=S=- (editors, 12-09; decision 44, T2) A finger's reach for a handle in the 3D view, in window
+ * pixels: 22 points (half of Apple's 44-point target), while one finger works and the pointer in
+ * \a win is not the Apple Pencil (a finger, or a mouse arriving as one); else 0. Blender's 3D
+ * gizmo pick (`wm_gizmo_map.cc`) tries it last, after its own two radii.
+ */
+int WM_ios_gizmo_finger_reach_px(const wmWindow *win);
 
 /** True when some row of \a gesture depends on the kind of region or the state (so the caller
  * has to find them out); false when every row of it holds everywhere. */
@@ -116,7 +161,7 @@ void WM_ios_input_send_key(wmWindow *win, short type, bool press, uint8_t modifi
  * handle): the idname of its group's type, or null when no handle is there. Read only: nothing
  * is lit or started. For a native canvas to say that an item is under a touch.
  */
-const char *WM_ios_gizmo_group_at(bContext *C, const int mval[2]);
+const char *WM_ios_gizmo_group_at(bContext *C, const int mval[2], int *r_part = nullptr);
 
 }  // namespace blender
 

@@ -37,6 +37,7 @@
 #include "draw_cache.hh"
 #include "draw_manager.hh"
 #include "draw_view.hh"
+#include "sharit_grease_pencil_stroke.hh" /* -=S=-: the stroke being drawn. */
 
 #include "gpencil_engine.hh"
 #include "gpencil_engine_private.hh"
@@ -401,14 +402,25 @@ tObject *Instance::object_sync_do(Object *ob, ResourceHandleRange res_handle)
         vcount = v_first + v_count - vfirst;
       };
 
+  /* -=S=- (12-09): while the draw tool's stroke grows, the object's buffers come in two parts,
+   * the kept ones of everything else and the stroke's own, so that a sample of the Pencil
+   * rebuilds the stroke and not the whole drawing (`sharit_grease_pencil_stroke.hh`). The stroke
+   * is drawn below from its own batch at its own place in the order, and
+   * `gp_stroke_index_offset` puts every stroke's depth where the one batch has it. Every hunk of
+   * it in this function has "split" in it. */
+  const GreasePencilStrokeSplit *split = DRW_cache_grease_pencil_stroke_split_get(this->scene, ob);
+
   int t_offset = 0;
   /* Note that we loop over all the drawings (including the onion skinned ones) to make sure we
    * match the offsets of the batch cache. */
   const Vector<DrawingInfo> drawings = retrieve_visible_drawings(
       *this->scene, grease_pencil, true);
   const Span<const Layer *> layers = grease_pencil.layers();
-  for (const DrawingInfo info : drawings) {
+  for (const int drawing_i : drawings.index_range()) {
+    const DrawingInfo info = drawings[drawing_i];
     const Layer &layer = *layers[info.layer_index];
+    /* -=S=-: the curve of this drawing that is the stroke being drawn (not in the kept batch). */
+    const int split_curve = split ? split->curve_in_drawing(drawing_i) : -1;
 
     const std::optional<GroupedSpan<int3>> triangles = info.drawing.triangles();
     const bke::CurvesGeometry &curves = info.drawing.strokes();
@@ -445,8 +457,22 @@ tObject *Instance::object_sync_do(Object *ob, ResourceHandleRange res_handle)
       const int num_stroke_vertices = (points.size() +
                                        int(cyclic[curve_i] && (points.size() >= 3)));
       num_vertices_per_curve[curve_i] = num_stroke_vertices;
-      total_num_vertices += num_stroke_vertices;
+      if (curve_i != split_curve) {
+        total_num_vertices += num_stroke_vertices;
+      }
     });
+    if (split_curve != -1 && triangles && fills) {
+      /* -=S=-: the stroke's fill (its own alone) is not in the kept batch either. */
+      const VArray<int> fill_ids = *attributes.lookup_or_default<int>(
+          "fill_id", bke::AttrDomain::Curve, 0);
+      if (fill_ids[split_curve] != 0) {
+        visible_fills.foreach_index([&](const int fill_index) {
+          if ((*fills)[fill_index].first() == split_curve) {
+            total_num_triangles -= num_triangles_per_fill[fill_index];
+          }
+        });
+      }
+    }
 
     bool is_layer_used_as_mask = false;
     const bool show_drawing_in_render = use_layer_in_render(
@@ -482,8 +508,10 @@ tObject *Instance::object_sync_do(Object *ob, ResourceHandleRange res_handle)
     pass.bind_texture("gp_fill_tx", tex_fill);
     pass.bind_texture("gp_stroke_tx", tex_stroke);
     pass.push_constant("gp_material_offset", mat_ofs);
-    /* Since we don't use the sbuffer in GPv3, this is always 0. */
-    pass.push_constant("gp_stroke_index_offset", 0.0f);
+    /* Since we don't use the sbuffer in GPv3, this is always 0. -=S=-: unless a stroke is being
+     * drawn: the drawings after its own start later in the one batch than in the kept one. */
+    pass.push_constant("gp_stroke_index_offset",
+                       split ? split->index_offset_of_drawing(drawing_i) : 0.0f);
     pass.push_constant("viewport_size", float2(draw_ctx->viewport_size_get()));
 
     const VArray<int> stroke_materials = *attributes.lookup_or_default<int>(
@@ -556,6 +584,12 @@ tObject *Instance::object_sync_do(Object *ob, ResourceHandleRange res_handle)
                                (only_lines && !do_onion && is_onion) || hide_onion;
 
       if (skip_stroke) {
+        if (curve_i == split_curve) {
+          /* -=S=-: not in the kept batch; the curves after it are later in the one batch. */
+          drawcall_flush(pass);
+          pass.push_constant("gp_stroke_index_offset", split->index_offset_after_stroke());
+          return;
+        }
         if (active_filled) {
           t_offset += num_triangles_per_fill[fill_index];
         }
@@ -591,12 +625,34 @@ tObject *Instance::object_sync_do(Object *ob, ResourceHandleRange res_handle)
         }
       }
 
-      gpu::Batch *geom = DRW_cache_grease_pencil_get(this->scene, ob);
+      if (curve_i == split_curve) {
+        /* -=S=-: the stroke being drawn, from its own batch: its fill's triangles, then its
+         * points. */
+        drawcall_flush(pass);
+        pass.bind_texture("gp_pos_tx", split->stroke_position_buf);
+        pass.bind_texture("gp_col_tx", split->stroke_color_buf);
+        pass.push_constant("gp_stroke_index_offset", split->index_offset_of_stroke());
+        const bool show_stroke_fill = show_fill && split->fill_triangles_num > 0;
+        const int stroke_first = show_stroke_fill ? 0 : split->fill_triangles_num * 3;
+        const int stroke_count = (show_stroke_fill ? split->fill_triangles_num * 3 : 0) +
+                                 (show_stroke ? num_vertices_per_curve[curve_i] * 2 * 3 : 0);
+        if (stroke_count > 0) {
+          pass.draw(split->stroke_geom, 1, stroke_count, stroke_first, res_handle);
+        }
+        /* The curves after it are that much later in the one batch. */
+        pass.push_constant("gp_stroke_index_offset", split->index_offset_after_stroke());
+        return;
+      }
+
+      gpu::Batch *geom = split ? split->kept_geom : DRW_cache_grease_pencil_get(this->scene, ob);
       if (iter_geom != geom) {
         drawcall_flush(pass);
 
-        gpu::VertBuf *position_tx = DRW_cache_grease_pencil_position_buffer_get(this->scene, ob);
-        gpu::VertBuf *color_tx = DRW_cache_grease_pencil_color_buffer_get(this->scene, ob);
+        gpu::VertBuf *position_tx = split ? split->kept_position_buf :
+                                            DRW_cache_grease_pencil_position_buffer_get(
+                                                this->scene, ob);
+        gpu::VertBuf *color_tx = split ? split->kept_color_buf :
+                                         DRW_cache_grease_pencil_color_buffer_get(this->scene, ob);
         pass.bind_texture("gp_pos_tx", position_tx);
         pass.bind_texture("gp_col_tx", color_tx);
       }

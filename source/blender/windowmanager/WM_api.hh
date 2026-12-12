@@ -245,6 +245,20 @@ void WM_OT_ios_switch_interface(wmOperatorType *ot);
 
 /** The Classic interface is in use (not SHARiT's native interface). */
 bool WM_ios_classic_active();
+/** (-=S=- editors, 12-10) Touch's axis puck pressed, while a transform runs in the main window:
+ * `what` 0..2 the X, Y, Z key, 3 Snap held (Ctrl's press), 4 Snap let go (its release), as the
+ * Transform Modal Map binds them. False: no such transform (or no key bound). */
+bool WM_ios_transform_key(int what);
+/** (-=S=- editors, 12-10) The axis puck's Frame key, while a transform runs in the main window:
+ * the selection framed with room round it (#ED_view3d_ios_frame_selected_padded, the user's
+ * fill), on the next main loop turn. False: no transform. */
+bool WM_ios_transform_frame();
+/** -=S=- (interface, 12-10) The interface every launch starts in (Preferences > Interface >
+ * Startup Interface): #USER_INTERFACE_STYLE_TOUCH (the first launch ever, and until a person picks
+ * another) or #USER_INTERFACE_STYLE_CLASSIC. Kept in Blender's config directory, beside the
+ * preferences and apart from them (each interface has its own set), so an app update keeps it. */
+int WM_ios_startup_interface_get();
+void WM_ios_startup_interface_set(int style);
 /** Touch-friendly behavior applies: Classic on iOS. */
 bool WM_ios_touch_ux();
 /** Called for every event converted from GHOST with its #GHOST_TIOSTouchFlags. */

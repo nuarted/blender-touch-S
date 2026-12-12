@@ -245,6 +245,7 @@ bool GHOST_iosPencilSqueeze(CGPoint point, bool has_point, int phase);
 bool GHOST_iosPencilDoubleTap();
 extern "C" bool GHOST_iosPieSystemActive();
 void GHOST_iosNativeUISetPencilPoint(CGPoint point);
+void GHOST_iosNativeUISetFingerPoint(CGPoint point);
 /* A quick meter is up: the Pencil changes its value (and must not reach Blender). */
 bool GHOST_iosNativeUIQuickMeterPencil(CGPoint point, int phase);
 
@@ -386,12 +387,85 @@ extern "C" void GHOST_iosHaptic(int kind);
 extern "C" void GHOST_iosTouchLog(const char *what);
 extern "C" void GHOST_iosHapticSetPoint(void *view, double x, double y);
 extern "C" void GHOST_iosPerfPencilMoves(int count);
+/* -=S=- (editors, 12-09; decision 44): whether the input table's last answer for a finger was
+ * given working with fingers (Preferences > Input > Work with), set by Blender with each answer
+ * (#wm_ghost_ios_input_action). A drag notes it when it begins (#pan_fingers_work). */
+static bool g_finger_answer_fingers_work = false;
+extern "C" void GHOST_iosFingerAnswerFingersWork(bool on)
+{
+  g_finger_answer_fingers_work = on;
+}
+/* -=S=- (editors, 12-09; decision 44): Pencil mode is chosen (Preferences > Input > Work with),
+ * set by Blender with each finger answer: a resting hand is looked for (#handleLongPress) by
+ * the person's choice, not by a Pencil seen. */
+static bool g_pencil_mode = false;
+extern "C" void GHOST_iosPencilModeSet(bool on)
+{
+  g_pencil_mode = on;
+}
 #ifdef WITH_APPLE_CROSSPLATFORM
 static bool ghost_ios_forward_pointer(
     int phase, double x_px, double y_px, bool pencil, float pressure, float tilt_x, float tilt_y);
 extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
     int phase, double x_px, double y_px, bool pencil, float pressure, float tilt_x, float tilt_y));
 #endif
+
+/* -=S=- (sculpt, 12-10): where each of a recognizer's touches landed, in its view's points, as
+ * the recognizer gets them (first: the view may get a touch's begin later, held back with a later
+ * finger's). A touch landing re-bases those already down to where they are now, so a gesture
+ * counts from the last finger's landing. */
+static void sk_landings_began(NSMapTable<UITouch *, NSValue *> *book, NSSet<UITouch *> *touches,
+                              UIView *view)
+{
+  if (view == nil) {
+    return;
+  }
+  bool any = false;
+  for (UITouch *t in touches) {
+    if (t.type == UITouchTypeDirect && [book objectForKey:t] == nil) {
+      any = true;
+    }
+  }
+  if (!any) {
+    return;
+  }
+  for (UITouch *t in [[book keyEnumerator] allObjects]) {
+    [book setObject:[NSValue valueWithCGPoint:[t locationInView:view]] forKey:t];
+  }
+  for (UITouch *t in touches) {
+    if (t.type == UITouchTypeDirect) {
+      [book setObject:[NSValue valueWithCGPoint:[t locationInView:view]] forKey:t];
+    }
+  }
+}
+
+static void sk_landings_gone(NSMapTable<UITouch *, NSValue *> *book, NSSet<UITouch *> *touches)
+{
+  for (UITouch *t in touches) {
+    [book removeObjectForKey:t];
+  }
+}
+
+/* Two touches of the book, where they are and where they landed (window pixels); false unless
+ * exactly two. */
+static bool sk_landings_two(NSMapTable<UITouch *, NSValue *> *book,
+                            GHOST_WindowIOS *window,
+                            CGPoint r_now[2],
+                            CGPoint r_down[2])
+{
+  if (book.count != 2) {
+    return false;
+  }
+  int i = 0;
+  for (UITouch *t in book) {
+    CGPoint now = [t locationInView:window->getView()];
+    CGPoint down = [book objectForKey:t].CGPointValue;
+    r_now[i] = window->scalePointToWindow(now);
+    r_down[i] = window->scalePointToWindow(down);
+    i++;
+  }
+  return true;
+}
 
 @interface GHOSTUIPanGestureRecognizer : UIPanGestureRecognizer
 {
@@ -400,7 +474,11 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
    * refreshes at 120 Hz: UIKit coalesces the ones in between). Retained (manual reference
    * counting). */
   NSMutableArray<UITouch *> *pencil_samples;
+  /** -=S=- (sculpt, 12-10): see #sk_landings_began. */
+  NSMapTable<UITouch *, NSValue *> *landings;
 }
+/** -=S=- (sculpt, 12-10): this recognizer's two fingers, now and where they landed. */
+- (BOOL)twoFingersNow:(CGPoint *)r_now down:(CGPoint *)r_down window:(GHOST_WindowIOS *)window;
 /** Takes the Pencil samples gathered since the last call (the caller owns them). */
 - (NSArray<UITouch *> *)takePencilSamples;
 - (CGPoint)getScaledTouchPoint:(GHOST_WindowIOS *)window;
@@ -442,6 +520,48 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
   return cached_translation;
 }
 
+/* -=S=- (12-08, the stray marks in Grease Pencil): the samples are one Pencil touch's. A touch
+ * that never became a drag (a tap, a dot, a tap on a control: it moves under UIKit's ten points)
+ * left its samples here, and the next stroke's first move sent them: a line to where the Pencil
+ * last tapped and back. Dropped when a Pencil touch begins and when the recognizer starts over. */
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  for (UITouch *touch in touches) {
+    if (touch.type == UITouchTypePencil) {
+      [pencil_samples removeAllObjects];
+    }
+  }
+  if (landings == nil) {
+    landings = [[NSMapTable strongToStrongObjectsMapTable] retain];
+  }
+  sk_landings_began(landings, touches, self.view);
+  [super touchesBegan:touches withEvent:event];
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  sk_landings_gone(landings, touches);
+  [super touchesEnded:touches withEvent:event];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  sk_landings_gone(landings, touches);
+  [super touchesCancelled:touches withEvent:event];
+}
+
+- (BOOL)twoFingersNow:(CGPoint *)r_now down:(CGPoint *)r_down window:(GHOST_WindowIOS *)window
+{
+  return sk_landings_two(landings, window, r_now, r_down) ? YES : NO;
+}
+
+- (void)reset
+{
+  [pencil_samples removeAllObjects];
+  [landings removeAllObjects];
+  [super reset];
+}
+
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
   /* Before the action runs (from super): the samples of this very event. */
@@ -472,6 +592,7 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
 - (void)dealloc
 {
   [pencil_samples release];
+  [landings release];
   [super dealloc];
 }
 @end
@@ -492,7 +613,11 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
 @interface GHOSTUIPinchGestureRecognizer : UIPinchGestureRecognizer
 {
   CGFloat cached_distance;
+  /** -=S=- (sculpt, 12-10): see #sk_landings_began. */
+  NSMapTable<UITouch *, NSValue *> *landings;
 }
+/** -=S=- (sculpt, 12-10): this recognizer's two fingers, now and where they landed. */
+- (BOOL)twoFingersNow:(CGPoint *)r_now down:(CGPoint *)r_down window:(GHOST_WindowIOS *)window;
 - (CGPoint)getScaledTouchPoint:(GHOST_WindowIOS *)window touch_id:(int)touch_id;
 - (CGFloat)getScaledDistance:(GHOST_WindowIOS *)window;
 - (CGPoint)getPinchMidpoint:(GHOST_WindowIOS *)window;
@@ -501,6 +626,44 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
 @end
 
 @implementation GHOSTUIPinchGestureRecognizer
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  if (landings == nil) {
+    landings = [[NSMapTable strongToStrongObjectsMapTable] retain];
+  }
+  sk_landings_began(landings, touches, self.view);
+  [super touchesBegan:touches withEvent:event];
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  sk_landings_gone(landings, touches);
+  [super touchesEnded:touches withEvent:event];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+  sk_landings_gone(landings, touches);
+  [super touchesCancelled:touches withEvent:event];
+}
+
+- (void)reset
+{
+  [landings removeAllObjects];
+  [super reset];
+}
+
+- (void)dealloc
+{
+  [landings release];
+  [super dealloc];
+}
+
+- (BOOL)twoFingersNow:(CGPoint *)r_now down:(CGPoint *)r_down window:(GHOST_WindowIOS *)window
+{
+  return sk_landings_two(landings, window, r_now, r_down) ? YES : NO;
+}
+
 - (CGPoint)getScaledTouchPoint:(GHOST_WindowIOS *)window touch_id:(int)touch_id
 {
   CGPoint touch_point = [self locationOfTouch:touch_id inView:window->getView()];
@@ -542,12 +705,97 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
 @end
 
 /* GHOSTUIWindow interface. */
+/* -------------------------------------------------------------------- */
+/** \name Hardware Keyboard: Whose Keys (SHARiT, editors, 12-08)
+ *
+ * UIKit gives a hardware keyboard's key presses to the responder holding the keyboard, then up
+ * its responder chain; Blender's window (#GHOSTUIWindow) gets the presses no responder before it
+ * took, and gives them to Blender (#GHOST_SystemIOS::handleKeyEvent) only when the keyboard is
+ * Blender's: none of SHARiT's native text fields, number pad, menus, pies or sheets holds it (each
+ * takes its own keys first; the rest are dropped while it is up, never run in Blender under it).
+ * Blender's own text entry types through its hidden field (#popupOnscreenKeyboard), so it is not
+ * Blender's keyboard either: its text goes as the field's edits. Blender's view controller holds
+ * the keyboard for Blender (it becomes the first responder when Blender's view is touched and
+ * when a native field is done), so that the presses come up through Blender's window.
+ * \{ */
+
+static UIResponder *ghost_ios_found_responder = nil;
+
+@interface UIResponder (GHOSTKeyboardResponder)
+- (void)ghost_ios_nameKeyboardResponder:(id)sender;
+@end
+
+@implementation UIResponder (GHOSTKeyboardResponder)
+/** Sent to the first responder (an action sent to nil): it names itself. */
+- (void)ghost_ios_nameKeyboardResponder:(id)sender
+{
+  ghost_ios_found_responder = self;
+}
+@end
+
+/** The responder holding the keyboard, or nil when none does (the action then reaches a window, a
+ * scene or the application). */
+static UIResponder *ghost_ios_keyboard_responder()
+{
+  ghost_ios_found_responder = nil;
+  [UIApplication.sharedApplication sendAction:@selector(ghost_ios_nameKeyboardResponder:)
+                                           to:nil
+                                         from:nil
+                                     forEvent:nil];
+  UIResponder *found = ghost_ios_found_responder;
+  ghost_ios_found_responder = nil;
+  if ([found isKindOfClass:UIWindow.class] || [found isKindOfClass:UIScene.class] ||
+      [found isKindOfClass:UIApplication.class] ||
+      found == (UIResponder *)UIApplication.sharedApplication.delegate)
+  {
+    return nil;
+  }
+  return found;
+}
+
+/** Blender's own: its view, or the view controller whose view it is. */
+static bool ghost_ios_responder_is_blenders(UIResponder *responder)
+{
+  if ([responder isKindOfClass:MTKView.class]) {
+    return true;
+  }
+  return [responder isKindOfClass:UIViewController.class] &&
+         [((UIViewController *)responder).viewIfLoaded isKindOfClass:MTKView.class];
+}
+
+/** The keys go to Blender now: no native text entry, number pad or other responder of SHARiT's
+ * holds the keyboard. */
+static bool ghost_ios_keys_reach_blender()
+{
+  if (ghost_ios_pad_active()) {
+    return false;
+  }
+  UIResponder *first = ghost_ios_keyboard_responder();
+  return first == nil || ghost_ios_responder_is_blenders(first);
+}
+
+extern "C" bool GHOST_iosKeysReachBlender(void)
+{
+  return ghost_ios_keys_reach_blender();
+}
+
+/** \} */
+
 @interface GHOSTUIWindow : UIWindow <UIGestureRecognizerDelegate, UIPencilInteractionDelegate>
 {
   GHOST_SystemIOS *system;
   GHOST_WindowIOS *window;
 
   GHOSTUITapGestureRecognizer *tap_gesture_recognizer;
+  /** -=S=- (12-08): the Apple Pencil's own tap and drag. They shared the fingers' recognizers,
+   * which follow one touch: a hand resting on the glass held it, and the Pencil could neither
+   * tap nor draw until the hand lifted. */
+  GHOSTUITapGestureRecognizer *pencil_tap_gesture_recognizer;
+  GHOSTUIPanGestureRecognizer *pencil_pan_gesture_recognizer;
+  /** The fingers' drag is live (its end is still to be handled) / is to be ignored until it
+   * ends (it began while the Pencil was down, or the Pencil came down during it). */
+  bool finger_pan_live;
+  bool finger_pan_dropped;
   GHOSTUITapGestureRecognizer *tap2f_gesture_recognizer;
   GHOSTUITapGestureRecognizer *tap3f_gesture_recognizer;
   GHOSTUITapGestureRecognizer *tap4f_gesture_recognizer;
@@ -575,6 +823,8 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
    * (#GHOST_TIOSInputAction), what its fast lift would be, and what the current hold is. */
   int pan_action;
   int pan_flick_action;
+  /** -=S=- (editors, 12-09): the current finger drag's answer was given working with fingers. */
+  bool pan_fingers_work;
   int long_press_action;
   /** Where the cursor was last sent (window coordinates), and where a drag that moves it by
    * its own travel has brought it (#GHOST_kIOSInputRelativeMove). */
@@ -590,6 +840,13 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
   bool finger_down_known;
   CGPoint pencil_down_point;
   bool pencil_down_known;
+  /** -=S=-: when the Pencil last hovered over this view (a hand resting meanwhile is no hold). */
+  NSTimeInterval pencil_hover_time;
+  /** -=S=-: when the Pencil last lifted off this view. */
+  NSTimeInterval pencil_lift_time;
+  /** -=S=-: where the running click-drag last was (a cancelled one releases there). */
+  CGPoint pan_last_point;
+  bool pan_last_known;
   /** Time and place of the last finger tap in a navigation region, for double taps. */
   CFTimeInterval last_nav_tap_time;
   CGPoint last_nav_tap_point;
@@ -601,6 +858,16 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
    * the app's other windows' touches (SHARiT's native views) nor a recognizer's leftover state,
    * so no state can outlive its gesture (hand test 3: one-finger orbit stuck off). */
   NSMutableSet<UITouch *> *active_fingers;
+  /** -=S=- (sculpt, 12-09): pan travel not yet sent, one finger's and two fingers' (trackpad
+   * events carry whole pixels; the rest goes with the next move). */
+  CGPoint pan1_remainder;
+  CGPoint pan2_remainder;
+  /** -=S=- (sculpt, 12-09): the two-finger pan's and the pinch's travel before UIKit recognized
+   * them is still to be made up (see #handlePan2f, #handleZoom). */
+  bool pan2_catch_up;
+  bool pinch_catch_up;
+  /** The pinch's spread when UIKit recognized it (window pixels). */
+  CGFloat pinch_first_distance;
   /** Pinch zoom amount not yet sent (#handleZoom sends whole units). */
   CGFloat pinch_remainder;
 
@@ -689,6 +956,8 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
 - (UITextField *)getUITextField;
 - (const GHOST_TabletData)getTabletData;
 - (void)setCurrentPencilTouch:(UITouch *)touch;
+- (BOOL)pencilIsDown;
+- (void)sendPencilSamples:(NSArray<UITouch *> *)samples;
 - (GHOST_TSuccess)popupOnscreenKeyboard:(const GHOST_KeyboardProperties &)keyboard_properties;
 - (GHOST_TSuccess)hideOnscreenKeyboard;
 - (const char *)getLastKeyboardString;
@@ -696,6 +965,16 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
 
 @interface GHOSTUIWindow ()
 - (BOOL)pencilBarrelDoubleTap;
+/** A hardware key pressed or released, as UIKit gives it (`UIPress.key`): to Blender when the keys
+ * are Blender's (#ghost_ios_keys_reach_blender). YES: taken (Blender's, or Esc ending Blender's
+ * own text entry). (editors, 12-08) */
+- (BOOL)ghostKey:(long)usage
+      characters:(NSString *)characters
+        ignoring:(NSString *)ignoring
+           flags:(long)flags
+            down:(BOOL)down;
+/** Blender's view controller holds the keyboard, unless a text entry or the number pad has it. */
+- (void)ghostClaimKeyboard;
 - (BOOL)pencilBarrelSqueezePhase:(int)phase at:(CGPoint)point hasPoint:(BOOL)has_point;
 @end
 
@@ -709,6 +988,16 @@ extern "C" void GHOST_iosForwardPointerFnSet(bool (*fn)(
  * the bench app's quits.)
  */
 static GHOSTUIWindow *g_pencil_window = nil;
+
+/* -=S=- (12-08): an Apple Pencil is in use: one has touched or hovered since the app started
+ * (never reset within a run of the app), or iPadOS's own "Only Draw with Apple Pencil" is on.
+ * From then on a finger held where a click paints is a resting hand, not a press (the input
+ * table's `finger_hold_view3d_paint_pencil`). */
+static bool g_pencil_seen = false;
+extern "C" bool GHOST_iosPencilSeen()
+{
+  return g_pencil_seen || UIPencilInteraction.prefersPencilOnlyDrawing;
+}
 
 /** iPadOS's Pencil setting made up by the test bench: -1 the system's own, 0 as if set to
  * something, 1 as if set to Ignore. */
@@ -777,6 +1066,7 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
   pan_region_flags = 0;
   pan_action = GHOST_kIOSInputNone;
   pan_flick_action = GHOST_kIOSInputNone;
+  pan_fingers_work = false;
   long_press_action = GHOST_kIOSInputNone;
   last_cursor_point = CGPointZero;
   last_cursor_known = false;
@@ -793,6 +1083,12 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
   pan_start_offset = CGPointZero;
   finger_down_known = false;
   pencil_down_known = false;
+  pencil_hover_time = 0.0;
+  pencil_lift_time = 0.0;
+  finger_pan_live = false;
+  finger_pan_dropped = false;
+  pan_last_point = CGPointZero;
+  pan_last_known = false;
   pan_began_this_touch = false;
   long_press_pending = false;
   long_press_moved = false;
@@ -817,6 +1113,16 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
                                            selector:@selector(keyboardWillChange:)
                                                name:UIKeyboardWillHideNotification
                                              object:nil];
+
+  /* (editors, 12-08) A native text field or view done typing: the keyboard back to Blender. */
+  for (NSNotificationName name :
+       {UITextFieldTextDidEndEditingNotification, UITextViewTextDidEndEditingNotification})
+  {
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(ghostTextEditingEnded:)
+                                                 name:name
+                                               object:nil];
+  }
 
   /* Check whether we've linked the GameController framework. */
   if (&GCKeyboardDidConnectNotification != NULL) {
@@ -866,6 +1172,107 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
   [super sendEvent:event];
 }
 
+/* Hardware keyboard (editors, 12-08): the presses no responder before Blender's window took. */
+
+- (BOOL)ghostKey:(long)usage
+      characters:(NSString *)characters
+        ignoring:(NSString *)ignoring
+           flags:(long)flags
+            down:(BOOL)down
+{
+  if (window == nullptr) {
+    return NO; /* Its window has closed (#windowIOSWillClose). */
+  }
+  if (down && !ghost_ios_keys_reach_blender()) {
+    /* Not Blender's keys. Esc that Blender's own text entry's field let through cancels the entry,
+     * as the keyboard bar's Cancel does (Return is the field's own: #handleKeyboardReturn). */
+    if (usage == UIKeyboardHIDUsageKeyboardEscape && ghost_ios_entry_window != nil &&
+        ghost_ios_keyboard_responder() == ghost_ios_text_field)
+    {
+      [ghost_ios_entry_window handleCancelButton];
+      return YES;
+    }
+    return NO;
+  }
+  GHOST_IOSKeyPress press;
+  press.window = window;
+  press.usage = usage;
+  press.characters = characters.UTF8String;
+  press.characters_ignoring = ignoring.UTF8String;
+  press.modifier_flags = flags;
+  press.down = down;
+  /* (A release always goes: the system lets go only of keys Blender was told were pressed, and
+   * says so.) */
+  return system->handleKeyEvent(&press) == GHOST_kSuccess;
+}
+
+- (void)ghostPresses:(NSSet<UIPress *> *)presses down:(BOOL)down rest:(NSMutableSet *)rest
+{
+  for (UIPress *press in presses) {
+    UIKey *key = press.key;
+    if (key == nil || ![self ghostKey:key.keyCode
+                           characters:key.characters
+                             ignoring:key.charactersIgnoringModifiers
+                                flags:key.modifierFlags
+                                 down:down])
+    {
+      [rest addObject:press];
+    }
+  }
+}
+
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event
+{
+  NSMutableSet *rest = [NSMutableSet set];
+  [self ghostPresses:presses down:YES rest:rest];
+  if (rest.count > 0) {
+    [super pressesBegan:rest withEvent:event];
+  }
+}
+
+- (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event
+{
+  NSMutableSet *rest = [NSMutableSet set];
+  [self ghostPresses:presses down:NO rest:rest];
+  if (rest.count > 0) {
+    [super pressesEnded:rest withEvent:event];
+  }
+}
+
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event
+{
+  NSMutableSet *rest = [NSMutableSet set];
+  [self ghostPresses:presses down:NO rest:rest];
+  if (rest.count > 0) {
+    [super pressesCancelled:rest withEvent:event];
+  }
+}
+
+- (void)ghostClaimKeyboard
+{
+  if (window == nullptr || ghost_ios_pad_active()) {
+    return;
+  }
+  UIResponder *first = ghost_ios_keyboard_responder();
+  if ([first conformsToProtocol:@protocol(UIKeyInput)]) {
+    return; /* Typing goes on there (Blender's own entry ends with its own click elsewhere). */
+  }
+  UIViewController *controller = self.rootViewController;
+  if (controller != nil && first != controller && controller.canBecomeFirstResponder) {
+    [controller becomeFirstResponder];
+  }
+}
+
+- (void)ghostTextEditingEnded:(NSNotification *)note
+{
+  /* After the field has let go (the next turn of the loop), if nothing else took the keyboard. */
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (window != nullptr && self.isKeyWindow && ghost_ios_keyboard_responder() == nil) {
+      [self ghostClaimKeyboard];
+    }
+  });
+}
+
 - (void)dealloc
 {
   if (ghost_ios_entry_window == self) {
@@ -900,6 +1307,8 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
   self.userInteractionEnabled = NO;
   UIView *view = window->getView();
   for (UIGestureRecognizer **recognizer : {(UIGestureRecognizer **)&tap_gesture_recognizer,
+                                           (UIGestureRecognizer **)&pencil_tap_gesture_recognizer,
+                                           (UIGestureRecognizer **)&pencil_pan_gesture_recognizer,
                                            (UIGestureRecognizer **)&tap2f_gesture_recognizer,
                                            (UIGestureRecognizer **)&tap3f_gesture_recognizer,
                                            (UIGestureRecognizer **)&tap4f_gesture_recognizer,
@@ -964,8 +1373,16 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
               action:@selector(handleTap:)];
   tap_gesture_recognizer.delegate = self;
   tap_gesture_recognizer.cancelsTouchesInView = false;
-  tap_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypePencil), @(UITouchTypeDirect) ];
+  tap_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
   [window->getView() addGestureRecognizer:tap_gesture_recognizer];
+  /* The Pencil's own (see #pencil_tap_gesture_recognizer). */
+  pencil_tap_gesture_recognizer = [[GHOSTUITapGestureRecognizer alloc]
+      initWithTarget:self
+              action:@selector(handleTap:)];
+  pencil_tap_gesture_recognizer.delegate = self;
+  pencil_tap_gesture_recognizer.cancelsTouchesInView = false;
+  pencil_tap_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypePencil) ];
+  [window->getView() addGestureRecognizer:pencil_tap_gesture_recognizer];
 
   /* Two-finger tap gesture recognizer. */
   tap2f_gesture_recognizer = [[GHOSTUITapGestureRecognizer alloc]
@@ -975,6 +1392,10 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
   tap2f_gesture_recognizer.cancelsTouchesInView = false;
   tap2f_gesture_recognizer.delaysTouchesBegan = YES;
   tap2f_gesture_recognizer.numberOfTouchesRequired = 2;
+  /* -=S=- (12-08): fingers only, as every gesture of several touches: the Pencil with a hand
+   * resting beside it is not two fingers (a two-finger tap is Undo), and the Pencil's touch
+   * isn't held back for it (`delaysTouchesBegan`). */
+  tap2f_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
   [window->getView() addGestureRecognizer:tap2f_gesture_recognizer];
 
   /* Three-finger tap gesture recognizer. */
@@ -985,6 +1406,7 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
   tap3f_gesture_recognizer.cancelsTouchesInView = false;
   tap3f_gesture_recognizer.delaysTouchesBegan = YES;
   tap3f_gesture_recognizer.numberOfTouchesRequired = 3;
+  tap3f_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
   [window->getView() addGestureRecognizer:tap3f_gesture_recognizer];
 
   /* Four-finger tap gesture recognizer. */
@@ -995,6 +1417,7 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
   tap4f_gesture_recognizer.cancelsTouchesInView = false;
   tap4f_gesture_recognizer.delaysTouchesBegan = YES;
   tap4f_gesture_recognizer.numberOfTouchesRequired = 4;
+  tap4f_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
   [window->getView() addGestureRecognizer:tap4f_gesture_recognizer];
 
   /* Pan gesture recognizer - static UI. */
@@ -1007,8 +1430,18 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
   pan_gesture_recognizer.minimumNumberOfTouches = 1;
   pan_gesture_recognizer.maximumNumberOfTouches = 1;
   /* Allow finger and pencil. */
-  pan_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypePencil), @(UITouchTypeDirect) ];
+  pan_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
   [window->getView() addGestureRecognizer:pan_gesture_recognizer];
+  /* The Pencil's own (see #pencil_pan_gesture_recognizer). */
+  pencil_pan_gesture_recognizer = [[GHOSTUIPanGestureRecognizer alloc]
+      initWithTarget:self
+              action:@selector(handlePan:)];
+  pencil_pan_gesture_recognizer.delegate = self;
+  pencil_pan_gesture_recognizer.cancelsTouchesInView = false;
+  pencil_pan_gesture_recognizer.minimumNumberOfTouches = 1;
+  pencil_pan_gesture_recognizer.maximumNumberOfTouches = 1;
+  pencil_pan_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypePencil) ];
+  [window->getView() addGestureRecognizer:pencil_pan_gesture_recognizer];
 
   /* Pan gesture recognizer - two fingers 3D UI. */
   pan2f_gesture_recognizer = [[GHOSTUIPanGestureRecognizer alloc]
@@ -1019,6 +1452,9 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
   /* Two finger gestures only.  */
   pan2f_gesture_recognizer.minimumNumberOfTouches = 2;
   pan2f_gesture_recognizer.maximumNumberOfTouches = 2;
+  /* -=S=-: fingers only. The Pencil and a resting palm are not two fingers (they panned and
+   * zoomed the view into the Pencil's stroke, 12-08). */
+  pan2f_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
   [window->getView() addGestureRecognizer:pan2f_gesture_recognizer];
 
   /* Pinch/Zoom gesture recognizer. */
@@ -1027,6 +1463,7 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
               action:@selector(handleZoom:)];
   zoom_gesture_recognizer.delegate = self;
   zoom_gesture_recognizer.cancelsTouchesInView = false;
+  zoom_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypeDirect) ]; /* (As the pan above.) */
   [window->getView() addGestureRecognizer:zoom_gesture_recognizer];
 
   /* Edge swipe. */
@@ -1035,6 +1472,9 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
               action:@selector(handleEdgeSwipe:)];
   edge_swipe_left.edges = UIRectEdgeLeft;
   edge_swipe_left.delegate = self;
+  /* -=S=- (12-08): a finger's. The Pencil's stroke from the screen's edge draws (its drag runs
+   * beside any finger gesture now, so it would have swiped as well). */
+  edge_swipe_left.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
   [window->getView() addGestureRecognizer:edge_swipe_left];
 
   edge_swipe_right = [[UIScreenEdgePanGestureRecognizer alloc]
@@ -1042,6 +1482,7 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
               action:@selector(handleEdgeSwipe:)];
   edge_swipe_right.edges = UIRectEdgeRight;
   edge_swipe_right.delegate = self;
+  edge_swipe_right.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
   [window->getView() addGestureRecognizer:edge_swipe_right];
 
   /* Apple Pencil hover recognizer. */
@@ -1250,6 +1691,23 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
     shouldRecognizeSimultaneouslyWithGestureRecognizer:
         (UIGestureRecognizer *)otherGestureRecognizer
 {
+  /* -=S=- (12-08): the Pencil's tap and drag go on whatever a hand is doing (UIKit stops a
+   * recognizer when another one of the view begins, unless told they may run together: a
+   * resting hand that slid, or was held, ended the Pencil's stroke). What the hand's gesture
+   * may do meanwhile is each handler's to say. */
+  for (UIGestureRecognizer *pencils :
+       {(UIGestureRecognizer *)pencil_pan_gesture_recognizer,
+        (UIGestureRecognizer *)pencil_tap_gesture_recognizer})
+  {
+    if (gestureRecognizer == pencils || otherGestureRecognizer == pencils) {
+      const UIGestureRecognizer *other = gestureRecognizer == pencils ? otherGestureRecognizer :
+                                                                        gestureRecognizer;
+      /* (The Pencil's own two, and its hover, keep UIKit's rules.) */
+      return (other != pencil_pan_gesture_recognizer && other != pencil_tap_gesture_recognizer) ?
+                 YES :
+                 NO;
+    }
+  }
   if (gestureRecognizer == pan2f_gesture_recognizer &&
       otherGestureRecognizer == zoom_gesture_recognizer)
   {
@@ -1330,6 +1788,8 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
   GHOST_iosPerfWake(); /* The full refresh rate at once. */
   /* Blender's input goes to the window last touched (each may be its own iPad window). */
   system->focusWindow(window);
+  /* And the keyboard (editors, 12-08), as a click gives it on a desktop. */
+  [self ghostClaimKeyboard];
 
   /* This view's fingers (see #active_fingers): touches elsewhere in the app don't count. */
   [self sk_purgeFingers:event];
@@ -1337,6 +1797,8 @@ extern "C" bool GHOST_iosPencilBarrelSqueeze(CGPoint point, bool has_point, int 
   for (UITouch *touch in touches) {
     if (touch.type == UITouchTypeDirect && touch.window == self) {
       [active_fingers addObject:touch];
+      CGPoint landed = [touch locationInView:window->getView()];
+      GHOST_iosNativeUISetFingerPoint(landed); /* (sculpt, 12-10: what opens at the hand.) */
       new_fingers++;
     }
   }
@@ -1372,6 +1834,13 @@ static bool pencil_touch_is_contact(UITouch *touch)
   return touch != nil && touch.type == UITouchTypePencil &&
          (touch.phase == UITouchPhaseBegan || touch.phase == UITouchPhaseMoved ||
           touch.phase == UITouchPhaseStationary);
+}
+
+/* -=S=-: the Apple Pencil is on the glass now (asked of the touch itself: a remembered touch
+ * that is over doesn't count, see #handleHover). */
+- (BOOL)pencilIsDown
+{
+  return pencil_touch_is_contact(current_pencil_touch);
 }
 
 /* The current Apple Pencil touch is retained (this file uses manual reference counting): UIKit
@@ -1416,10 +1885,35 @@ static bool pencil_touch_is_contact(UITouch *touch)
 /* Recognizers get each touch before they begin, while the view's #touchesBegan can be held back
  * (the multi-finger taps delay it). Note the Apple Pencil here so a Pencil drag is never taken
  * for a finger: the Pencil sculpts, paints, selects and moves; only fingers navigate. */
+/* -=S=- (editors, 12-09; decision 44): a finger's left drag begun working with fingers (a stroke,
+ * a box, a handle's drag) ends where it is: the button let go at its last place, the rest of the
+ * drag nothing (two fingers pan or zoom; the stroke does not go on under them). Other finger left
+ * drags (a slider, a node, on Automatic) are as before. False when no such drag runs. */
+- (BOOL)sk_endFingerLeftDrag:(const char *)why
+{
+  if (pan_with_pencil || !pan_fingers_work || !finger_pan_live ||
+      pan_action != GHOST_kIOSInputLeftDrag)
+  {
+    return NO;
+  }
+  [self sk_logMultiTouch:why event:nil];
+  if (pan_last_known) {
+    UserInputEvent up_info(&pan_last_point, nullptr, nullptr, false);
+    up_info.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_UP);
+    [self generateUserInputEvents:up_info];
+  }
+  pan_action = GHOST_kIOSInputNone;
+  pan_last_known = false;
+  finger_pan_live = false;
+  finger_pan_dropped = true;
+  return YES;
+}
+
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
        shouldReceiveTouch:(UITouch *)touch
 {
   if (pencil_touch_is_contact(touch)) {
+    g_pencil_seen = true;
     [self setCurrentPencilTouch:touch];
     [self updateTabletDataFromPencil];
     if (touch.phase == UITouchPhaseBegan) {
@@ -1451,7 +1945,15 @@ static bool pencil_touch_is_contact(UITouch *touch)
     CGPoint point = window->scalePointToWindow(view_point);
     finger_down_known = touch.view != nil;
     finger_down_point = point;
-    if (touch.view != nil &&
+    /* -=S=- (editors, 12-09): a second finger landing ends a finger's left drag first, and its
+     * landing moves no cursor: a stroke takes every cursor move as a place it went (the finger's
+     * stroke drew a straight run to the second finger). */
+    const bool ended_drag = [self sk_endFingerLeftDrag:"second finger landing on a finger's left "
+                                                       "drag"];
+    /* -=S=- (12-08): not while the Pencil is down. Its stroke takes every cursor move as a place
+     * it went (Grease Pencil draws a straight run there): a palm landing at the screen's edge
+     * drew a line from the tip to the edge and back, with the Pencil's own pressure. */
+    if (touch.view != nil && ![self pencilIsDown] && !ended_drag &&
         [self inputAction:GHOST_kIOSGestureTouchDown pointer:GHOST_kIOSPointerFinger at:point] ==
             GHOST_kIOSInputCursorMove)
     {
@@ -1527,9 +2029,15 @@ static bool pencil_touch_is_contact(UITouch *touch)
       break;
     }
   }
+  /* -=S=- (sculpt, 12-10): where a finger is on the view, for what opens at the hand. */
+  for (UITouch *touch in touches) {
+    if (touch.type == UITouchTypeDirect && touch.window == self) {
+      GHOST_iosNativeUISetFingerPoint([touch locationInView:window->getView()]);
+      break;
+    }
+  }
 }
 
-/* Reset tablet data when the Pencil lifts (a finger lifting leaves it alone). */
 /** Fingers lifted or cancelled: once none of this view's is left, the gesture is over. */
 - (void)sk_fingersGone:(NSSet<UITouch *> *)touches
 {
@@ -1549,6 +2057,7 @@ static bool pencil_touch_is_contact(UITouch *touch)
   }
 }
 
+/* Reset tablet data when the Pencil lifts (a finger lifting leaves it alone). */
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
   [super touchesEnded:touches withEvent:event];
@@ -1557,6 +2066,11 @@ static bool pencil_touch_is_contact(UITouch *touch)
   }
   [self sk_fingersGone:touches];
   GHOST_iosLatencyPencilEnd();
+  for (UITouch *touch in touches) {
+    if (touch.type == UITouchTypePencil) {
+      pencil_lift_time = [[NSProcessInfo processInfo] systemUptime]; /* (#handleLongPress.) */
+    }
+  }
   if (current_pencil_touch == nil || [touches containsObject:current_pencil_touch]) {
     [self setCurrentPencilTouch:nil];
     tablet_data = GHOST_TABLET_DATA_NONE;
@@ -1571,6 +2085,11 @@ static bool pencil_touch_is_contact(UITouch *touch)
     return; /* Its window has closed (#windowIOSWillClose). */
   }
   [self sk_fingersGone:touches];
+  for (UITouch *touch in touches) {
+    if (touch.type == UITouchTypePencil) {
+      pencil_lift_time = [[NSProcessInfo processInfo] systemUptime];
+    }
+  }
   if (current_pencil_touch != nil && ![touches containsObject:current_pencil_touch]) {
     return;
   }
@@ -1581,7 +2100,13 @@ static bool pencil_touch_is_contact(UITouch *touch)
 - (void)handleTap:(GHOSTUITapGestureRecognizer *)sender
 {
   CGPoint touch_point = [sender getScaledTouchPoint:window];
-  last_tap_with_pencil = current_pencil_touch ? true : false;
+  /* -=S=- (12-08): by whose recognizer it is. A remembered Pencil touch made a finger's (a palm's)
+   * tap the Pencil's click: a dot where the palm touched. And a finger's tap while the Pencil is
+   * down is nothing at all (a cursor move there is a place in the Pencil's stroke). */
+  last_tap_with_pencil = sender == pencil_tap_gesture_recognizer;
+  if (!last_tap_with_pencil && ([self pencilIsDown] || pan_with_pencil)) {
+    return;
+  }
   UserInputEvent event_info(&touch_point, nullptr, nullptr, last_tap_with_pencil);
 
   /* Send events to indicate a 'click' on event end. */
@@ -1649,6 +2174,21 @@ static bool pencil_touch_is_contact(UITouch *touch)
     long_press_action = [self inputAction:GHOST_kIOSGestureHold
                                   pointer:GHOST_kIOSPointerFinger
                                        at:began_point];
+    /* -=S=- (12-08): a hand resting while the Pencil draws is not a hold, anywhere. And where a
+     * click paints (a finger's tap only moves the cursor there), in Pencil mode, a hand
+     * that rests between strokes opens no context menu either: the Pencil hovered within the
+     * last half second, or (an iPad without hover) lifted within the last second and a half. */
+    const NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
+    if ([self pencilIsDown]) {
+      long_press_action = GHOST_kIOSInputNone;
+    }
+    else if (long_press_action == GHOST_kIOSInputRightClick && g_pencil_mode &&
+             (now - pencil_hover_time < 0.5 || now - pencil_lift_time < 1.5) &&
+             [self inputAction:GHOST_kIOSGestureTap pointer:GHOST_kIOSPointerFinger at:began_point] ==
+                 GHOST_kIOSInputCursorMove)
+    {
+      long_press_action = GHOST_kIOSInputNone;
+    }
   }
   if (long_press_action == GHOST_kIOSInputLeftHoldThenRightClick) {
     CGPoint view_point = [sender locationInView:window->getView()];
@@ -1803,13 +2343,82 @@ static bool pencil_touch_is_contact(UITouch *touch)
       std::make_unique<GHOST_Event>(system->getMilliSeconds(), GHOST_kEventFourFingerTap, window));
 }
 
+/* The Pencil's in-between samples (all but the last, which is where the Pencil is now and goes
+ * with the drag's own move), each with its own pressure and tilt. */
+- (void)sendPencilSamples:(NSArray<UITouch *> *)samples
+{
+  if (GHOST_iosPerfLegacy() || samples.count <= 1) {
+    return;
+  }
+  const GHOST_TabletData frame_tablet = tablet_data;
+  for (NSUInteger k = 0; k + 1 < samples.count; k++) {
+    UITouch *sample = samples[k];
+    CGPoint view_point = [sample locationInView:window->getView()];
+    CGPoint point = window->scalePointToWindow(view_point);
+    if (sample.maximumPossibleForce > 0.0) {
+      tablet_data.Pressure = sample.force / sample.maximumPossibleForce;
+    }
+    const CGFloat azimuth = [sample azimuthAngleInView:window->getView()];
+    const CGFloat altitude = sample.altitudeAngle;
+    tablet_data.Xtilt = sin(azimuth) * cos(altitude);
+    tablet_data.Ytilt = -cos(azimuth) * cos(altitude);
+    UserInputEvent sample_info(&point, nullptr, nullptr, true);
+    sample_info.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
+    [self generateUserInputEvents:sample_info];
+  }
+  tablet_data = frame_tablet;
+  GHOST_iosPerfPencilMoves(int(samples.count) - 1);
+}
+
 - (void)handlePan:(GHOSTUIPanGestureRecognizer *)sender
 {
+  /* -=S=- (12-08): the fingers' drag and the Pencil's are two recognizers with one handler and
+   * one state (a hand never does both to Blender at once). A finger's drag that begins while the
+   * Pencil is down is nothing, to its end; one the Pencil comes down into is ended here first. */
+  const bool sender_is_pencil = sender == pencil_pan_gesture_recognizer;
+  const bool sender_ending = sender.state == UIGestureRecognizerStateEnded ||
+                             sender.state == UIGestureRecognizerStateCancelled ||
+                             sender.state == UIGestureRecognizerStateFailed;
+  if (!sender_is_pencil) {
+    if (sender.state == UIGestureRecognizerStateBegan) {
+      finger_pan_dropped = [self pencilIsDown] || pan_with_pencil;
+      finger_pan_live = !finger_pan_dropped;
+    }
+    if (finger_pan_dropped) {
+      if (sender_ending) {
+        finger_pan_dropped = false;
+        [sender setCachedTranslation:CGPointZero];
+      }
+      return;
+    }
+    if (sender_ending) {
+      finger_pan_live = false;
+    }
+  }
+  else if (sender.state == UIGestureRecognizerStateBegan && finger_pan_live) {
+    /* The Pencil comes down into a finger's drag: that drag ends where it is (a pressed button
+     * is let go; an orbit just stops), and its later events are ignored. */
+    if (pan_action != GHOST_kIOSInputNone && pan_action != GHOST_kIOSInputPanOneFinger &&
+        pan_action != GHOST_kIOSInputCursorMove && pan_action != GHOST_kIOSInputRelativeMove &&
+        pan_action != GHOST_kIOSInputCursorDrag && pan_last_known)
+    {
+      UserInputEvent up_info(&pan_last_point, nullptr, nullptr, false);
+      up_info.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_UP);
+      [self generateUserInputEvents:up_info];
+    }
+    pan_action = GHOST_kIOSInputNone;
+    pan_region_flags = 0;
+    pan_last_known = false;
+    finger_pan_live = false;
+    finger_pan_dropped = true;
+  }
   CGPoint touch_point = [sender getScaledTouchPoint:window];
   CGPoint translation = [sender getScaledTranslation:window];
 
   if (sender.state == UIGestureRecognizerStateBegan) {
-    pan_with_pencil = current_pencil_touch ? true : false;
+    /* -=S=- (12-08): by whose recognizer it is, not a remembered Pencil touch (a finger's orbit
+     * after a Pencil stroke was taken for the Pencil's drag: a line across the canvas). */
+    pan_with_pencil = sender_is_pencil;
     /* Where the finger or the Pencil touched down. UIKit knows a drag only after about
      * 10 points of travel and counts its translation from there, so the place is the one
      * noted when the touch arrived; UIKit's own start stands in when that is unknown or is
@@ -1831,7 +2440,9 @@ static bool pencil_touch_is_contact(UITouch *touch)
     {
       const GHOST_TIOSPointer pointer = pan_with_pencil ? GHOST_kIOSPointerPencil :
                                                           GHOST_kIOSPointerFinger;
+      g_finger_answer_fingers_work = false;
       pan_action = [self inputAction:GHOST_kIOSGestureDrag pointer:pointer at:pan_start_point];
+      pan_fingers_work = !pan_with_pencil && g_finger_answer_fingers_work;
       pan_flick_action = [self inputAction:GHOST_kIOSGestureFlick
                                    pointer:pointer
                                         at:pan_start_point];
@@ -1903,7 +2514,10 @@ static bool pencil_touch_is_contact(UITouch *touch)
   if (pan_action == GHOST_kIOSInputPanOneFinger || pan_action == GHOST_kIOSInputCursorMove) {
     UserInputEvent nav_info(&pan_start_point, nullptr, nullptr, false);
     if (sender.state == UIGestureRecognizerStateBegan) {
-      [sender setCachedTranslation:translation];
+      /* -=S=- (sculpt, 12-09): from zero, so the first move sends the travel since the finger
+       * landed (`translation` counts from there): what is under the finger stays under it. */
+      [sender setCachedTranslation:CGPointZero];
+      pan1_remainder = CGPointZero;
       nav_info.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
     }
     else if (sender.state == UIGestureRecognizerStateChanged) {
@@ -1923,8 +2537,14 @@ static bool pencil_touch_is_contact(UITouch *touch)
       const bool send = !nav_multi_touch && pan_action == GHOST_kIOSInputPanOneFinger &&
                         !CGPointEqualToPoint(relative_translation, CGPointMake(0.0f, 0.0f));
       if (send) {
-        nav_info.translation = relative_translation;
-        nav_info.add_event(UserInputEvent::EventTypes::PAN_GESTURE);
+        pan1_remainder.x += relative_translation.x;
+        pan1_remainder.y += relative_translation.y;
+        nav_info.translation = CGPointMake(round(pan1_remainder.x), round(pan1_remainder.y));
+        pan1_remainder.x -= nav_info.translation.x;
+        pan1_remainder.y -= nav_info.translation.y;
+        if (nav_info.translation.x != 0.0 || nav_info.translation.y != 0.0) {
+          nav_info.add_event(UserInputEvent::EventTypes::PAN_GESTURE);
+        }
       }
       /* Trace (hand test 3): the first moves of each drag, then every 30th. */
       if (++nav_trace_count <= 3 || nav_trace_count % 30 == 0) {
@@ -1956,9 +2576,25 @@ static bool pencil_touch_is_contact(UITouch *touch)
 
   UserInputEvent event_info(&touch_point, nullptr, nullptr, pan_with_pencil);
 
+  /* -=S=- (editors, 12-09; decision 44): a finger's left drag (a stroke, working with fingers)
+   * that a second finger joins ends where it is: the button is let go, and the rest of the drag
+   * is nothing. The two fingers pan or zoom; the stroke does not go on under them. */
+  if (!pan_with_pencil && pan_fingers_work && pan_action == GHOST_kIOSInputLeftDrag &&
+      sender.state == UIGestureRecognizerStateChanged)
+  {
+    [self sk_purgeFingers:nil];
+    if (active_fingers.count >= 2 && [self sk_endFingerLeftDrag:"second finger during a finger's "
+                                                                "left drag"])
+    {
+      return;
+    }
+  }
+
   if (sender.state == UIGestureRecognizerStateBegan ||
       sender.state == UIGestureRecognizerStateChanged)
   {
+    pan_last_point = touch_point;
+    pan_last_known = true;
     /* Register initial click for click and drag support. */
     if (sender.state == UIGestureRecognizerStateBegan) {
       /* Set inital translation */
@@ -1983,6 +2619,10 @@ static bool pencil_touch_is_contact(UITouch *touch)
         press_info.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
         press_info.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_DOWN);
         [self generateUserInputEvents:press_info];
+        /* -=S=- (12-08): the samples from the touch down until UIKit knew the drag, in their
+         * order, now (they were sent with the first move after this one: the stroke went to
+         * where the Pencil is and then back over its first ten points). */
+        [self sendPencilSamples:[sender takePencilSamples]];
         event_info.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
       }
     }
@@ -1996,25 +2636,8 @@ static bool pencil_touch_is_contact(UITouch *touch)
       /* The Pencil's in-between samples first, each with its own pressure and tilt (Blender
        * keeps them as in-between moves: a stroke follows every one). */
       NSArray<UITouch *> *samples = [sender takePencilSamples];
-      if (pan_with_pencil && !GHOST_iosPerfLegacy() && samples.count > 1) {
-        const GHOST_TabletData frame_tablet = tablet_data;
-        for (NSUInteger k = 0; k + 1 < samples.count; k++) {
-          UITouch *sample = samples[k];
-          CGPoint view_point = [sample locationInView:window->getView()];
-          CGPoint point = window->scalePointToWindow(view_point);
-          if (sample.maximumPossibleForce > 0.0) {
-            tablet_data.Pressure = sample.force / sample.maximumPossibleForce;
-          }
-          const CGFloat azimuth = [sample azimuthAngleInView:window->getView()];
-          const CGFloat altitude = sample.altitudeAngle;
-          tablet_data.Xtilt = sin(azimuth) * cos(altitude);
-          tablet_data.Ytilt = -cos(azimuth) * cos(altitude);
-          UserInputEvent sample_info(&point, nullptr, nullptr, true);
-          sample_info.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
-          [self generateUserInputEvents:sample_info];
-        }
-        tablet_data = frame_tablet;
-        GHOST_iosPerfPencilMoves(int(samples.count) - 1);
+      if (pan_with_pencil) {
+        [self sendPencilSamples:samples];
       }
       if (pan_with_pencil) {
         GHOST_iosPerfPencilMoves(1);
@@ -2046,6 +2669,12 @@ static bool pencil_touch_is_contact(UITouch *touch)
     if (sender.state == UIGestureRecognizerStateEnded) {
       event_info.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
     }
+    else if (pan_last_known) {
+      /* -=S=- (12-08): a drag the system took away (cancelled, failed) lets go where it last
+       * was: the recognizer's place by then is not one the Pencil touched. */
+      event_info.location = pan_last_point;
+    }
+    pan_last_known = false;
     event_info.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_UP);
     const bool flick = sender.state == UIGestureRecognizerStateEnded &&
                        pan_flick_action == GHOST_kIOSInputPanMomentum;
@@ -2081,6 +2710,27 @@ static bool pencil_touch_is_contact(UITouch *touch)
   {
     CGPoint translation = [sender getScaledTranslation:window];
 
+    /* -=S=- (sculpt, 12-09): UIKit counts the translation from where it knew the drag, about
+     * 10 points on; the fingers' travel since they landed counts too (what is under them stays
+     * under them), counted from the last finger's landing, as the recognizer saw it
+     * (#sk_landings_began): on the first move that knows both, what was sent so far (the cached
+     * translation) plus this move comes to the travel since then. */
+    if (sender.state == UIGestureRecognizerStateBegan) {
+      pan2_remainder = CGPointZero;
+      pan2_catch_up = true;
+    }
+    if (pan2_catch_up) {
+      CGPoint now[2], down[2];
+      if ([sender twoFingersNow:now down:down window:window]) {
+        pan2_catch_up = false;
+        const CGPoint travel = CGPointMake((now[0].x + now[1].x - down[0].x - down[1].x) * 0.5,
+                                           (now[0].y + now[1].y - down[0].y - down[1].y) * 0.5);
+        const CGPoint sent = [sender getCachedTranslation];
+        [sender setCachedTranslation:CGPointMake(translation.x - travel.x + sent.x,
+                                                 translation.y - travel.y + sent.y)];
+      }
+    }
+
     /* Calculate translation relative to previous cached value. */
     CGPoint relative_translation = [sender getRelativeTranslation:translation];
 
@@ -2096,8 +2746,13 @@ static bool pencil_touch_is_contact(UITouch *touch)
                                               at:[sender getScaledTouchPoint:window]];
     if (pan_action == GHOST_kIOSInputPanTwoFingers || pan_action == GHOST_kIOSInputPanTwoFingersAlt) {
       CGPoint touch_point = [sender getScaledTouchPoint:window];
-      bool pencil_pan = current_pencil_touch ? true : false;
-      UserInputEvent event_info(&touch_point, &relative_translation, nullptr, pencil_pan);
+      bool pencil_pan = false; /* (Fingers only, see #registerGestureRecognizers.) */
+      pan2_remainder.x += relative_translation.x;
+      pan2_remainder.y += relative_translation.y;
+      CGPoint whole = CGPointMake(round(pan2_remainder.x), round(pan2_remainder.y));
+      pan2_remainder.x -= whole.x;
+      pan2_remainder.y -= whole.y;
+      UserInputEvent event_info(&touch_point, &whole, nullptr, pencil_pan);
       event_info.hold_alt = (pan_action == GHOST_kIOSInputPanTwoFingersAlt);
       event_info.add_event(UserInputEvent::EventTypes::PAN_GESTURE_TWO_FINGERS);
       [self generateUserInputEvents:event_info];
@@ -2163,13 +2818,24 @@ static bool pencil_touch_is_contact(UITouch *touch)
   if (current_pencil_touch != nil && !pencil_touch_is_contact(current_pencil_touch)) {
     [self setCurrentPencilTouch:nil];
   }
-  if (pan_with_pencil && pan_gesture_recognizer.state != UIGestureRecognizerStateBegan &&
-      pan_gesture_recognizer.state != UIGestureRecognizerStateChanged)
+  if (pan_with_pencil && pencil_pan_gesture_recognizer.state != UIGestureRecognizerStateBegan &&
+      pencil_pan_gesture_recognizer.state != UIGestureRecognizerStateChanged)
   {
     pan_with_pencil = false;
   }
   if (current_pencil_touch != nil || pan_with_pencil) {
     return;
+  }
+  /* The Pencil's own hover (above the glass: a pointer's has no height). See #handleLongPress. */
+  if (sender.state == UIGestureRecognizerStateBegan ||
+      sender.state == UIGestureRecognizerStateChanged)
+  {
+    if (@available(iOS 16.1, *)) {
+      if (sender.zOffset > 0.0) {
+        g_pencil_seen = true;
+        pencil_hover_time = [[NSProcessInfo processInfo] systemUptime];
+      }
+    }
   }
   /* A quick meter (Size, Strength, Falloff) is up: the brush cursor stays put and the hover
    * changes the meter's value instead. */
@@ -2222,6 +2888,11 @@ static bool pencil_touch_is_contact(UITouch *touch)
     /* Set an initial distance value. */
     CGFloat point_distance = [sender getScaledDistance:window];
     [sender setCachedDistance:point_distance];
+    /* -=S=- (sculpt, 12-09): the spread made before UIKit knew the pinch zooms too: on the
+     * first move that knows both fingers, the change counts from their spread at the last
+     * finger's landing, as the recognizer saw it (#sk_landings_began). */
+    pinch_catch_up = true;
+    pinch_first_distance = point_distance;
     pinch_remainder = 0.0;
   }
   else if (sender.state == UIGestureRecognizerStateChanged) {
@@ -2229,6 +2900,18 @@ static bool pencil_touch_is_contact(UITouch *touch)
     /* The change in the fingers' spread, as a ratio of the previous spread. */
     CGFloat point_distance = [sender getScaledDistance:window];
     const CGFloat previous_distance = [sender getCachedDistance];
+
+    if (pinch_catch_up) {
+      CGPoint now[2], down[2];
+      if ([sender twoFingersNow:now down:down window:window]) {
+        pinch_catch_up = false;
+        /* The spread from where they landed to where UIKit knew the pinch. */
+        const CGFloat landed = hypot(down[1].x - down[0].x, down[1].y - down[0].y);
+        if (landed >= 1.0 && pinch_first_distance >= 1.0) {
+          pinch_remainder += 400.0 * log(pinch_first_distance / landed);
+        }
+      }
+    }
 
     /* Updated cached distance. */
     [sender setCachedDistance:point_distance];
@@ -3199,6 +3882,74 @@ extern "C" bool GHOST_iosDevKey(const char *text, const char *key)
   return false;
 }
 
+/**
+ * Development (the bench's `Documents/sharit_keyboard_request`, editors 12-08): a hardware key
+ * pressed (\a down) or released, as UIKit gives it: \a usage its HID usage, \a characters and
+ * \a ignoring its text with and without the modifiers (UTF-8; the bench gives a US layout's), and
+ * \a flags the #UIKeyModifierFlags held. The bench cannot make UIKit's key events (an iPad app on
+ * the Mac gets them from AppKit), so this does what UIKit does with one: a text field or view
+ * holding the keyboard types the key's text (and takes Backspace and Return); any other key goes
+ * up to the key window's Blender window as an unhandled press does (#GHOSTUIWindow's
+ * `ghostKey:`, the same method UIKit's presses reach). Returns whether Blender took it.
+ */
+extern "C" bool GHOST_iosBenchKey(
+    long usage, const char *characters, const char *ignoring, long flags, bool down)
+{
+  UIResponder *first = ghost_ios_keyboard_responder();
+  if ([first conformsToProtocol:@protocol(UIKeyInput)] &&
+      (flags & (UIKeyModifierCommand | UIKeyModifierControl)) == 0)
+  {
+    UIResponder<UIKeyInput> *input = (UIResponder<UIKeyInput> *)first;
+    NSString *text = characters ? [NSString stringWithUTF8String:characters] : @"";
+    const unichar c = text.length > 0 ? [text characterAtIndex:0] : 0;
+    if (usage == UIKeyboardHIDUsageKeyboardDeleteOrBackspace) {
+      if (down) {
+        [input deleteBackward];
+      }
+      return false;
+    }
+    if (usage == UIKeyboardHIDUsageKeyboardReturnOrEnter) {
+      if (down) {
+        [input insertText:@"\n"];
+      }
+      return false;
+    }
+    if (c >= 32 && c != 127 && !(c >= 0xF700 && c <= 0xF8FF)) {
+      if (down) {
+        [input insertText:text];
+      }
+      return false;
+    }
+  }
+  /* The key window, if it is one of Blender's; else Blender's active window's. */
+  GHOSTUIWindow *target = nil;
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) {
+      continue;
+    }
+    for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+      if (w.isKeyWindow && [w isKindOfClass:GHOSTUIWindow.class]) {
+        target = (GHOSTUIWindow *)w;
+      }
+    }
+  }
+  if (target == nil) {
+    GHOST_System *system = static_cast<GHOST_System *>(GHOST_ISystem::getSystem());
+    GHOST_WindowIOS *active = system ? static_cast<GHOST_WindowIOS *>(
+                                           system->getWindowManager()->getActiveWindow()) :
+                                       nullptr;
+    UIWindow *w = active ? active->getView().window : nil;
+    if ([w isKindOfClass:GHOSTUIWindow.class]) {
+      target = (GHOSTUIWindow *)w;
+    }
+  }
+  return target != nil && [target ghostKey:usage
+                                characters:characters ? @(characters) : @""
+                                  ignoring:ignoring ? @(ignoring) : @""
+                                     flags:flags
+                                      down:down];
+}
+
 @interface GHOST_IOSViewController : UIViewController
 
 - (nonnull instancetype)initWithMetalKitView:(nonnull MTKView *)mtkView;
@@ -3249,6 +4000,21 @@ extern "C" bool GHOST_iosDevKey(const char *text, const char *key)
 
 - (void)handleGesture:(UIGestureRecognizer *)gestureRecognizer
 {
+}
+
+/* (editors, 12-08) Blender's keyboard: holding it, the hardware keys come up through Blender's
+ * window (#GHOSTUIWindow's presses). */
+- (BOOL)canBecomeFirstResponder
+{
+  return YES;
+}
+
+- (void)viewDidAppear:(BOOL)animated
+{
+  [super viewDidAppear:animated];
+  if ([self.view.window respondsToSelector:@selector(ghostClaimKeyboard)]) {
+    [(GHOSTUIWindow *)self.view.window ghostClaimKeyboard];
+  }
 }
 
 - (BOOL)prefersHomeIndicatorAutoHidden
@@ -4145,6 +4911,15 @@ CGSize GHOST_WindowIOS::getNativeWindowSize()
 float GHOST_WindowIOS::getWindowScaleFactor()
 {
   return [[UIScreen mainScreen] scale];
+}
+
+/* -=S=- (editors, 12-09): window pixels per point, as #scalePointToWindow turns a touch's points
+ * into Blender's pixels (#getNativePixelSize is 1 on iOS: only Cocoa sets it). */
+extern "C" float GHOST_iosPixelsPerPoint(void *ghost_window)
+{
+  GHOST_WindowIOS *window = static_cast<GHOST_WindowIOS *>(
+      static_cast<GHOST_IWindow *>(ghost_window));
+  return window ? float([window->getView() contentScaleFactor]) : 1.0f;
 }
 
 /* Indicate that we want this window to be the next active one. */

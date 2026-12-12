@@ -3,6 +3,13 @@
 
 const char *blf_get_icon_svg(int icon)
 {
+#ifdef WITH_APPLE_CROSSPLATFORM
+	/* -=S=- (12-09): Save is the app's own floppy disk, wherever Blender asks for its save icon
+	 * (the top row, the File menu, an image's, a text's, a preset's). */
+	if (icon == blender::ICON_FILE_TICK) {
+		icon = blender::ICON_SHARIT_SAVE;
+	}
+#endif
 	switch (icon) 
 	{
 		@SVG_CONTENTS_C@

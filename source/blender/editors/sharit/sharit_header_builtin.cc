@@ -28,9 +28,17 @@ namespace blender::ed::sharit {
  * Action and its slot (`template_action`, Action and Shape Key modes; the picker's New is
  * Blender's template button's, `sk_newActionAt`), Grease Pencil's layer buttons, the channel
  * filters (`dopesheet_filter`), Filters, snapping, proportional editing; the overlays in every
- * mode. The Filters and Overlays popovers are Blender's. Left out: JACK's audio-sync play
+ * mode. -=S=- (interface, 12-10: decision 40) Those modes' playback footer
+ * (`DOPESHEET_HT_playback_controls`) as the `ds_` playback groups, the Timeline's own, after the
+ * editor's own (they scroll in, as Blender's footer is a row of its own): Touch
+ * closes the footer where this header stands in for Blender's (`sharit_screen_frame.cc`). The
+ * Filters and Overlays popovers are Blender's. Left out: JACK's audio-sync play
  * button (one play button there, no play-reversed), and the keying popover's icon by the key
  * type (the keyframe icon always). */
+/* (editors, 12-09: F5) The Dope Sheet's, Graph Editor's and NLA's channel search: Blender draws it
+ * over the channel list (`time_scrub_ui.cc`: `filter_text` and Invert, while the list shows); in
+ * Touch it is the header's `text` item, 44 pt, and the native channel list leaves its band empty
+ * where this header stands in for Blender's (`frame_area_header_native`). */
 static const char *const k_header_dopesheet = R"JSON(
 {
   "root": "space",
@@ -130,6 +138,8 @@ static const char *const k_header_dopesheet = R"JSON(
     {
       "id": "ds_filters", "side": "trailing", "when": "mode != 'TIMELINE'",
       "rows": [
+        {"kind": "text", "prop": "dopesheet.filter_text", "text": "Search Channels", "when": "show_region_channels"},
+        {"kind": "toggle", "prop": "dopesheet.use_filter_invert", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "show_region_channels"},
         {"kind": "toggle", "prop": "dopesheet.show_only_slot_of_active_object", "when": "mode == 'ACTION'"},
         {"kind": "toggle", "prop": "dopesheet.show_only_selected", "when": "mode in {'DOPESHEET', 'ACTION', 'GPENCIL'}"},
         {"kind": "toggle", "prop": "dopesheet.show_hidden", "when": "mode in {'DOPESHEET', 'ACTION', 'GPENCIL'}"},
@@ -154,6 +164,47 @@ static const char *const k_header_dopesheet = R"JSON(
       "id": "overlays", "side": "trailing",
       "rows": [
         {"kind": "toggle_popover", "prop": "overlays.show_overlays", "icon": "OVERLAY", "popover": "DOPESHEET_PT_overlay"}
+      ]
+    },
+    {
+      "id": "ds_keying", "side": "trailing", "when": "mode != 'TIMELINE'",
+      "rows": [
+        {"kind": "popover", "text": "Playback", "popover": "TIME_PT_playback"},
+        {"kind": "toggle", "prop": "scene.tool_settings.use_keyframe_insert_auto"},
+        {"kind": "popover", "popover": "TIME_PT_keyframing", "icon": "KEYTYPE_KEYFRAME_VEC"}
+      ]
+    },
+    {
+      "id": "ds_transport", "side": "trailing", "when": "mode != 'TIMELINE'",
+      "rows": [
+        {"kind": "operator", "operator": "screen.frame_jump", "props": {"end": false}, "icon": "REW", "text": "Jump to Start"},
+        {"kind": "operator", "operator": "screen.time_jump", "props": {"backward": true}, "icon": "FRAME_PREV", "text": "Jump Back"},
+        {"kind": "operator", "operator": "screen.keyframe_jump", "props": {"next": false}, "icon": "PREV_KEYFRAME", "text": "Previous Keyframe"},
+        {"kind": "operator", "operator": "screen.animation_play", "props": {"reverse": true}, "icon": "PLAY_REVERSE", "text": "Play Reversed", "when": "not window.screen.is_animation_playing"},
+        {"kind": "operator", "operator": "screen.animation_play", "icon": "PLAY", "text": "Play", "when": "not window.screen.is_animation_playing"},
+        {"kind": "operator", "operator": "screen.animation_pause", "icon": "PAUSE", "text": "Pause", "when": "window.screen.is_animation_playing"},
+        {"kind": "operator", "operator": "screen.keyframe_jump", "props": {"next": true}, "icon": "NEXT_KEYFRAME", "text": "Next Keyframe"},
+        {"kind": "operator", "operator": "screen.time_jump", "props": {"backward": false}, "icon": "FRAME_NEXT", "text": "Jump Forward"},
+        {"kind": "operator", "operator": "screen.frame_jump", "props": {"end": true}, "icon": "FF", "text": "Jump to End"},
+        {"kind": "popover", "popover": "TIME_PT_playback_options"}
+      ]
+    },
+    {
+      "id": "ds_playhead_snapping", "side": "trailing", "when": "mode != 'TIMELINE'",
+      "rows": [
+        {"kind": "toggle_popover", "prop": "scene.tool_settings.use_snap_playhead", "popover": "TIME_PT_playhead_snapping"}
+      ]
+    },
+    {
+      "id": "ds_frame", "side": "trailing", "when": "mode != 'TIMELINE'",
+      "rows": [
+        {"kind": "number", "prop": "scene.frame_current", "text": "-", "when": "not scene.show_subframe"},
+        {"kind": "number", "prop": "scene.frame_float", "text": "-", "when": "scene.show_subframe"},
+        {"kind": "toggle", "prop": "scene.use_preview_range"},
+        {"kind": "number", "prop": "scene.frame_start", "text": "Start", "when": "not scene.use_preview_range"},
+        {"kind": "number", "prop": "scene.frame_end", "text": "End", "when": "not scene.use_preview_range"},
+        {"kind": "number", "prop": "scene.frame_preview_start", "text": "Start", "when": "scene.use_preview_range"},
+        {"kind": "number", "prop": "scene.frame_preview_end", "text": "End", "when": "scene.use_preview_range"}
       ]
     }
   ]
@@ -189,6 +240,8 @@ static const char *const k_header_graph = R"JSON(
     {
       "id": "filters", "side": "trailing",
       "rows": [
+        {"kind": "text", "prop": "dopesheet.filter_text", "text": "Search Channels", "when": "show_region_channels"},
+        {"kind": "toggle", "prop": "dopesheet.use_filter_invert", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "show_region_channels"},
         {"kind": "toggle", "prop": "dopesheet.show_only_selected"},
         {"kind": "toggle", "prop": "dopesheet.show_hidden"},
         {"kind": "toggle", "prop": "dopesheet.show_only_errors"},
@@ -233,6 +286,8 @@ static const char *const k_header_nla = R"JSON(
     {
       "id": "filters", "side": "trailing",
       "rows": [
+        {"kind": "text", "prop": "dopesheet.filter_text", "text": "Search Channels", "when": "show_region_channels"},
+        {"kind": "toggle", "prop": "dopesheet.use_filter_invert", "text": "Invert", "icon": "ARROW_LEFTRIGHT", "when": "show_region_channels"},
         {"kind": "toggle", "prop": "dopesheet.show_only_selected"},
         {"kind": "toggle", "prop": "dopesheet.show_hidden"},
         {"kind": "toggle", "prop": "dopesheet.show_missing_nla"},
@@ -281,6 +336,15 @@ static const char *const k_header_text = R"JSON(
       ]
     },
     {
+      "id": "file", "side": "leading", "when": "text",
+      "rows": [
+        {"kind": "label", "text": "File: *{} (unsaved)", "prop": "text.filepath", "when": "text.filepath and text.is_dirty"},
+        {"kind": "label", "text": "File: {}", "prop": "text.filepath", "when": "text.filepath and not text.is_dirty"},
+        {"kind": "label", "text": "Text: External", "when": "not text.filepath and text.library"},
+        {"kind": "label", "text": "Text: Internal", "when": "not text.filepath and not text.library"}
+      ]
+    },
+    {
       "id": "display", "side": "trailing",
       "rows": [
         {"kind": "toggle", "prop": "show_line_numbers"},
@@ -322,6 +386,115 @@ static const char *const k_header_info = R"JSON(
           {"menu": "INFO_MT_view", "text": "View"},
           {"menu": "INFO_MT_info", "text": "Info"}
         ]}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** The File Browser's header (`FILEBROWSER_HT_header`, `space_filebrowser.py`), both its modes:
+ * the File Browser's menus; -=S=- (interface, 12-10: decision 40) its path, search and display
+ * buttons, Blender's `UI` region's Directory Path panel (`FILEBROWSER_PT_directory_path`), which
+ * Touch closes where this header stands in for Blender's (`sharit_screen_frame.cc`); the Asset
+ * Browser's menus, Import Settings (not for the Current
+ * File and Essentials libraries), the display popover, the search, Filters, and the Asset
+ * Details region (Blender's `screen.region_toggle` for `TOOL_PROPS`, shown pressed while that
+ * region shows). */
+static const char *const k_header_file_browser = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "menus", "side": "leading", "when": "browse_mode == 'FILES'",
+      "rows": [
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "FILEBROWSER_MT_view", "text": "View"},
+          {"menu": "FILEBROWSER_MT_select", "text": "Select"}
+        ]}
+      ]
+    },
+    {
+      "id": "path", "side": "leading", "when": "browse_mode == 'FILES' and params",
+      "rows": [
+        {"kind": "operator", "operator": "file.previous", "icon": "BACK", "text": "Back"},
+        {"kind": "operator", "operator": "file.next", "icon": "FORWARD", "text": "Forward"},
+        {"kind": "operator", "operator": "file.parent", "icon": "FILE_PARENT", "text": "Parent Folder"},
+        {"kind": "operator", "operator": "file.refresh", "icon": "FILE_REFRESH", "text": "Refresh"},
+        {"kind": "operator", "operator": "file.directory_new", "props": {"confirm": false}, "icon": "NEWFOLDER", "text": "New Folder"},
+        {"kind": "text", "prop": "params.directory", "text": "Folder", "icon": "FILE_FOLDER"}
+      ]
+    },
+    {
+      "id": "file_view", "side": "trailing", "when": "browse_mode == 'FILES' and params",
+      "rows": [
+        {"kind": "text", "prop": "params.filter_search", "text": "Search"},
+        {"kind": "enum", "prop": "params.display_type", "text": "Display Mode"},
+        {"kind": "popover", "popover": "FILEBROWSER_PT_display", "icon": "IMGDISPLAY", "text": "Display Settings"},
+        {"kind": "toggle_popover", "prop": "params.use_filter", "popover": "FILEBROWSER_PT_filter", "text": "Filter"},
+        {"kind": "toggle", "prop": "show_region_tool_props", "text": "Options", "icon": "PREFERENCES", "when": "active_operator"}
+      ]
+    },
+    {
+      "id": "asset_menus", "side": "leading", "when": "browse_mode == 'ASSETS'",
+      "rows": [
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "ASSETBROWSER_MT_view", "text": "View"},
+          {"menu": "ASSETBROWSER_MT_select", "text": "Select"},
+          {"menu": "ASSETBROWSER_MT_library", "text": "Library"},
+          {"menu": "ASSETBROWSER_MT_catalog", "text": "Catalog"},
+          {"menu": "ASSETBROWSER_MT_asset", "text": "Asset"}
+        ]}
+      ]
+    },
+    {
+      "id": "asset_import", "side": "trailing", "when": "browse_mode == 'ASSETS' and params and params.asset_library_reference not in {'LOCAL', 'ESSENTIALS'}",
+      "rows": [
+        {"kind": "popover", "popover": "ASSETBROWSER_PT_import_settings", "text": "Import Settings"}
+      ]
+    },
+    {
+      "id": "asset_view", "side": "trailing", "when": "browse_mode == 'ASSETS' and params",
+      "rows": [
+        {"kind": "popover", "popover": "ASSETBROWSER_PT_display", "icon": "IMGDISPLAY"},
+        {"kind": "text", "prop": "params.filter_search", "text": "Search"},
+        {"kind": "popover", "popover": "ASSETBROWSER_PT_filter", "icon": "FILTER"},
+        {"kind": "toggle", "prop": "show_region_tool_props", "text": "Asset Details", "icon": "PREFERENCES"}
+      ]
+    }
+  ]
+}
+)JSON";
+
+/** The Spreadsheet's header (`SPREADSHEET_HT_header`, `space_spreadsheet.py`): View; Show Only
+ * Selected (active where Blender's selection filter applies) and the row filters. -=S=-
+ * (interface, 12-10: decision 40) The dataset, as pickers: the evaluation state, the geometry
+ * component and the domain (Blender's dataset tree, its `TOOLS` region, is closed in Touch until
+ * the Editors list's "Blender's Toolbar" opens it; `sharit_screen_frame.cc`). */
+static const char *const k_header_spreadsheet = R"JSON(
+{
+  "root": "space",
+  "sections": [
+    {
+      "id": "menus", "side": "leading",
+      "rows": [
+        {"kind": "menus", "text": "Menus", "icon": "COLLAPSEMENU", "segments": [
+          {"menu": "SPREADSHEET_MT_view", "text": "View"}
+        ]}
+      ]
+    },
+    {
+      "id": "dataset", "side": "leading",
+      "rows": [
+        {"kind": "enum", "prop": "object_eval_state", "text": "Evaluation State", "show_text": true},
+        {"kind": "enum", "prop": "geometry_component_type", "text": "Component", "show_text": true},
+        {"kind": "enum", "prop": "attribute_domain", "text": "Domain", "show_text": true}
+      ]
+    },
+    {
+      "id": "filters", "side": "trailing",
+      "rows": [
+        {"kind": "toggle", "prop": "show_only_selected", "active": "spreadsheet_selection_filter"},
+        {"kind": "toggle", "prop": "use_filter", "icon_when": [["use_filter", "FILTER_FILLED"], ["not use_filter", "FILTER"]]}
       ]
     }
   ]
@@ -843,6 +1016,12 @@ StringRef header_set_builtin(StringRef name)
   }
   if (name == "header_info") {
     return k_header_info;
+  }
+  if (name == "header_file_browser") {
+    return k_header_file_browser;
+  }
+  if (name == "header_spreadsheet") {
+    return k_header_spreadsheet;
   }
   if (name == "popover_anim_snapping") {
     return k_popover_anim_snapping;

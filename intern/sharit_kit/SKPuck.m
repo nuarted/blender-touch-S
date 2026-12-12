@@ -544,15 +544,18 @@ static const CGFloat k_default_diameter = 170.0;
      * the tool in use's (`sharit_touch_layout.mm` #SHToolGlow): the accent filled, a 1 pt
      * accent edge, the accent's glow around it, the label white. */
     const BOOL on = (flag && (active & flag)) || _pressed[q] || ((_padKeys >> key) & 1);
-    _fills[q].fillColor = (on ? SKTheme.accent : UIColor.clearColor).CGColor;
-    _fills[q].strokeColor = SKTheme.accent.CGColor;
+    UITraitCollection *traits = self.traitCollection;
+    _fills[q].fillColor =
+        (on ? [SKTheme.accentFill resolvedColorWithTraitCollection:traits] : UIColor.clearColor)
+            .CGColor;
+    _fills[q].strokeColor = [SKTheme.highlight resolvedColorWithTraitCollection:traits].CGColor;
     _fills[q].lineWidth = on ? 1.0 : 0.0;
-    _fills[q].shadowColor = SKTheme.accent.CGColor;
+    _fills[q].shadowColor = [SKTheme.highlight resolvedColorWithTraitCollection:traits].CGColor;
     _fills[q].shadowOffset = CGSizeZero;
     _fills[q].shadowRadius = 6.0;
     _fills[q].shadowOpacity = on ? 0.8f : 0.0f;
     _labels[q].text = label_for_key(key, q == 1 || q == 3);
-    _labels[q].textColor = on ? UIColor.whiteColor : SKTheme.labelPrimary;
+    _labels[q].textColor = on ? SKTheme.accentContent : SKTheme.labelPrimary;
     _locks[q].hidden = !(flag && (locked & flag));
     _locks[q].tintColor = UIColor.whiteColor;
   }
@@ -768,6 +771,10 @@ static const CGFloat k_default_diameter = 170.0;
     if (t.part == k_part_center) {
       if (!t.moved && hypot(p.x - t.start.x, p.y - t.start.y) > k_drag_slop) {
         t.moved = YES;
+        /* -=S=- (interface, 12-09) From the drag's start: the host's placements stop now, not at
+         * the lift (a placement made during the drag pulled the puck back from under the
+         * finger). */
+        _movedByPerson = YES;
         [self sk_haptic:SKHapticEventPickUp at:[touch locationInView:self]];
       }
       if (t.moved) {

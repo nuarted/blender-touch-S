@@ -6,6 +6,8 @@
  * \ingroup spview3d
  */
 
+#include <algorithm>
+
 #include "BLI_math_matrix.hh"
 #include "BLI_math_rotation.hh"
 #include "BLI_math_vector_c.hh"
@@ -568,6 +570,31 @@ wmOperatorStatus view3d_touch_zoom(bContext *C, const wmEvent *event)
 
   const float log_spread = -float(event->xy[0] - event->prev_xy[0]) / 400.0f;
   if (log_spread == 0.0f) {
+    return OPERATOR_FINISHED;
+  }
+
+  /* -=S=- (12-09, decision 45): in a view whose rotation is the gizmo's alone a pinch through
+   * the camera zooms the camera's frame and the view stays the camera's (see
+   * #view3d_touch_navigate). */
+  if (ED_view3d_rotation_gizmo_only(rv3d) && rv3d->persp == RV3D_CAMOB &&
+      !ED_view3d_camera_lock_check(v3d, rv3d))
+  {
+    /* About the fingers' midpoint (the event's place): the page there stays under the fingers.
+     * Blender's viewplane puts a point of the page at `fac * (p - 2 * win * camd)` pixels from
+     * the view's middle (`BKE_camera_params_compute_viewplane`, `fac` the camera zoom's factor),
+     * so with the factor going from `fac` to `fac_new`, `camd` moves by
+     * `m / (2 * win) * (1 / fac - 1 / fac_new)` for the midpoint `m` (from the view's middle). */
+    const float fac = BKE_screen_view3d_zoom_to_fac(rv3d->camzoom);
+    ED_view3d_camera_view_zoom_scale(rv3d, expf(log_spread));
+    const float fac_new = BKE_screen_view3d_zoom_to_fac(rv3d->camzoom);
+    if (fac > 0.0f && fac_new > 0.0f && region->winx > 0 && region->winy > 0) {
+      const float m[2] = {float(event->xy[0] - region->winrct.xmin) - 0.5f * float(region->winx),
+                          float(event->xy[1] - region->winrct.ymin) - 0.5f * float(region->winy)};
+      const float k = 1.0f / fac - 1.0f / fac_new;
+      rv3d->camdx = std::clamp(rv3d->camdx + m[0] / (2.0f * float(region->winx)) * k, -1.0f, 1.0f);
+      rv3d->camdy = std::clamp(rv3d->camdy + m[1] / (2.0f * float(region->winy)) * k, -1.0f, 1.0f);
+    }
+    ED_region_tag_redraw(region);
     return OPERATOR_FINISHED;
   }
 

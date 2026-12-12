@@ -15,7 +15,7 @@ M = "m = bpy.context.object.modifiers[0]\n"
 
 def _open_tab(b):
     """The Modifiers tab open (its list may rest scrolled: Add Modifier need not be in sight)."""
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
     b.tap(b.wait_for(text="Modifiers", cls="SKTabButton"))
     return b.wait_for(text="Add Modifier", cls="SKButton", shown=False)

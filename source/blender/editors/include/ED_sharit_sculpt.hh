@@ -61,7 +61,9 @@ bool multires_delete_lower(bContext *C, Object *ob);
 /* The active brush. */
 
 enum class BrushValue {
-  /** Blender's `Brush.size`: pixels across the brush (the unified one where Blender uses it). */
+  /** Blender's `Brush.size`: pixels across the brush (the unified one where Blender uses it).
+   * Set on a Grease Pencil draw brush whose size is locked to the scene (#brush_size_is_scene),
+   * the size it draws at (`Brush.unprojected_size`) follows by the same ratio. */
   Size,
   /** Blender's `Brush.strength`. */
   Strength,
@@ -80,6 +82,9 @@ struct BrushValueRange {
 
 /** \return false when there is no brush. */
 bool brush_value_range(bContext *C, BrushValue which, BrushValueRange *r_range);
+/** (-=S=- sculpt, 12-09) The active brush draws at a size kept in the scene, not in pixels: a
+ * Grease Pencil draw brush in Draw Mode with its size locked to the scene. */
+bool brush_size_is_scene(bContext *C);
 /** Sets a value of the active paint mode's brush (the unified one where Blender uses it), within
  * the property's hard range. \return false when there is no brush. */
 bool brush_value_set(bContext *C, BrushValue which, double value);
@@ -90,6 +95,15 @@ bool brush_value_get(bContext *C, BrushValue which, double *r_value);
 
 /** Toggles the active mesh's mirror axis, 'X', 'Y' or 'Z'. */
 void symmetry_toggle(bContext *C, Object *ob, char axis);
+/**
+ * -=S=- (12-09, the user: "if I just tap it, I want it to automatically just go to X symmetry,
+ * because that's what I'm doing 99% of the time with symmetry"): a tap on a Symmetry button, in
+ * either interface style. `on`: the mesh's mirror comes on, in X, or in the axes it had when a
+ * tap last switched it off (kept by mesh for this session, so Y or Z chosen in the button's
+ * options come back); else all three go off and are remembered. A mesh that already is as asked
+ * is left alone.
+ */
+void symmetry_tap(bContext *C, Object *ob, bool on);
 
 /* Tools and brushes. */
 

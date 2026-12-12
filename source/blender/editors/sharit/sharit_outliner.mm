@@ -372,9 +372,9 @@ static NSString *ns(const std::string &s)
 
 + (UIColor *)fillActive:(BOOL)active selected:(BOOL)selected dropTarget:(BOOL)drop
 {
-  return drop     ? [SKTheme.accent colorWithAlphaComponent:0.45] :
-         active   ? [SKTheme.accent colorWithAlphaComponent:0.55] :
-         selected ? [SKTheme.accent colorWithAlphaComponent:0.25] :
+  return drop     ? [SKTheme.highlight colorWithAlphaComponent:0.45] :
+         active   ? [SKTheme.highlight colorWithAlphaComponent:0.55] :
+         selected ? [SKTheme.highlight colorWithAlphaComponent:0.25] :
                     UIColor.clearColor;
 }
 

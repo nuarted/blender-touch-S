@@ -437,6 +437,18 @@ static void rna_userdef_font_update(Main * /*bmain*/, Scene * /*scene*/, Pointer
 }
 
 /* The native iOS interface uses the system font for Blender's text too. */
+/* -=S=- (interface, 12-10) Preferences > Interface > Startup Interface: kept apart from the
+ * preferences (#WM_ios_startup_interface_get), so it is the same in every interface's set. */
+static int rna_userdef_startup_interface_get(PointerRNA * /*ptr*/)
+{
+  return WM_ios_startup_interface_get();
+}
+
+static void rna_userdef_startup_interface_set(PointerRNA * /*ptr*/, int value)
+{
+  WM_ios_startup_interface_set(value);
+}
+
 static void rna_userdef_interface_style_update(Main *bmain, Scene *scene, PointerRNA *ptr)
 {
   rna_userdef_font_update(bmain, scene, ptr);
@@ -5363,6 +5375,24 @@ static void rna_def_userdef_view(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Interface Style", "Which interface the app shows");
   RNA_def_property_update(prop, 0, "rna_userdef_interface_style_update");
 
+  /* -=S=- (interface, 12-10) The interface every launch starts in. */
+  static const EnumPropertyItem startup_interface_items[] = {
+      {USER_INTERFACE_STYLE_TOUCH, "TOUCH", 0, "Touch", "Every launch starts in Touch"},
+      {USER_INTERFACE_STYLE_CLASSIC,
+       "CLASSIC",
+       0,
+       "Desktop",
+       "Every launch starts in Desktop, Blender's own interface"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "startup_interface", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, startup_interface_items);
+  RNA_def_property_enum_funcs(
+      prop, "rna_userdef_startup_interface_get", "rna_userdef_startup_interface_set", nullptr);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(
+      prop, "Startup Interface", "The interface the app starts in at every launch");
+
   /* -=S=- (editors, 12-06): Touch's puck shown or hidden, a choice kept with the preferences. */
   prop = RNA_def_property(srna, "show_touch_puck", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_negative_sdna(
@@ -5371,6 +5401,17 @@ static void rna_def_userdef_view(BlenderRNA *brna)
                            "Puck",
                            "Show the puck in the Touch interface: Shift, Alt, Ctrl and the Quick "
                            "Menu, at the lower left");
+  RNA_def_property_update(prop, 0, "rna_userdef_update");
+
+  /* -=S=- (12-08): Touch's Undo and Redo arrows shown or hidden, kept as the puck's choice. */
+  prop = RNA_def_property(srna, "show_touch_undo_redo", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_negative_sdna(
+      prop, nullptr, "interface_style.flag", USER_INTERFACE_STYLE_HIDE_UNDO_REDO);
+  RNA_def_property_ui_text(prop,
+                           "Undo and Redo",
+                           "Show the Undo and Redo arrows in the Touch interface, at the lower "
+                           "left (a two-finger tap undoes and a three-finger tap redoes either "
+                           "way)");
   RNA_def_property_update(prop, 0, "rna_userdef_update");
 
   /* View. */
@@ -6937,6 +6978,33 @@ static void rna_def_userdef_input(BlenderRNA *brna)
   RNA_def_struct_sdna(srna, "UserDef");
   RNA_def_struct_nested(brna, srna, "Preferences");
   RNA_def_struct_ui_text(srna, "Input", "Settings for input devices");
+
+  /* -=S=- (editors, 12-09; decision 44): what one finger does on content in the Touch interface.
+   * The Apple Pencil works the same in each. Read by the input table's caller
+   * (`wm_window.cc`, `wm_ios_fingers_work`), at the start of each gesture. */
+  static const EnumPropertyItem work_with_items[] = {
+      {USER_WORK_WITH_FINGERS,
+       "FINGERS",
+       0,
+       "Fingers",
+       "One finger sculpts, paints, draws, selects and moves; two fingers pan and zoom, and the "
+       "puck's stick turns the view"},
+      {USER_WORK_WITH_PENCIL,
+       "PENCIL",
+       0,
+       "Apple Pencil",
+       "Apple Pencil sculpts, paints, draws, selects and moves; one finger turns the view"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "work_with", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_sdna(prop, nullptr, "interface_style.work_with");
+  RNA_def_property_enum_items(prop, work_with_items);
+  RNA_def_property_ui_text(prop,
+                           "Work with",
+                           "What one finger does in the Touch interface: Fingers (Touch mode) "
+                           "or Apple Pencil (Pencil mode); Apple Pencil works the same either "
+                           "way");
+  RNA_def_property_update(prop, 0, "rna_userdef_update");
 
   prop = RNA_def_property(srna, "view_zoom_method", PROP_ENUM, PROP_NONE);
   RNA_def_property_enum_sdna(prop, nullptr, "viewzoom");

@@ -238,12 +238,12 @@ for _i in range(_msg(_set, b'count', restype=ctypes.c_ulong)):
 """
 
 
-def test_the_toolbox_is_white_and_glows_while_open(b):
-    """The Tools button shows the toolbox (`SHARIT_TOOLBOX`), always white; while the column is
-    open the tool in use's accent glow shines behind it (the user, 12-06: "leave it white, but
-    let's have the blue glow behind it when we extend out the toolbar palette"), the same blue as
-    the active tool's glow in the same picture; folded, no glow. VoiceOver hears "Tools",
-    collapsed or expanded."""
+def test_the_toolbox_is_lit_while_open_and_white_folded(b):
+    """The Tools button shows the toolbox (`SHARIT_TOOLBOX`). While the column is open it is lit
+    as the tool in use is, the lit menu row's subdued blue glass with the toolbox in the row's
+    yellow (-=S=-, 12-09, the user: "anywhere there's blue and white ... I want it to be that
+    yellow"; before, 12-06: a white toolbox on the accent glow). Folded: white, no glass.
+    VoiceOver hears "Tools", collapsed or expanded."""
     import colorsys
     import test_tool_glow as glow
     b.reset()
@@ -257,23 +257,24 @@ def test_the_toolbox_is_white_and_glows_while_open(b):
             grid, _, _ = glow._pixels(b, view)
             values = list(grid.values())
             n = max(10, len(values) // 25)
-            white = glow._mean(sorted(values, key=lambda c: -sum(c))[:n])
+            brightest = glow._mean(sorted(values, key=lambda c: -sum(c))[:n])
             bluest = glow._mean(sorted(values, key=lambda c: -(c[2] - c[0]))[:n])
-            return white, bluest
-        white, light = colours(_toggle(b))
+            return brightest, bluest
+        glyph, light = colours(_toggle(b))
         _, tool_light = colours(b.one(ident="builtin.select_box"))
-        assert min(white) > 200, "open, the toolbox is not white: %r" % (white,)
-        lh, ls, lv = colorsys.rgb_to_hsv(*(x / 255.0 for x in light))
+        assert glow._is_yellow(glyph), "open, the toolbox is not the lit row's yellow: %r" % (glyph,)
+        assert glow._is_lit_glass(light), "open, no lit glass behind the toolbox: %r" % (light,)
+        lh = colorsys.rgb_to_hsv(*(x / 255.0 for x in light))[0]
         th = colorsys.rgb_to_hsv(*(x / 255.0 for x in tool_light))[0]
-        assert abs(lh - th) < 0.03 and ls > 0.5 and lv > 0.6, (
-            "open, no accent glow behind the toolbox: %r (hue %.3f; the tool's %r, %.3f)" % (
+        assert abs(lh - th) < 0.04, (
+            "open, the toolbox's glass %r (hue %.3f) is not the tool's %r (%.3f)" % (
                 light, lh, tool_light, th))
         b.tap(_toggle(b))
         _settled(b, False)
         time.sleep(0.6)
-        white, light = colours(_toggle(b))
-        assert min(white) > 200, "folded, the toolbox is not white: %r" % (white,)
-        assert light[2] - light[0] < 100, "folded, the toolbox still glows: %r" % (light,)
+        glyph, light = colours(_toggle(b))
+        assert min(glyph) > 200, "folded, the toolbox is not white: %r" % (glyph,)
+        assert light[2] - light[0] < 40, "folded, the toolbox is still lit: %r" % (light,)
     finally:
         _open(b)
 

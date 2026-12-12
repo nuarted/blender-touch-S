@@ -3368,7 +3368,9 @@ void BKE_grease_pencil_batch_cache_dirty_tag(GreasePencil *grease_pencil, int mo
 
 void BKE_grease_pencil_batch_cache_free(GreasePencil *grease_pencil)
 {
-  if (grease_pencil->runtime && grease_pencil->runtime->batch_cache) {
+  if (grease_pencil->runtime &&
+      (grease_pencil->runtime->batch_cache || grease_pencil->runtime->stroke_batch_cache))
+  {
     BKE_grease_pencil_batch_cache_free_cb(grease_pencil);
   }
 }

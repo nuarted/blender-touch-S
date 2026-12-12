@@ -70,7 +70,7 @@ def _finish(b, keys=("5", "Done")):
 
 def _object_tab(b):
     _close_welcome(b)
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
     b.tap(b.wait_for(text="Object", cls="SKTabButton"))
     b.wait_for(text="Transform", cls="SKSectionHeader")
@@ -99,7 +99,7 @@ def test_a_modifier_removed_while_its_pad_is_open_takes_nothing(b):
         b.py("bpy.ops.object.modifier_add(type='BEVEL')\n"
              "bpy.ops.ed.undo_push(message='a bevel')\n")
         _close_welcome(b)
-        if not b.find(cls="SKTabButton"):
+        if not b.dock_tabs():
             b.tap(b.one(text="Properties", cls="SKToggleButton"))
         b.tap(b.wait_for(text="Modifiers", cls="SKTabButton"))
         card = tm.card_of(b, "Bevel")
@@ -206,7 +206,7 @@ def test_a_modifier_renamed_under_its_card_is_still_edited(b):
         b.py("bpy.ops.object.modifier_add(type='BEVEL')\n"
              "bpy.ops.ed.undo_push(message='a bevel')\n")
         _close_welcome(b)
-        if not b.find(cls="SKTabButton"):
+        if not b.dock_tabs():
             b.tap(b.one(text="Properties", cls="SKToggleButton"))
         b.tap(b.wait_for(text="Modifiers", cls="SKTabButton"))
         tm.card_of(b, "Bevel")

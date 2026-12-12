@@ -13,6 +13,7 @@ folds them itself."""
 
 __all__ = (
     "display_name",
+    "preferences_show_native",
     "extensions_json",
     "listing_json",
     "show_one",
@@ -190,6 +191,9 @@ def listing_json():
             "warnings": [str(w) for w in warnings],
             "file": "" if kind == ui.ADDON_TYPE_LEGACY_CORE else (mod.__file__ or ""),
             "has_preferences": has_preferences,
+            # -=S=- (12-08): Blender's own open state of the row (`show_expanded`, set by
+            # `preferences.addon_show`, View Details): the native row opens with it.
+            "expanded": bool(bl_info.get("show_expanded", False)),
         })
     return json.dumps(items)
 
@@ -208,6 +212,20 @@ def display_name(module_name):
                     name = item_local.name
             return name
     return module_name.rpartition(".")[2]
+
+
+def preferences_show_native():
+    """-=S=- (12-08): the native Preferences sheet at Blender's current section
+    (`preferences.active_section`), for the operators that open Blender's Preferences at a section
+    (View Details, a package's details, Online Extensions): shown there, or switched to it when it
+    is up. False when there is no native sheet in this build or that section isn't native: the
+    caller then opens Blender's own window, as before."""
+    try:
+        import _sharit_frame
+    except ImportError:
+        return False
+    show = getattr(_sharit_frame, "preferences_show", None)
+    return bool(show and show())
 
 
 def show_one(module_name):

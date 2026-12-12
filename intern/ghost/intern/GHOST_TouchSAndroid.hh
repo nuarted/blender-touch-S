@@ -32,6 +32,12 @@ class GHOST_TouchSAndroid {
   /** The timed parts (the long press, a flick's momentum), from #processEvents. */
   void poll();
 
+  /** Window pixels per point (one Android dp, over the render scale). */
+  float pixelsPerPoint() const
+  {
+    return ptToPx(1.0f);
+  }
+
  private:
   enum class Mode { None, Finger, Stylus };
 
@@ -85,6 +91,8 @@ class GHOST_TouchSAndroid {
   float pan_cached_x_ = 0.0f, pan_cached_y_ = 0.0f;
   float pan_acc_x_ = 0.0f, pan_acc_y_ = 0.0f;
   ToolDrag tool_drag_;
+  /** -=S=- 1.04: the drag's answer was given working with fingers (a stroke, a box). */
+  bool pan_fingers_work_ = false;
 
   static constexpr int SAMPLES_NUM = 16;
   Sample samples_[SAMPLES_NUM];
@@ -114,6 +122,11 @@ class GHOST_TouchSAndroid {
   /* ---- Stylus. ---- */
   bool stylus_down_ = false;
   bool stylus_dragging_ = false;
+  /** When the stylus last hovered and last lifted (Pencil mode's resting hand). */
+  uint64_t stylus_hover_time_ = 0;
+  uint64_t stylus_lift_time_ = 0;
+  bool stylus_hover_known_ = false;
+  bool stylus_lift_known_ = false;
   ToolDrag stylus_drag_;
 
   /* Helpers. */

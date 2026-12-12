@@ -232,6 +232,10 @@ class USERPREF_PT_interface_style(InterfacePanel, CenterAlignMixIn, Panel):
     def draw_centered(self, context, layout):
         view = context.preferences.view
         layout.row().prop(view, "interface_style", expand=True)
+        # -=S=- (interface, 12-10) The interface every launch starts in.
+        row = layout.row()
+        row.label(text="Startup Interface")
+        row.prop(view, "startup_interface", expand=True)
         if view.interface_style == 'NATIVE_IOS':
             col = layout.column(align=True)
             col.label(text="Native iPadOS controls are shown over the 3D Viewport.", icon='INFO')
@@ -2145,6 +2149,23 @@ class InputPanel:
     bl_context = "input"
 
 
+class USERPREF_PT_input_touch(InputPanel, CenterAlignMixIn, Panel):
+    # -=S=- (interface, 12-09; decision 44) How the iPad's Touch interface works: with fingers or
+    # with the Apple Pencil. The same setting as the top row's mode button; here for VoiceOver,
+    # Switch Control and a keyboard, which can't press with a Pencil.
+    bl_label = "Touch"
+
+    @classmethod
+    def poll(cls, context):
+        # Only builds with the native iOS interface, as Interface Style.
+        import _bpy
+        return hasattr(_bpy, "_gamepad_state") and hasattr(context.preferences.inputs, "work_with")
+
+    def draw_centered(self, context, layout):
+        inputs = context.preferences.inputs
+        layout.row().prop(inputs, "work_with", text="Work With", expand=True)
+
+
 class USERPREF_PT_input_keyboard(InputPanel, CenterAlignMixIn, Panel):
     bl_label = "Keyboard"
 
@@ -3568,6 +3589,7 @@ classes = (
 
     USERPREF_MT_keyconfigs,
 
+    USERPREF_PT_input_touch,
     USERPREF_PT_input_keyboard,
     USERPREF_PT_input_mouse,
     USERPREF_PT_input_tablet,

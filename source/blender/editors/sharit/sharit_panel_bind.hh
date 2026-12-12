@@ -156,6 +156,9 @@ bool binding_rebind(Binding &b, keys::IdCache &ids);
 /** A struct pointer from a data path ("object", "object.lineart"). Null when it doesn't
  * resolve (e.g. no motion path yet). */
 PointerRNA resolve_data(const Roots &roots, StringRef data_path);
+/** -=S=-: a local data-block as `resolve_data`'s "id:<ID code>:<name>" ("" for a linked or an
+ * embedded one: it has no such name). */
+std::string id_data_ref(const ID *id);
 /** A new refresh of a host: the `py:` data answers of the last one are dropped (each expression
  * then runs once in this refresh). */
 void py_data_new_refresh();

@@ -32,11 +32,11 @@ EXPANDED = "result = bpy.data.objects[%r].data.background_images[0].show_expande
 
 
 def _data_tab(b):
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
-    b.wait_for(cls="SKTabButton")
-    tabs = [t for t in b.find(cls="SKTabButton") if t.text in ("Data", "Camera", "Object Data")]
-    assert tabs, "no camera data tab: %r" % [t.text for t in b.find(cls="SKTabButton")]
+    b.wait_until(lambda: b.dock_tabs(), what="the dock's tabs")
+    tabs = [t for t in b.dock_tabs() if t.text in ("Data", "Camera", "Object Data")]
+    assert tabs, "no camera data tab: %r" % [t.text for t in b.dock_tabs()]
     b.tap(tabs[0])
 
 

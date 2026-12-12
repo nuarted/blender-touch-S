@@ -132,6 +132,37 @@ void SKDismissContextMenus(UIView *view)
   [self sk_restWithinContent];
 }
 
+/** -=S=- (12-09, the user: the Color section's wheel and value bar "scrolls the whole bar ...
+ * very erratic"): a drag that began on a control that claims its touches (#SKTouchClaiming) is
+ * the control's from touch-down: the scroll's pan does not begin for it, also when the finger
+ * moves at once (before the scroll view hands the touch to the control at all). A drag that
+ * began anywhere else scrolls as before. */
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture
+{
+  if (gesture == self.panGestureRecognizer) {
+    UIPanGestureRecognizer *pan = self.panGestureRecognizer;
+    const CGPoint now = [pan locationInView:self];
+    const CGPoint moved = [pan translationInView:self];
+    const CGPoint start = CGPointMake(now.x - moved.x, now.y - moved.y);
+    for (UIView *v = [self hitTest:start withEvent:nil]; v && v != self; v = v.superview) {
+      if (![v conformsToProtocol:@protocol(SKTouchClaiming)]) {
+        continue;
+      }
+      id<SKTouchClaiming> claimer = (id<SKTouchClaiming>)v;
+      if (![claimer sk_claimsTouchesFromScrollView]) {
+        break;
+      }
+      if ([claimer respondsToSelector:@selector(sk_claimsTouchAtPoint:)] &&
+          ![claimer sk_claimsTouchAtPoint:[self convertPoint:start toView:v]])
+      {
+        break;
+      }
+      return NO;
+    }
+  }
+  return [super gestureRecognizerShouldBegin:gesture];
+}
+
 - (BOOL)touchesShouldCancelInContentView:(UIView *)view
 {
   for (UIView *v = view; v && v != self; v = v.superview) {
@@ -447,7 +478,7 @@ void SKDismissContextMenus(UIView *view)
     return nil;
   }
   _style = style;
-  _progressColor = SKTheme.accent;
+  _progressColor = SKTheme.highlight; /* (-=S=- 12-09: the lit row's blue, not the yellow.) */
   self.backgroundColor = UIColor.clearColor;
   self.isAccessibilityElement = YES;
   self.accessibilityTraits = UIAccessibilityTraitUpdatesFrequently;
@@ -535,7 +566,7 @@ void SKDismissContextMenus(UIView *view)
 
 - (void)setProgressColor:(UIColor *)progressColor
 {
-  _progressColor = progressColor ? [progressColor copy] : SKTheme.accent;
+  _progressColor = progressColor ? [progressColor copy] : SKTheme.highlight;
   [self setNeedsLayout];
 }
 

@@ -15,6 +15,21 @@
 #  error "sharit_kit must be compiled with -fobjc-arc"
 #endif
 
+/** -=S=- (12-09) A switch that is on: the full blue on the dark interface; over the light
+ * canvas r3's orange fill, unchanged (it follows the canvas's trait). */
+static UIColor *switch_on_fill(void)
+{
+  static UIColor *color = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    color = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+      /* (Over a light canvas the same, the user 12-09: the 2D view as modeling.) */
+      return [SKTheme.highlight resolvedColorWithTraitCollection:traits];
+    }];
+  });
+  return color;
+}
+
 @implementation SKSwitch {
   UILabel *_label_view;
   UIView *_track;
@@ -226,13 +241,15 @@
 
   UIColor *track;
   if (mixed) {
-    track = [(tint ?: SKTheme.accent) colorWithAlphaComponent:0.5];
+    track = [(tint ?: SKTheme.highlight) colorWithAlphaComponent:0.5];
   }
   else if (tint) {
     track = on ? tint : [tint colorWithAlphaComponent:0.45];
   }
   else {
-    track = on ? SKTheme.accent : SKTheme.fieldFillActive;
+    /* -=S=- (12-09): on, the full blue as Apple's switch, on the dark interface (the lit glass's 0.26 is 1.15:1 against
+     * the off track; this is 2.43:1, 3.13:1 with Increase Contrast), with the knob's place. */
+    track = on ? switch_on_fill() : SKTheme.fieldFillActive;
   }
   _track.backgroundColor = track;
   _track.alpha = alpha;

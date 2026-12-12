@@ -113,11 +113,17 @@
 #  include "ED_sharit_sculpt.hh"
 #  include "ED_sharit_sculpt_rail.hh"
 #  include "UI_interface_icons.hh"
+#  include "UI_resources.hh"
+
+#  include "IMB_imbuf.hh"
+#  include "IMB_imbuf_types.hh"
 #  include "ED_undo.hh"
 #  include "ED_view3d.hh"
 #  include "ED_sharit_dev_bench.hh"
 #  include "ED_sharit_frame.hh"
 #  include "ED_image.hh"
+#  include "ED_transform.hh"
+#  include "WM_keymap.hh"
 #  include "ED_util.hh"
 
 #  include "BLO_writefile.hh"
@@ -419,6 +425,11 @@ struct NativeUIState {
   /** Last state sent to the controls. */
   std::string last_state_json;
   double last_state_time = 0.0;
+  /** -=S=- (12-09) The Symmetry button's last tap that was run (the button's own count), and the
+   * turns of the loop since: the controls hear of it ("symmetry_tap") once the loop has gone
+   * round again after the turn that set the mesh, and take the next tap from then. */
+  int symmetry_tap = 0;
+  int symmetry_tap_turns = 0;
   /** After a workspace was picked: put the object in that workspace's mode. */
   std::string workspace_mode_pending;
   /** The pending workspace switch is the launch one: it ends in Object Mode. */
@@ -456,6 +467,51 @@ extern "C" void GPU_ios_memory_pressure();
 extern "C" bool GHOST_iosIsIdle();
 /* The pie system alone, for Touch (`GHOST_NativeUIIOS.mm`). */
 extern "C" void GHOST_iosPieSystemSet(bool on);
+/* A picture of Blender's for the native menus, by name: RGBA, rows from the top
+ * (`GHOST_NativeUIIOS.mm`). */
+extern "C" void GHOST_iosNativeUISetImage(
+    const char *name, const unsigned char *rgba, int width, int height, double scale);
+
+/**
+ * -=S=- (sculpt, 12-09; the master: "one Save picture in the whole app"): the native File menu's
+ * Save shows the floppy disk Touch shows. The system has none, so Blender's own icon code draws
+ * it once from the one SVG (`sharit_save.svg`, through `ICON_FILE_TICK`) and the native bar keeps
+ * the image.
+ */
+/** Blender's SVG icon `icon`, `points` square, to the native side as the template `name`. */
+static void native_image_send(const char *name, const int icon, const double points)
+{
+  const double scale = 3.0;
+  ImBuf *ibuf = ui::svg_icon_bitmap(icon, float(points * scale), false);
+  if (ibuf && ibuf->byte_buffer.data && ibuf->x > 0 && ibuf->y > 0) {
+    const int w = ibuf->x, h = ibuf->y;
+    Array<uchar> rows(size_t(w) * size_t(h) * 4);
+    for (int y = 0; y < h; y++) {
+      /* (An image buffer's rows go from the bottom.) */
+      memcpy(rows.data() + size_t(y) * w * 4,
+             ibuf->byte_buffer.data + size_t(h - 1 - y) * w * 4,
+             size_t(w) * 4);
+    }
+    GHOST_iosNativeUISetImage(name, rows.data(), w, h, scale);
+  }
+  if (ibuf) {
+    IMB_freeImBuf(ibuf);
+  }
+}
+
+static void native_images_send()
+{
+  static bool sent = false;
+  if (sent) {
+    return;
+  }
+  sent = true;
+  /* (The glyph is 10.5 of the icon's 16 units: 28 points of icon, 18 of glyph, a menu's size.) */
+  native_image_send("save", ICON_FILE_TICK, 28.0);
+  /* (-=S=- 12-09: the Mask, for the pie, whose largest discs show their picture at about 40
+   * points: drawn at 64 so it is never enlarged.) */
+  native_image_send("mask", ICON_SHARIT_MASK, 64.0);
+}
 
 static std::string recovery_dir()
 {
@@ -1506,9 +1562,25 @@ static void set_enabled(bContext *C, wmWindow *win, const bool enabled)
 /** \name State (Blender -> Native)
  * \{ */
 
+/** (-=S=- sculpt, 12-09, the user: "also make a pie menu for grease pencil") The name of Grease
+ * Pencil's pie for the object's mode (the native side has the palettes and a file of the
+ * user's changes for each, `GHOST_NativeUIIOS.mm` #pie_gpencil_defaults), or null: no pie. */
+static const char *gpencil_pie_context(const Object *ob)
+{
+  if (ob == nullptr || ob->type != OB_GREASE_PENCIL) {
+    return nullptr;
+  }
+  switch (ob->mode) {
+    case OB_MODE_PAINT_GREASE_PENCIL:
+      return "gpencil_draw";
+    default:
+      return nullptr;
+  }
+}
+
 static Paint *active_paint(wmWindow *win, Object *ob)
 {
-  if (ob == nullptr || !(ob->mode & OB_MODE_ALL_PAINT)) {
+  if (ob == nullptr || !((ob->mode & OB_MODE_ALL_PAINT) || gpencil_pie_context(ob))) {
     return nullptr;
   }
   Main *bmain = G_MAIN;
@@ -1596,6 +1668,10 @@ static std::string build_state(bContext *C, wmWindow *win, const ViewTarget &tar
   const char *filepath = BKE_main_blendfile_path(bmain);
   state.append_str("file", filepath[0] ? BLI_path_basename(filepath) : "Untitled");
   state.append_str("filepath", filepath);
+  /* -=S=- (sculpt, 12-10): what one finger does (decision 44), for what opens at the hand: in
+   * Fingers the pie and the quick meters open where the finger last was. */
+  state.append_str("work_with",
+                   U.interface_style.work_with == USER_WORK_WITH_PENCIL ? "PENCIL" : "FINGERS");
   WorkSpace *workspace = WM_window_get_active_workspace(win);
   state.append_str("workspace", workspace ? workspace->id.name + 2 : "");
   std::shared_ptr<serialize::ArrayValue> workspaces = state.append_array("workspaces");
@@ -1643,9 +1719,29 @@ static std::string build_state(bContext *C, wmWindow *win, const ViewTarget &tar
      * half of Blender's soft range; that stays, a full sweep would be twice as fast. */
     using ed::sharit_sculpt::BrushValue;
     ed::sharit_sculpt::BrushValueRange size, strength, falloff;
-    if (ed::sharit_sculpt::brush_value_range(C, BrushValue::Size, &size) &&
-        ed::sharit_sculpt::brush_value_range(C, BrushValue::Strength, &strength) &&
-        ed::sharit_sculpt::brush_value_range(C, BrushValue::Falloff, &falloff))
+    if (gpencil_pie_context(ob)) {
+      /* (-=S=- sculpt, 12-09) Grease Pencil: Size and Strength, the two Blender itself shows
+       * first for these brushes (`brush_basic_grease_pencil_paint_settings`) and the two its
+       * radial control changes there (F and Shift F, `_template_paint_radial_control`); no
+       * third (the master's ruling: L2 alone does nothing). Size is the brush's size in pixels,
+       * as the radial control's; a brush that draws at a size kept in the scene has that size
+       * follow by the same ratio (#ed::sharit_sculpt::brush_value_set). */
+      if (ed::sharit_sculpt::brush_value_range(C, BrushValue::Size, &size) &&
+          ed::sharit_sculpt::brush_value_range(C, BrushValue::Strength, &strength))
+      {
+        /* (A brush may hold more than the meter's 500: Blender's Airbrush is 670 across. The
+         * meter then sweeps to what the brush holds, so its first move does not throw the size
+         * back to 500.) */
+        const double size_now = BKE_brush_size_get(paint, brush);
+        add_slider(*sliders, "size", "Size", "px", size_now, size.soft_min,
+                   std::max(std::min(size.soft_max, 500.0), size_now));
+        add_slider(*sliders, "strength", "Strength", "%", BKE_brush_alpha_get(paint, brush),
+                   strength.soft_min, strength.soft_max);
+      }
+    }
+    else if (ed::sharit_sculpt::brush_value_range(C, BrushValue::Size, &size) &&
+             ed::sharit_sculpt::brush_value_range(C, BrushValue::Strength, &strength) &&
+             ed::sharit_sculpt::brush_value_range(C, BrushValue::Falloff, &falloff))
     {
       add_slider(*sliders, "size", "Size", "px", BKE_brush_size_get(paint, brush), size.soft_min,
                  std::min(size.soft_max, 500.0));
@@ -1714,12 +1810,14 @@ static std::string build_state(bContext *C, wmWindow *win, const ViewTarget &tar
   state.append_bool("knife", edit_mesh && knife_running(win));
   /* Decision 41: a squeeze or L3 commits the tool (else the pie, as before). */
   state.append_bool("commit", commit_wanted(C, win, target));
+  const char *gpencil_pie = gpencil_pie_context(ob);
   state.append_str("pie_context",
                    mode == OB_MODE_SCULPT ? "sculpt" :
                    edit_mesh             ? "edit_mesh" :
+                   gpencil_pie           ? gpencil_pie :
                                            "");
   state.append_str("mode_name", enum_identifier(rna_enum_object_mode_items, mode));
-  if (mode == OB_MODE_SCULPT) {
+  if (mode == OB_MODE_SCULPT || gpencil_pie) {
     add_current_entry(C, state, paint);
   }
   else if (edit_mesh) {
@@ -1745,6 +1843,9 @@ static std::string build_state(bContext *C, wmWindow *win, const ViewTarget &tar
         }
       }
       state.append_str("symmetry", axes);
+    }
+    if (g_ui.symmetry_tap != 0 && g_ui.symmetry_tap_turns >= 2) {
+      state.append_int("symmetry_tap", g_ui.symmetry_tap);
     }
   }
 
@@ -1863,6 +1964,15 @@ static bool commit_wanted(bContext *C, wmWindow *win, const ViewTarget &target)
 {
   Object *ob = active_object(win);
   if (ob && !ELEM(ob->mode, OB_MODE_OBJECT, OB_MODE_EDIT)) {
+    /* (-=S=- sculpt, 12-09) Grease Pencil's Draw Mode: a shape of the pie's Shapes palette
+     * (Line, Box, Circle...) stays open to changes after the Pencil lifts, until it is
+     * confirmed (`grease_pencil_primitive.cc`: Enter, "Primitive Tool Modal Map"). There is no
+     * Enter on the glass, so the squeeze and L3 confirm it, as they do a modeling tool's
+     * operation; the tool stays (there is no selection tool to go back to here). */
+    if (gpencil_pie_context(ob)) {
+      const wmOperator *op = tool_operation(win);
+      return op && StringRef(op->type->idname).startswith("GREASE_PENCIL_OT_primitive_");
+    }
     return false; /* Sculpt Mode keeps its squeeze and L3 (and the paint modes theirs). */
   }
   if (tool_operation(win)) {
@@ -2124,6 +2234,12 @@ static bool run_command(bContext *C,
     if (axis.size() == 1) {
       ed::sharit_sculpt::symmetry_toggle(C, ob, axis[0]);
     }
+  }
+  else if (cmd == "symmetry_tap") {
+    /* -=S=- (12-09): a tap on the Symmetry button switches the mesh's mirror. */
+    ed::sharit_sculpt::symmetry_tap(C, ob, json_number(command, "on", 0.0) != 0.0);
+    g_ui.symmetry_tap = int(json_number(command, "tap", 0.0));
+    g_ui.symmetry_tap_turns = 0;
   }
   else if (cmd == "orientation") {
     PointerRNA slot;
@@ -2488,6 +2604,35 @@ static void gamepad_orbit(wmWindow *win, PointerRNA &rv3d_ptr, const float2 stic
   RNA_float_set_array(&rv3d_ptr, "view_location", new_location);
 }
 
+/**
+ * -=S=- (12-09, decision 45): where the view's rotation is the navigation gizmo's alone
+ * (#ED_view3d_rotation_gizmo_only) the stick does not orbit, it pans, so it does not go dead: the
+ * view moves the way the stick is pushed (what is drawn goes the other way), the view's shorter
+ * side in a second at full tilt. Through the camera the camera's frame moves and the view stays
+ * the camera's, as a finger's pan there (#view3d_touch_navigate).
+ */
+static void gamepad_pan(ARegion *region,
+                        const View3D *v3d,
+                        RegionView3D *rv3d,
+                        const float2 stick,
+                        const float dt)
+{
+  const float speed = 1.0f * float(std::min(region->winx, region->winy)) * dt;
+  const float move[2] = {stick.x * speed, stick.y * speed};
+  if (rv3d->persp == RV3D_CAMOB) {
+    if (!ED_view3d_camera_lock_check(v3d, rv3d)) {
+      ED_view3d_camera_view_pan(region, move);
+    }
+    return;
+  }
+  const float delta[2] = {-move[0], -move[1]};
+  float view_location[3], dvec[3];
+  negate_v3_v3(view_location, rv3d->ofs);
+  const float zfac = ED_view3d_calc_zfac(rv3d, view_location);
+  ED_view3d_win_to_delta(region, delta, zfac, dvec, true);
+  add_v3_v3(rv3d->ofs, dvec);
+}
+
 static void gamepad_tick(bContext *C, wmWindowManager *wm)
 {
   wmGamepadState pad;
@@ -2642,8 +2787,18 @@ static void gamepad_tick(bContext *C, wmWindowManager *wm)
   /* Orbit with the left stick. */
   const float2 stick = stick_response(pad.left_x, pad.left_y, settings.deadzone);
   if (stick.x != 0.0f || stick.y != 0.0f) {
-    leave_camera_and_side_views(C, rv3d_ptr);
-    gamepad_orbit(target.win, rv3d_ptr, stick, dt);
+    if (ED_view3d_rotation_gizmo_only(rv3d)) {
+      /* -=S=- (12-09, decision 45): rotation by the gizmo only: the stick pans. */
+      gamepad_pan(target.view.region,
+                  target.view.area->spacedata.first_as<View3D>(),
+                  rv3d,
+                  stick,
+                  dt);
+    }
+    else {
+      leave_camera_and_side_views(C, rv3d_ptr);
+      gamepad_orbit(target.win, rv3d_ptr, stick, dt);
+    }
     ED_region_tag_redraw(target.view.region);
   }
   else {
@@ -2748,6 +2903,47 @@ static std::string interface_choice_path()
   return dir ? *dir + "/interface_choice.txt" : std::string();
 }
 
+/** -=S=- (interface, 12-10) #WM_ios_startup_interface_get: `startup_interface.txt` in the config
+ * directory (Library/Application Support on iOS: kept by app and TestFlight updates), the style's
+ * number. None, or anything but Desktop: Touch. */
+static std::string startup_interface_path()
+{
+  const std::optional<std::string> dir = BKE_appdir_folder_id_create(BLENDER_USER_CONFIG,
+                                                                     nullptr);
+  return dir ? *dir + "/startup_interface.txt" : std::string();
+}
+
+int WM_ios_startup_interface_get()
+{
+  const std::string path = startup_interface_path();
+  if (path.empty()) {
+    return USER_INTERFACE_STYLE_TOUCH;
+  }
+  std::ifstream in(path);
+  int style = 0;
+  /* (A failed read leaves 0, Desktop's number: only a number read whole picks Desktop.) */
+  if (!(in >> style)) {
+    return USER_INTERFACE_STYLE_TOUCH;
+  }
+  return style == USER_INTERFACE_STYLE_CLASSIC ? USER_INTERFACE_STYLE_CLASSIC :
+                                                 USER_INTERFACE_STYLE_TOUCH;
+}
+
+void WM_ios_startup_interface_set(const int style)
+{
+  const std::string path = startup_interface_path();
+  if (path.empty()) {
+    return;
+  }
+  std::ofstream out(path, std::ios::trunc);
+  /* (As a number: the style's enum is a char, which a stream writes as a byte.) */
+  out << int(style == USER_INTERFACE_STYLE_CLASSIC ? USER_INTERFACE_STYLE_CLASSIC :
+                                                     USER_INTERFACE_STYLE_TOUCH)
+      << "\n";
+  lifecycle_log(std::string("startup interface: ") +
+                (style == USER_INTERFACE_STYLE_CLASSIC ? "Desktop" : "Touch"));
+}
+
 static void interface_choice_write(const int style)
 {
   const std::string path = interface_choice_path();
@@ -2798,6 +2994,13 @@ static wmOperatorStatus ios_switch_interface_exec(bContext *C, wmOperator *op)
   /* Reopen the file: the interface is built again from it, fresh. */
   if (has_path) {
     call_operator(C, "WM_OT_revert_mainfile", wm::OpCallContext::ExecDefault);
+  }
+  else if (wm->file_saved) {
+    /* -=S=- (interface, 12-10) The startup file as it came up, never saved and unchanged: read
+     * again too, so the new interface is built fresh from it as from a saved file. (A tester:
+     * launch, switch to Desktop: a crash; open a saved file first, then switch: fine. The saved
+     * file was the one reopened.) A changed unsaved file keeps its changes, as before. */
+    call_operator(C, "WM_OT_read_homefile", wm::OpCallContext::ExecDefault);
   }
   if (!script_driven()) {
     interface_choice_write(to);
@@ -3008,14 +3211,18 @@ static void preferences_follow_style(bContext *C)
      * can"). The interface left last keeps its own preferences beside Touch's (the switch, as a
      * person's switch does), so switching to it in the session finds them; a file holds no
      * style, so opening or saving one never changes it. */
-    if (*g_ui.prefs_style != USER_INTERFACE_STYLE_TOUCH) {
+    /* -=S=- (interface, 12-10) Or Desktop, every launch, once a person picks it as the Startup
+     * Interface (a tester: "I'd love for Blender to launch in desktop mode by default"); Touch
+     * until then. */
+    const int start = WM_ios_startup_interface_get();
+    if (*g_ui.prefs_style != start) {
       const int left = *g_ui.prefs_style;
-      preferences_swap(C, left, USER_INTERFACE_STYLE_TOUCH);
+      preferences_swap(C, left, start);
       g_ui.prefs_style = int(U.interface_style.style);
-      lifecycle_log(std::string("launch: Touch, the start interface (") + interface_name(left) +
-                    " was used last)");
+      lifecycle_log(std::string("launch: ") + interface_name(start) +
+                    ", the start interface (" + interface_name(left) + " was used last)");
     }
-    interface_choice_write(USER_INTERFACE_STYLE_TOUCH);
+    interface_choice_write(start);
     return;
   }
   if (*g_ui.prefs_style == style) {
@@ -3440,6 +3647,9 @@ static void native_ui_tick(bContext *C, wmWindowManager *wm)
                                 event && (event->modifier & KM_CTRL));
   }
 
+  if (g_ui.symmetry_tap != 0 && g_ui.symmetry_tap_turns < 2) {
+    g_ui.symmetry_tap_turns++;
+  }
   /* What the controls show, when it changed: at most 30 times a second, and 4 while nothing
    * happens (no input, nothing drawn for a second; a touch brings the full rate back). */
   const double now = BLI_time_now_seconds();
@@ -3448,6 +3658,7 @@ static void native_ui_tick(bContext *C, wmWindowManager *wm)
     return;
   }
   g_ui.last_state_time = now;
+  native_images_send();
   const std::string state = build_state(C, win, target);
   if (state != g_ui.last_state_json) {
     g_ui.last_state_json = state;
@@ -3700,6 +3911,184 @@ static void temp_cleanup_once()
   }).detach();
 }
 
+/* -------------------------------------------------------------------- */
+/** \name The axis puck (Touch's on-screen stick while a transform runs)
+ *
+ * -=S=- (editors, 12-10, the user): while a Move / Rotate / Scale / Transform runs, the stick
+ * over the puck turns into a second puck: up Z, right Y, down X, left Snap (held). Its keys do
+ * what Blender's own keys do there: the key the Transform Modal Map binds to AXIS_X / AXIS_Y /
+ * AXIS_Z, and to SNAP_INV_ON / SNAP_INV_OFF (Ctrl's press and release, `blender_default.py`), is
+ * put in the window's queue, so `transformEvent` runs as for the key: the same axis again goes
+ * to the next orientation, then off (`transform_event_modal_constraint`). (A queued event may
+ * not be #EVT_MODAL_MAP itself: #wm_event_modalkeymap_begin makes that from the key.)
+ * \{ */
+
+/** The transform running in `win` that takes axis locks (its state), or null. */
+static wmOperator *axis_transform(wmWindow *win, ed::transform::IOSTransformState *r_state)
+{
+  if (win == nullptr || win->runtime == nullptr) {
+    return nullptr;
+  }
+  for (wmEventHandler &handler : win->runtime->modalhandlers) {
+    if (handler.type != WM_HANDLER_TYPE_OP) {
+      continue;
+    }
+    wmOperator *op = reinterpret_cast<wmEventHandler_Op &>(handler).op;
+    if (op && ed::transform::ios_transform_state(op, r_state)) {
+      return op;
+    }
+  }
+  return nullptr;
+}
+
+/** (12-10, the user on the iPad: "lock the frame fill at 58%") How much of the view's shorter side
+ * Frame gives the selection's box on screen. */
+static constexpr float k_frame_fill = 0.58f;
+
+/* (12-10, the user) The axis puck's Frame key: the fill asked for (-1 none), and a frame under
+ * way (its smooth view still moving the transform's view). */
+static float g_frame_request = -1.0f;
+static bool g_framing = false;
+
+bool WM_ios_transform_frame()
+{
+  if (G_MAIN == nullptr) {
+    return false;
+  }
+  ed::transform::IOSTransformState state;
+  if (axis_transform(main_window(G_MAIN->wm.first()), &state) == nullptr) {
+    return false;
+  }
+  g_frame_request = k_frame_fill;
+  return true;
+}
+
+/**
+ * The Frame key, on the main loop: the selection framed with room round it in the transform's
+ * own view (#ED_view3d_ios_frame_selected_padded, a smooth view). The transform is held while the
+ * view moves (#ios_transform_frame_hold: nothing moves, whatever the finger does); the view there,
+ * it is re-based on the finger where it is (#ios_transform_frame_release): what it moves stays as
+ * it was until the finger moves, then goes on from there.
+ */
+static void axis_puck_frame_tick(bContext *C, wmWindow *win, wmOperator *op)
+{
+  const float fill = g_frame_request;
+  g_frame_request = -1.0f;
+  ScrArea *area = nullptr;
+  ARegion *region = op ? ed::transform::ios_transform_region(op, &area) : nullptr;
+  if (area == nullptr || region == nullptr || region->regiondata == nullptr) {
+    g_framing = false;
+    return;
+  }
+  if (fill >= 0.0f && !g_framing) {
+    ContextOverride override(C, win, area, region);
+    ed::transform::ios_transform_frame_hold(op);
+    g_framing = ED_view3d_ios_frame_selected_padded(C, area, region, fill);
+    if (!g_framing) {
+      /* (Nothing to frame: let go at once, the transform as it was.) */
+      const int mval[2] = {win->runtime->eventstate->xy[0] - region->winrct.xmin,
+                           win->runtime->eventstate->xy[1] - region->winrct.ymin};
+      ed::transform::ios_transform_frame_release(op, mval);
+      return;
+    }
+  }
+  if (!g_framing) {
+    return;
+  }
+  const RegionView3D *rv3d = static_cast<const RegionView3D *>(region->regiondata);
+  if (rv3d->sms != nullptr) {
+    return; /* (Still framing: the transform held.) */
+  }
+  g_framing = false;
+  const int mval[2] = {win->runtime->eventstate->xy[0] - region->winrct.xmin,
+                       win->runtime->eventstate->xy[1] - region->winrct.ymin};
+  ed::transform::ios_transform_frame_release(op, mval);
+}
+
+/** Each turn: the running transform to Touch's on-screen stick (nothing running: the stick). */
+static void axis_puck_tick(bContext *C, wmWindowManager *wm)
+{
+  ed::transform::IOSTransformState state;
+  wmWindow *win = main_window(wm);
+  wmOperator *op = axis_transform(win, &state);
+  const bool running = op != nullptr;
+  if (g_frame_request >= 0.0f || g_framing) {
+    axis_puck_frame_tick(C, win, op);
+    if (op) {
+      /* (The frame may have changed what the transform shows: read it again.) */
+      ed::transform::ios_transform_state(op, &state);
+    }
+  }
+  float colors[3][3];
+  const int ids[3] = {TH_AXIS_X, TH_AXIS_Y, TH_AXIS_Z};
+  for (int i = 0; i < 3; i++) {
+    ui::theme::get_color_3fv(ids[i], colors[i]);
+  }
+  ed::sharit::touch_transform_mirror(running,
+                                     state.axis,
+                                     state.axes,
+                                     state.orientation,
+                                     state.snap_invert,
+                                     state.snap_active,
+                                     state.is_2d,
+                                     colors);
+}
+
+bool WM_ios_transform_key(const int what)
+{
+  static const char *const names[5] = {
+      "AXIS_X", "AXIS_Y", "AXIS_Z", "SNAP_INV_ON", "SNAP_INV_OFF"};
+  if (what < 0 || what > 4 || G_MAIN == nullptr) {
+    return false;
+  }
+  wmWindowManager *wm = G_MAIN->wm.first();
+  wmWindow *win = main_window(wm);
+  ed::transform::IOSTransformState state;
+  wmOperator *op = axis_transform(win, &state);
+  if (op == nullptr) {
+    return false;
+  }
+  wmOperator *top = (op->type->flag & OPTYPE_MACRO) && op->opm ? op->opm : op;
+  wmKeyMap *keymap = top->type->modalkeymap ? WM_keymap_active(wm, top->type->modalkeymap) :
+                                              nullptr;
+  int value = 0;
+  if (keymap == nullptr || keymap->modal_items == nullptr ||
+      !RNA_enum_value_from_id(
+          static_cast<const EnumPropertyItem *>(keymap->modal_items), names[what], &value))
+  {
+    return false;
+  }
+  for (wmKeyMapItem &kmi : keymap->items) {
+    if ((kmi.flag & KMI_INACTIVE) || kmi.propvalue != value || !ISKEYBOARD(kmi.type) ||
+        !ELEM(kmi.val, KM_PRESS, KM_RELEASE))
+    {
+      continue;
+    }
+    wmEvent event = *win->runtime->eventstate;
+    event.type = wmEventType(kmi.type);
+    event.val = kmi.val;
+    event.flag = eWM_EventFlag(0);
+    /* What the item asks held (nothing for "any"): a puck's Shift held must not make X a
+     * plane lock. */
+    int modifier = 0;
+    modifier |= kmi.shift == KM_MOD_HELD ? KM_SHIFT : 0;
+    modifier |= kmi.ctrl == KM_MOD_HELD ? KM_CTRL : 0;
+    modifier |= kmi.alt == KM_MOD_HELD ? KM_ALT : 0;
+    modifier |= kmi.oskey == KM_MOD_HELD ? KM_OSKEY : 0;
+    modifier |= kmi.hyper == KM_MOD_HELD ? KM_HYPER : 0;
+    event.modifier = wmEventModifierFlag(modifier);
+    WM_event_add(win, &event);
+    if (kmi.val == KM_PRESS && what < 3) {
+      event.val = KM_RELEASE; /* (A key's press comes with its release.) */
+      WM_event_add(win, &event);
+    }
+    return true;
+  }
+  return false;
+}
+
+/** \} */
+
 void WM_ios_native_ui_main_loop_tick(bContext *C)
 {
   wmWindowManager *wm = CTX_wm_manager(C);
@@ -3715,6 +4104,7 @@ void WM_ios_native_ui_main_loop_tick(bContext *C)
     return;
   }
   gamepad_tick(C, wm);
+  axis_puck_tick(C, wm);
   /* Development: the test bench's touches and view list; while it is in use, scripts are looked
    * for ten times a second, not every two. */
   g_script_look_interval = ed::sharit::dev_bench_tick() ? 0.1 : 2.0;

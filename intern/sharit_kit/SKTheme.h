@@ -54,6 +54,14 @@ typedef NS_OPTIONS(NSUInteger, SKPropertyState) {
 @interface SKDensityTrait : NSObject <UINSIntegerTraitDefinition>
 @end
 
+/** -=S=- (12-08): the main canvas behind the controls is light (Grease Pencil's white canvas in
+ * the 2D Animation template, a light theme background): NSInteger trait, 0 or 1, set on every
+ * window by #SKTheme.setLightCanvas:. It affects colours: the kit's dynamic colours (#accent)
+ * resolve again when it changes, and the views registered by sk_registerForKitTraitChanges: run
+ * their update. */
+@interface SKLightCanvasTrait : NSObject <UINSIntegerTraitDefinition>
+@end
+
 @interface SKTheme : NSObject
 
 /* -------------------------------------------------------------------- */
@@ -69,8 +77,31 @@ typedef NS_OPTIONS(NSUInteger, SKPropertyState) {
 @property(class, nonatomic, readonly) UIColor *fieldFill;
 /** A field while pressed or dragged. */
 @property(class, nonatomic, readonly) UIColor *fieldFillActive;
-/** The accent (system blue): selected rows, active tab, slider fill, selected segment. */
+/** The accent as a colour of its own (a lit toggle's icon, a check, a link, a caret): on the dark
+ * interface the lit menu row's yellow (#menuHighlightContent; the user, 12-09); over a light
+ * canvas (#lightCanvas) the S mark's orange (12-08). Fills use #accentFill, tints #highlight.
+ * A dynamic colour: a view holding it follows the state. */
 @property(class, nonatomic, readonly) UIColor *accent;
+/** The accent as a solid fill (the tool in use, a lit button's glass, a slider's bar, a switch's
+ * track, the selected tab): #accent, and over a light canvas the orange quieted to 80 % over the
+ * dark glass (#C45E11; the user's pick, 12-08). */
+/** -=S=- (12-09) The accent's hue for tints and translucent fills (a glass's tint, a row's
+ * faint ground): the blue on the dark interface, the S mark's orange over a light canvas. Use it
+ * with an alpha; #accent itself is the yellow on the dark interface. */
+@property(class, nonatomic, readonly) UIColor *highlight;
+@property(class, nonatomic, readonly) UIColor *accentFill;
+/** Content (a label, an icon) on #accentFill: white on the blue; black on the orange (5.0:1;
+ * white on it is 3.6:1, under the 4.5:1 a label needs). */
+@property(class, nonatomic, readonly) UIColor *accentContent;
+/** The S mark's orange (`sharit_mark.svg`, #EE6E0E). */
+@property(class, nonatomic, readonly) UIColor *markOrange;
+/** -=S=- (12-08): the canvas behind the controls is light. The glass is then pinned dark
+ * ("obsidian": its own tint and a dark style, still Liquid Glass) and #accent is the orange.
+ * Set from Blender's side (`sharit_touch_layout.mm`, what the main editor draws). */
+@property(class, nonatomic, readonly) BOOL lightCanvas;
++ (void)setLightCanvas:(BOOL)light;
+/** The glass's tint when none is given, over a light canvas (nil otherwise: the system's). */
+@property(class, nonatomic, readonly, nullable) UIColor *obsidianTint;
 /** The label and the arrow of a menu's highlighted row, on glass tinted with #accent: the
  * yellow-orange of Blender's toolbar icons, as the selected tool shows it on the same blue. */
 @property(class, nonatomic, readonly) UIColor *menuHighlightContent;

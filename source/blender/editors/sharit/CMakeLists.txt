@@ -36,6 +36,7 @@ set(SRC
   sharit_panel_bind.cc
   sharit_number_pad.mm
   sharit_panel_builtin.cc
+  sharit_layout_reader.cc
   sharit_panel_desc.cc
   sharit_outliner.mm
   sharit_sculpt_rail.hh
@@ -73,6 +74,7 @@ set(SRC
   sharit_field_trace.hh
   sharit_panel_bind.hh
   sharit_internal.hh
+  sharit_layout_reader.hh
   sharit_panel_desc.hh
   sharit_outliner_private.hh
   sharit_outliner_row.hh

@@ -69,6 +69,12 @@ typedef UIImage *_Nullable (^SKIconProvider)(NSString *name, CGFloat point_size)
 
 @end
 
+/** -=S=- (interface, 12-09) The app's one More glyph, an SF Symbol name: Apple's plain ellipsis,
+ * as a More button in a Liquid Glass bar draws it (the glass gives its shape). Every button that
+ * opens a menu of more choices uses it (the user, 12-09: "replace the hamburger menus with Apple
+ * standard"). */
+extern NSString *const SKMoreSymbol;
+
 /** What VoiceOver should say for words written another way on screen: each key, where it
  * appears in a text, is said as its value (the app sets its name: "-=S=-" is said "S"). Empty by
  * default. */

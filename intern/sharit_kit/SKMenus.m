@@ -353,6 +353,16 @@ static void play_pick_haptic(UIView *source)
                              m.onCancel();
                            }
                          }];
+  /* -=S=- (12-09) The arrows point to the side the submenu opened on. */
+  UIView *box = menu.superview;
+  while (box && ![box.accessibilityIdentifier isEqualToString:@"menu.submenu"]) {
+    box = box.superview;
+  }
+  if (box && box.window) {
+    const CGRect sub = [box convertRect:box.bounds toView:nil];
+    const CGRect at = [owner->_list convertRect:row toView:nil];
+    owner->_list.submenuLeading = CGRectGetMidX(sub) < CGRectGetMidX(at);
+  }
   return menu;
 }
 
@@ -479,6 +489,20 @@ static void play_pick_haptic(UIView *source)
   _search.frame = CGRectInset(_header.bounds, 10.0, 6.0);
   _search.font = [SKTheme bodyFontForTraits:self.traitCollection];
   _list.frame = CGRectMake(0, hh, self.bounds.size.width, MAX(0.0, self.bounds.size.height - hh));
+  /* -=S=- (12-09) Before any submenu shows, its arrow already points where one will open:
+   * SKPopover's rule (the trailing side if it fits there, or has the more room), with this menu's
+   * width for the submenu's. An open submenu then sets the side it took. */
+  if (_submenu == nil && self.window) {
+    UIView *overlay = SKOverlayViewForWindow(self.window);
+    if (overlay) {
+      const CGRect usable = SKOverlayUsableRect(overlay);
+      const CGRect me = [self convertRect:self.bounds toView:overlay];
+      const CGFloat w = me.size.width;
+      const CGFloat right = CGRectGetMaxX(usable) - CGRectGetMaxX(me) - 4.0;
+      const CGFloat left = CGRectGetMinX(me) - 4.0 - CGRectGetMinX(usable);
+      _list.submenuLeading = !(w <= right || (w > left && right >= left));
+    }
+  }
 }
 
 /* Rows. */

@@ -100,26 +100,20 @@
  "canvas_touches_anim.fingers_and_pencil_in_the_timeline_canvas": {
   "small": 1
  },
- "canvas_touches_clip.fingers_and_pencil_in_the_clip_canvas": {
-  "blender-drawn": 2
- },
- "canvas_touches_clip.fingers_in_the_clip_mask_canvas": {
-  "blender-drawn": 2
- },
  "canvas_touches_seq.a_tap_and_a_double_tap_on_a_strip_are_blenders_clicks": {
-  "blender-drawn": 2
+  "blender-drawn": 1
  },
  "canvas_touches_seq.blade_cuts_with_the_pencil_and_a_finger_moves_the_view": {
-  "blender-drawn": 2
+  "blender-drawn": 1
  },
  "canvas_touches_seq.fingers_and_pencil_in_the_sequencer_preview": {
-  "blender-drawn": 2
+  "blender-drawn": 1
  },
  "canvas_touches_seq.fingers_and_pencil_in_the_sequencer_timeline": {
-  "blender-drawn": 2
+  "blender-drawn": 1
  },
  "canvas_touches_seq.the_sequencer_channels_are_a_list": {
-  "blender-drawn": 2
+  "blender-drawn": 1
  },
  "drawer_headers.animation_dope_sheet_keeps_blenders_header": {
   "blender-drawn": 3,
@@ -134,11 +128,20 @@
  "drawer_headers.geometry_nodes_geometry_node_editor_has_its_header_in_the_bar": {
   "content": 1
  },
+ "drawer_headers.geometry_nodes_spreadsheet_has_its_header_in_the_bar": {
+  "content": 1
+ },
  "drawer_headers.geometry_nodes_spreadsheet_keeps_blenders_header": {
   "blender-drawn": 4
  },
+ "drawer_headers.scripting_python_console_has_its_header_in_the_bar": {
+  "content": 2
+ },
  "drawer_headers.scripting_python_console_keeps_blenders_header": {
   "blender-drawn": 5
+ },
+ "drawer_headers.shading_file_browser_has_its_header_in_the_bar": {
+  "content": 1
  },
  "drawer_headers.shading_file_browser_keeps_blenders_header": {
   "blender-drawn": 3
@@ -154,6 +157,37 @@
  },
  "drawer_headers.uv_editing_uv_editor_has_its_header_in_the_bar": {
   "blender-drawn": 2
+ },
+ "drawer_headers_anim.the_drivers_editor_in_the_drawer_has_its_own_snapping": {
+  "blender-drawn": 1
+ },
+ "drawer_headers_anim.the_graph_editor_in_the_drawer_has_its_header_and_normalize_works": {
+  "blender-drawn": 1
+ },
+ "drawer_headers_files.the_asset_browser_in_the_drawer_has_its_header": {
+  "blender-drawn": 2,
+  "content": 1
+ },
+ "drawer_headers_files.the_geometry_nodes_workspaces_spreadsheet_has_its_header_and_its_filter_works": {
+  "content": 1
+ },
+ "drawer_headers_files.the_shading_workspaces_file_browser_has_its_header_in_the_bar": {
+  "content": 1
+ },
+ "drawer_headers_text.the_info_editor_in_the_drawer_has_its_header": {
+  "blender-drawn": 1
+ },
+ "drawer_headers_text.the_scripting_workspaces_console_has_its_header_in_the_bar": {
+  "content": 2
+ },
+ "drawer_headers_text.the_text_editor_in_the_drawer_makes_a_text_and_runs_its_header": {
+  "content": 1
+ },
+ "drawer_regions.the_sequencers_tools_and_playback_are_native": {
+  "cut": 1
+ },
+ "drawer_regions.the_text_editors_file_line_is_in_its_bar": {
+  "content": 1
  },
  "drawer_tabs.a_drag_from_a_tab_resizes_the_drawer_and_switches_nothing": {
   "blender-drawn": 3
@@ -184,6 +218,15 @@
  },
  "edit_tools.extrude_region_by_pencil_adds_faces": {
   "blender-drawn": 1
+ },
+ "editors_native_chrome.file_browser_in_the_drawer_has_its_path_in_the_header": {
+  "content": 1
+ },
+ "editors_native_chrome.spreadsheet_full_screen_opens_its_dataset_tree_from_the_editors_list": {
+  "content": 1
+ },
+ "editors_native_chrome.spreadsheet_in_the_drawer_says_its_rows_and_picks_its_domain": {
+  "content": 1
  },
  "extrude_tweak.the_move_tool_with_tweak_moves_as_before": {
   "blender-drawn": 1
@@ -240,6 +283,15 @@
   "content": 1
  },
  "header_labels.geometry_nodes_geometry_node_editor_header_controls_say_what_they_are": {
+  "content": 1
+ },
+ "header_labels.geometry_nodes_spreadsheet_header_controls_say_what_they_are": {
+  "content": 1
+ },
+ "header_labels.scripting_python_console_header_controls_say_what_they_are": {
+  "content": 2
+ },
+ "header_labels.shading_file_browser_header_controls_say_what_they_are": {
   "content": 1
  },
  "header_labels.shading_image_editor_header_controls_say_what_they_are": {
@@ -672,9 +724,6 @@
  },
  "sound.a_speaker_added_and_given_a_sound_by_touch_plays_in_the_scene": {
   "cut": 1
- },
- "sound.display_waveform_set_by_touch_draws_the_strips_waveform": {
-  "blender-drawn": 2
  },
  "sound.play_audio_off_mutes_all_sound": {
   "cut": 1

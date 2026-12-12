@@ -26,6 +26,7 @@
 #  include <chrono>
 #  include <cmath>
 #  include <cstdlib>
+#  include <cstring>
 #  include <string>
 
 #  include "GPU_context.hh"
@@ -36,6 +37,9 @@
 #  include "../../editors/sharit/sharit_editor_canvas.hh"
 #  include "BKE_context.hh"
 #  include "BKE_image.hh"
+#  include "BKE_screen.hh"
+#  include "BLI_listbase_iterator.hh"
+#  include "BLI_sharit_switch.hh" /* -=S=- */
 #  include "BKE_sound.hh"
 #  include "BKE_undo_system.hh"
 #  include "bpy_capi_utils.hh"
@@ -44,6 +48,8 @@
 #  include "ED_screen.hh"
 #  include "ED_sharit_frame.hh"
 #  include "WM_types.hh"
+#  include "WM_api.hh"
+#  include "WM_ios_input_table.hh"
 
 #  include "bpy_sharit_frame.hh"
 
@@ -84,6 +90,164 @@ static PyObject *sharit_frame_bench(PyObject * /*self*/, PyObject *arg)
   }
   draw::sharit_frame::bench_set(on != 0);
   Py_RETURN_NONE;
+}
+
+extern "C" void GHOST_iosLatencyProbe(bool on, char *r_text, int size);
+
+namespace draw {
+void DRW_cache_grease_pencil_stroke_split_debug(const bool *enable, int r_builds[3]);
+}
+
+PyDoc_STRVAR(sharit_frame_gpencil_stroke_split_doc,
+             R"(.. function:: gpencil_stroke_split(on=None)
+
+   While the Grease Pencil draw tool's stroke grows, the buffers of everything else are kept and
+   only the stroke's own are built for each sample. Given a bool, turns that on or off (off: the
+   whole object's buffers for each sample, as Blender does).
+
+   :return: How many times each was built since the app started: the whole object's buffers,
+      the kept ones, the stroke's own.
+   :rtype: tuple[int, int, int]
+)");
+static PyObject *sharit_frame_gpencil_stroke_split(PyObject * /*self*/, PyObject *args)
+{
+  PyObject *on = Py_None;
+  if (!PyArg_ParseTuple(args, "|O:gpencil_stroke_split", &on)) {
+    return nullptr;
+  }
+  int builds[3] = {0, 0, 0};
+  if (on == Py_None) {
+    draw::DRW_cache_grease_pencil_stroke_split_debug(nullptr, builds);
+  }
+  else {
+    const bool enable = PyObject_IsTrue(on) == 1;
+    draw::DRW_cache_grease_pencil_stroke_split_debug(&enable, builds);
+  }
+  return Py_BuildValue("(iii)", builds[0], builds[1], builds[2]);
+}
+
+/* -=S=- (gp rebuild, 12-10): the speed paths' switches (`BLI_sharit_switch.hh`). */
+PyDoc_STRVAR(sharit_frame_gp_switch_doc,
+             R"(.. function:: gp_switch(name, value=...)
+
+   A -=S=- speed path's switch (``BLI_sharit_switch.hh``). ``gp_switch(name)`` reads it;
+   ``gp_switch(name, True / False)`` sets it; ``gp_switch(name, None)`` gives it back to its
+   call site's default.
+
+   :return: The switch as it was before the call: True or False when set, None at its default.
+   :rtype: bool or None
+)");
+static PyObject *sharit_frame_gp_switch(PyObject * /*self*/, PyObject *args)
+{
+  const char *name = nullptr;
+  PyObject *value = nullptr;
+  if (!PyArg_ParseTuple(args, "s|O:gp_switch", &name, &value)) {
+    return nullptr;
+  }
+  if (name[0] == '\0') {
+    PyErr_SetString(PyExc_ValueError, "gp_switch: empty name");
+    return nullptr;
+  }
+  int set = -1;
+  if (value != nullptr && value != Py_None) {
+    set = PyObject_IsTrue(value);
+    if (set == -1) {
+      return nullptr;
+    }
+  }
+  const int was = ::sharit::switch_get(name);
+  if (value != nullptr) {
+    ::sharit::switch_set(name, set);
+  }
+  if (was < 0) {
+    Py_RETURN_NONE;
+  }
+  return PyBool_FromLong(was);
+}
+
+PyDoc_STRVAR(sharit_frame_gp_counters_doc,
+             R"(.. function:: gp_counters(prefix="", reset=False)
+
+   What the -=S=- speed paths counted and noted (``sharit::counter_add``, ``sharit::note_set``,
+   ``BLI_sharit_switch.hh``), for every name starting with ``prefix``; ``reset`` clears them.
+
+   :return: {name: count (int) or note (str)}
+   :rtype: dict
+)");
+static PyObject *sharit_frame_gp_counters(PyObject * /*self*/, PyObject *args, PyObject *kwds)
+{
+  const char *prefix = "";
+  int reset = 0;
+  static const char *kwlist[] = {"prefix", "reset", nullptr};
+  if (!PyArg_ParseTupleAndKeywords(
+          args, kwds, "|sp:gp_counters", const_cast<char **>(kwlist), &prefix, &reset))
+  {
+    return nullptr;
+  }
+  PyObject *dict = PyDict_New();
+  ::sharit::counters_visit(
+      prefix,
+      reset != 0,
+      [&](const char *name, const long long count) {
+        PyObject *value = PyLong_FromLongLong(count);
+        PyDict_SetItemString(dict, name, value);
+        Py_DECREF(value);
+      },
+      [&](const char *name, const char *text) {
+        PyObject *value = PyUnicode_DecodeUTF8(text, Py_ssize_t(strlen(text)), "replace");
+        PyDict_SetItemString(dict, name, value);
+        Py_DECREF(value);
+      });
+  return dict;
+}
+
+PyDoc_STRVAR(sharit_frame_gp_counter_add_doc,
+             R"(.. function:: gp_counter_add(name, n=1, note=None)
+
+   For a test of ``gp_counters``: counts ``n`` under ``name`` as a speed path would
+   (``sharit::counter_add``), or with ``note`` keeps that text under ``name``
+   (``sharit::note_set``).
+)");
+static PyObject *sharit_frame_gp_counter_add(PyObject * /*self*/, PyObject *args)
+{
+  const char *name = nullptr, *note = nullptr;
+  long long n = 1;
+  if (!PyArg_ParseTuple(args, "s|Lz:gp_counter_add", &name, &n, &note)) {
+    return nullptr;
+  }
+  if (note != nullptr) {
+    ::sharit::note_set(name, note);
+  }
+  else {
+    ::sharit::counter_add(name, n);
+  }
+  Py_RETURN_NONE;
+}
+
+PyDoc_STRVAR(sharit_frame_latency_doc,
+             ".. function:: latency(on)\n"
+             "\n"
+             "   Measure the Apple Pencil's way to the screen, in any build. ``True`` starts;\n"
+             "   ``False`` ends and returns what was measured since: from a Pencil sample to the\n"
+             "   frame showing it (p50, p95, max, count), and its parts: the sample to UIKit's\n"
+             "   delivery, delivery to the step that used it (a sculpt dab, a Grease Pencil\n"
+             "   point), the step to its frame handed over (the redraw), handed over to the\n"
+             "   screen (the present).\n"
+             "\n"
+             "   :rtype: str or None\n");
+static PyObject *sharit_frame_latency(PyObject * /*self*/, PyObject *arg)
+{
+  const int on = PyObject_IsTrue(arg);
+  if (on == -1) {
+    return nullptr;
+  }
+  if (on) {
+    GHOST_iosLatencyProbe(true, nullptr, 0);
+    Py_RETURN_NONE;
+  }
+  char text[4096] = "";
+  GHOST_iosLatencyProbe(false, text, sizeof(text));
+  return PyUnicode_FromString(text);
 }
 
 PyDoc_STRVAR(sharit_frame_finish_doc,
@@ -510,6 +674,133 @@ static PyObject *sharit_frame_undo_steps(PyObject * /*self*/, PyObject * /*args*
   return Py_BuildValue("(Ni)", names, active);
 }
 
+PyDoc_STRVAR(sharit_frame_gizmo_at_doc,
+             ".. function:: gizmo_at(x, y)\n"
+             "\n"
+             "   The gizmo group whose handle a pointer at window pixels (x, y) in the largest 3D "
+             "view would take hold of, by Blender's own pick (with a finger's reach while one finger "
+             "works and the last pointer was not the Apple Pencil): its idname, or None "
+             "(-=S=- editors, 12-09; tests).\n");
+/** The largest 3D View of the context's window, and its main region (tests). */
+static ScrArea *largest_view3d(bContext *C, ARegion **r_region)
+{
+  wmWindow *win = C ? CTX_wm_window(C) : nullptr;
+  bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  ScrArea *best = nullptr;
+  if (screen) {
+    for (ScrArea &area : screen->areabase) {
+      if (area.spacetype == SPACE_VIEW3D &&
+          (best == nullptr || area.winx * area.winy > best->winx * best->winy))
+      {
+        best = &area;
+      }
+    }
+  }
+  *r_region = best ? BKE_area_find_region_type(best, RGN_TYPE_WINDOW) : nullptr;
+  return *r_region ? best : nullptr;
+}
+
+/** Blender's gizmo pick at window pixels (x, y) in the largest 3D View: the group, and the part. */
+static const char *gizmo_pick(int x, int y, int *r_part)
+{
+  bContext *C = BPY_context_get();
+  ARegion *region;
+  ScrArea *area = largest_view3d(C, &region);
+  if (area == nullptr) {
+    return nullptr;
+  }
+  ScrArea *area_was = CTX_wm_area(C);
+  ARegion *region_was = CTX_wm_region(C);
+  CTX_wm_area_set(C, area);
+  CTX_wm_region_set(C, region);
+  const int mval[2] = {x - region->winrct.xmin, y - region->winrct.ymin};
+  const char *group = WM_ios_gizmo_group_at(C, mval, r_part);
+  CTX_wm_region_set(C, region_was);
+  CTX_wm_area_set(C, area_was);
+  return group;
+}
+
+static PyObject *sharit_frame_gizmo_at(PyObject * /*self*/, PyObject *args)
+{
+  int x, y;
+  if (!PyArg_ParseTuple(args, "ii", &x, &y)) {
+    return nullptr;
+  }
+  int part;
+  const char *group = gizmo_pick(x, y, &part);
+  if (group == nullptr) {
+    Py_RETURN_NONE;
+  }
+  return PyUnicode_FromString(group);
+}
+
+PyDoc_STRVAR(sharit_frame_gizmo_part_at_doc,
+             ".. function:: gizmo_part_at(x, y)\n"
+             "\n"
+             "   As gizmo_at, with the part taken: (idname, part), or None (-=S=- editors, 12-09; "
+             "tests).\n");
+static PyObject *sharit_frame_gizmo_part_at(PyObject * /*self*/, PyObject *args)
+{
+  int x, y;
+  if (!PyArg_ParseTuple(args, "ii", &x, &y)) {
+    return nullptr;
+  }
+  int part;
+  const char *group = gizmo_pick(x, y, &part);
+  if (group == nullptr) {
+    Py_RETURN_NONE;
+  }
+  return Py_BuildValue("(si)", group, part);
+}
+
+static void navigate_gizmo_append(void *user_data, const char *op, float x, float y, float r)
+{
+  PyObject *list = static_cast<PyObject *>(user_data);
+  PyObject *item = Py_BuildValue("(sfff)", op, x, y, r);
+  PyList_Append(list, item);
+  Py_DECREF(item);
+}
+
+PyDoc_STRVAR(sharit_frame_navigate_gizmos_doc,
+             ".. function:: navigate_gizmos()\n"
+             "\n"
+             "   The shown handles of the navigation gizmo of the largest 3D View: a list of (its "
+             "operator's idname, x, y, radius) in window pixels (-=S=- editors, 12-09; tests).\n");
+static PyObject *sharit_frame_navigate_gizmos(PyObject * /*self*/, PyObject * /*args*/)
+{
+  bContext *C = BPY_context_get();
+  ARegion *region;
+  PyObject *list = PyList_New(0);
+  if (largest_view3d(C, &region) == nullptr) {
+    return list;
+  }
+  PyObject *local = PyList_New(0);
+  WM_ios_navigate_gizmos(region, navigate_gizmo_append, local);
+  for (Py_ssize_t i = 0; i < PyList_GET_SIZE(local); i++) {
+    const char *op;
+    float x, y, r;
+    if (PyArg_ParseTuple(PyList_GET_ITEM(local, i), "sfff", &op, &x, &y, &r)) {
+      PyObject *item = Py_BuildValue(
+          "(sfff)", op, x + float(region->winrct.xmin), y + float(region->winrct.ymin), r);
+      PyList_Append(list, item);
+      Py_DECREF(item);
+    }
+  }
+  Py_DECREF(local);
+  return list;
+}
+
+PyDoc_STRVAR(sharit_frame_gizmo_finger_reach_doc,
+             ".. function:: gizmo_finger_reach()\n"
+             "\n"
+             "   A finger's reach for a 3D view's handle now, in window pixels (0: none, as for the "
+             "Apple Pencil or in Pencil mode) (-=S=- editors, 12-09; tests).\n");
+static PyObject *sharit_frame_gizmo_finger_reach(PyObject * /*self*/, PyObject * /*args*/)
+{
+  bContext *C = BPY_context_get();
+  return PyLong_FromLong(C ? WM_ios_gizmo_finger_reach_px(CTX_wm_window(C)) : 0);
+}
+
 PyDoc_STRVAR(sharit_frame_drag_start_test_doc,
              ".. function:: drag_start_test(kind)\n"
              "\n"
@@ -718,8 +1009,33 @@ static PyObject *sharit_frame_apple_pay_answer(PyObject * /*self*/, PyObject * /
 }  // namespace blender
 namespace blender::ed::sharit {
 std::string popups_dev_key_probe(const std::string &op);
+/* A weak stand-in: this binding and interface's sheet function (`sharit_preferences.mm`, which
+ * replaces it when linked) may land in either order; until then the binding answers False and the
+ * callers open Blender's window as before. */
+__attribute__((weak)) bool preferences_sheet_show_current()
+{
+  return false;
+}
 }
 namespace blender {
+
+/* -=S=- (audio, 12-08, with interface): the operators that show Preferences at a section or an
+ * add-on (`preferences.addon_show`, `extensions.package_asset_library_show`,
+ * `extensions.userpref_show_package`, `extensions.userpref_show_online`) opened Blender's own
+ * Preferences window over the native sheet, as `screen.userpref_show` does; through
+ * `sharit_addons.preferences_show_native` they show the native sheet at Blender's current section
+ * instead (`preferences_sheet_show_current`, `sharit_preferences.mm`). */
+PyDoc_STRVAR(sharit_frame_preferences_show_doc,
+             ".. function:: preferences_show()\n"
+             "\n"
+             "   The native Preferences sheet at Blender's current section "
+             "(``Preferences.active_section``): shown, or switched to it when it is up. False "
+             "when that section isn't native or the sheet can't show (the caller then opens "
+             "Blender's own Preferences, as before). Run from Blender's main loop.\n");
+static PyObject *sharit_frame_preferences_show(PyObject * /*self*/, PyObject * /*args*/)
+{
+  return PyBool_FromLong(ed::sharit::preferences_sheet_show_current());
+}
 
 PyDoc_STRVAR(sharit_frame_popups_key_probe_doc,
              ".. function:: popups_key_probe(op)\n"
@@ -737,6 +1053,7 @@ static PyObject *sharit_frame_popups_key_probe(PyObject * /*self*/, PyObject *ar
 
 static PyMethodDef sharit_frame_methods[] = {
     {"popups_key_probe", sharit_frame_popups_key_probe, METH_O, sharit_frame_popups_key_probe_doc},
+    {"preferences_show", sharit_frame_preferences_show, METH_NOARGS, sharit_frame_preferences_show_doc},
 #  ifdef WITH_SHARIT_APPLE_PAY_BENCH
     {"apple_pay_stand_in", sharit_frame_apple_pay_stand_in, METH_VARARGS, sharit_frame_apple_pay_stand_in_doc},
     {"apple_pay_request", sharit_frame_apple_pay_request, METH_O, sharit_frame_apple_pay_request_doc},
@@ -749,6 +1066,16 @@ static PyMethodDef sharit_frame_methods[] = {
     {"open_url_record", sharit_frame_open_url_record, METH_O, sharit_frame_open_url_record_doc},
     {"open_url_recorded", sharit_frame_open_url_recorded, METH_NOARGS, sharit_frame_open_url_recorded_doc},
 #  endif
+    {"gizmo_at", sharit_frame_gizmo_at, METH_VARARGS, sharit_frame_gizmo_at_doc},
+    {"gizmo_part_at", sharit_frame_gizmo_part_at, METH_VARARGS, sharit_frame_gizmo_part_at_doc},
+    {"navigate_gizmos",
+     sharit_frame_navigate_gizmos,
+     METH_NOARGS,
+     sharit_frame_navigate_gizmos_doc},
+    {"gizmo_finger_reach",
+     sharit_frame_gizmo_finger_reach,
+     METH_NOARGS,
+     sharit_frame_gizmo_finger_reach_doc},
     {"drag_start_test", sharit_frame_drag_start_test, METH_O, sharit_frame_drag_start_test_doc},
     {"drag_move_test", sharit_frame_drag_move_test, METH_VARARGS, sharit_frame_drag_move_test_doc},
     {"drag_cancel_test", sharit_frame_drag_cancel_test, METH_NOARGS, sharit_frame_drag_cancel_test_doc},
@@ -773,6 +1100,17 @@ static PyMethodDef sharit_frame_methods[] = {
     {"image_pass_set", sharit_frame_image_pass_set, METH_VARARGS, sharit_frame_image_pass_set_doc},
     {"canvas_layout", sharit_frame_canvas_layout, METH_O, sharit_frame_canvas_layout_doc},
     {"bench", sharit_frame_bench, METH_O, sharit_frame_bench_doc},
+    {"latency", sharit_frame_latency, METH_O, sharit_frame_latency_doc},
+    {"gp_switch", sharit_frame_gp_switch, METH_VARARGS, sharit_frame_gp_switch_doc},
+    {"gp_counters",
+     (PyCFunction)(void (*)(void))sharit_frame_gp_counters,
+     METH_VARARGS | METH_KEYWORDS,
+     sharit_frame_gp_counters_doc},
+    {"gp_counter_add", sharit_frame_gp_counter_add, METH_VARARGS, sharit_frame_gp_counter_add_doc},
+    {"gpencil_stroke_split",
+     sharit_frame_gpencil_stroke_split,
+     METH_VARARGS,
+     sharit_frame_gpencil_stroke_split_doc},
     {"input_begin", sharit_frame_input_begin, METH_NOARGS, sharit_frame_input_begin_doc},
     {"finish", sharit_frame_finish, METH_NOARGS, sharit_frame_finish_doc},
     {nullptr, nullptr, 0, nullptr},

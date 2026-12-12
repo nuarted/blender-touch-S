@@ -559,15 +559,23 @@ static struct {
   int stale = 0;
   /* Presented frames (any thread). */
   std::vector<float> step_ms, pencil_ms, pencil_newest_ms;
+  /* -=S=- (12-08): a step's way to the screen in two parts: until its frame was handed over to
+   * be presented (Blender's redraw), and from there to the screen. */
+  std::vector<float> draw_ms, present_ms;
   /* Presented times of every frame, and whether the tick before also drew (a hitch is a long
    * gap between frames drawn back to back, not a pause in drawing). */
   std::vector<std::pair<double, bool>> presented;
   int dropped = 0;
 } g_latency;
 
+/** -=S=- (12-08): a script's own measurement (`_sharit_frame.latency()`), in every build: the
+ * switch file is a development switch, which the iPad app doesn't read. While it runs the numbers
+ * are kept for its report, not written to `perf.log`. */
+static std::atomic<bool> g_latency_probe = false;
+
 static bool latency_on()
 {
-  return GHOST_DEV_SWITCH("latency_log_");
+  return g_latency_probe.load(std::memory_order_relaxed) || GHOST_DEV_SWITCH("latency_log_");
 }
 
 extern "C" bool GHOST_iosLatencyOn()
@@ -654,7 +662,8 @@ extern "C" void GHOST_iosLatencyPresented(const double presented,
                                           const double step,
                                           const double pencil,
                                           const double pencil_newest,
-                                          const bool continuous)
+                                          const bool continuous,
+                                          const double handed_over)
 {
   std::lock_guard lock(g_latency.mutex);
   if (presented <= 0.0) {
@@ -666,6 +675,10 @@ extern "C" void GHOST_iosLatencyPresented(const double presented,
     return;
   }
   g_latency.step_ms.push_back(float((presented - step) * 1000.0));
+  if (handed_over > 0.0) {
+    g_latency.draw_ms.push_back(float((handed_over - step) * 1000.0));
+    g_latency.present_ms.push_back(float((presented - handed_over) * 1000.0));
+  }
   if (pencil > 0.0) {
     g_latency.pencil_ms.push_back(float((presented - pencil) * 1000.0));
   }
@@ -737,9 +750,61 @@ static void memory_report()
                                          sizes]);
 }
 
+static void latency_clear_locked()
+{
+  g_latency.pencil_newest_ms.clear();
+  g_latency.delivery_ms.clear();
+  g_latency.wait_ms.clear();
+  g_latency.stale = 0;
+  g_latency.step_ms.clear();
+  g_latency.pencil_ms.clear();
+  g_latency.draw_ms.clear();
+  g_latency.present_ms.clear();
+  g_latency.presented.clear();
+  g_latency.dropped = 0;
+}
+
+/**
+ * -=S=- (12-08): a script's measurement. `on`: starts it (earlier numbers dropped). Off: ends it
+ * and writes what was measured into `r_text`: from the Pencil's sample to the screen, and its
+ * parts (the sample to UIKit's delivery, delivery to the step that used it, the step to its
+ * frame handed over, handed over to the screen).
+ */
+extern "C" void GHOST_iosLatencyProbe(const bool on, char *r_text, const int size)
+{
+  std::lock_guard lock(g_latency.mutex);
+  if (on) {
+    latency_clear_locked();
+    g_latency_probe.store(true, std::memory_order_relaxed);
+    return;
+  }
+  g_latency_probe.store(false, std::memory_order_relaxed);
+  if (r_text != nullptr && size > 0) {
+    NSString *text = [NSString
+        stringWithFormat:@"pencil->screen %@; newest sample->screen %@; sample->delivery %@; "
+                         @"delivery->step %@; step->handed over %@; handed over->screen %@; "
+                         @"step->screen %@; frames %zu; dropped %d; stale %d",
+                         latency_summary(g_latency.pencil_ms),
+                         latency_summary(g_latency.pencil_newest_ms),
+                         latency_summary(g_latency.delivery_ms),
+                         latency_summary(g_latency.wait_ms),
+                         latency_summary(g_latency.draw_ms),
+                         latency_summary(g_latency.present_ms),
+                         latency_summary(g_latency.step_ms),
+                         g_latency.presented.size(),
+                         g_latency.dropped,
+                         g_latency.stale];
+    strlcpy(r_text, text.UTF8String, size_t(size));
+  }
+  latency_clear_locked();
+}
+
 static void latency_flush()
 {
   std::lock_guard lock(g_latency.mutex);
+  if (g_latency_probe.load(std::memory_order_relaxed)) {
+    return; /* (Kept for the script's report.) */
+  }
   if (g_latency.presented.empty() && g_latency.dropped == 0) {
     return;
   }
@@ -774,14 +839,7 @@ static void latency_flush()
                                            latency_summary(g_latency.wait_ms),
                                            g_latency.stale]);
   }
-  g_latency.pencil_newest_ms.clear();
-  g_latency.delivery_ms.clear();
-  g_latency.wait_ms.clear();
-  g_latency.stale = 0;
-  g_latency.step_ms.clear();
-  g_latency.pencil_ms.clear();
-  g_latency.presented.clear();
-  g_latency.dropped = 0;
+  latency_clear_locked();
 }
 
 /** \} */
@@ -2103,6 +2161,10 @@ static bool ghost_ios_window_turn_due(const double now)
     perf_append([NSString stringWithFormat:@"launch: first frame drawn %.2f s after the process "
                                            @"started",
                                            perf_since_process_start()]);
+    /* -=S=- (sculpt, 12-09): said once, for work that is to begin only when the app is on the
+     * screen (the GPU sculpting kernels' compile, `sculpt_gpu_warm.hh`). */
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"SharitFirstFrameDrawn"
+                                                        object:nil];
   }
   perf_set_rate(g_perf.legacy || frame_end - g_perf.last_activity < 1.0);
   /* F7 step 4: stop when nothing happens and Blender has nothing to do. */
@@ -2748,11 +2810,15 @@ static void hang_watchdog_start()
 
 /** \} */
 
+static void touch_pad_click_listen();
+
 GHOST_TSuccess GHOST_SystemIOS::init()
 {
   GHOST_TSuccess success = GHOST_System::init();
   if (success) {
     hang_watchdog_start();
+    /* (-=S=- sculpt, 12-09) The on-screen stick's tap, see #GHOST_iosTouchPadClick. */
+    touch_pad_click_listen();
 
 #ifdef WITH_INPUT_NDOF
     m_ndofManager = new GHOST_NDOFManagerCocoa(*this);
@@ -2958,14 +3024,28 @@ GHOST_TSuccess GHOST_SystemIOS::setMouseCursorPosition(int32_t /*x*/, int32_t /*
  * (#GHOST_ISystem::setGamepadModifierKeys). */
 static bool g_gamepad_modifiers_held[3] = {false, false, false};
 
+/** The hardware keyboard's modifier keys held, by #GHOST_KEY_MODIFIER_TO_INDEX (editors, 12-08:
+ * #GHOST_SystemIOS::handleKeyEvent). */
+static bool g_keyboard_modifiers_held[GHOST_KEY_MODIFIER_NUM] = {false};
+
 GHOST_TSuccess GHOST_SystemIOS::getModifierKeys(GHOST_ModifierKeys &keys) const
 {
-  /* The held keys GHOST pushed (the puck's, a controller's): Blender asks for them when a window
-   * becomes active (`wm_window_update_eventstate_modifiers`) and would otherwise let go of a
-   * latched Shift there. */
-  keys.set(GHOST_kModifierKeyLeftShift, g_gamepad_modifiers_held[0]);
-  keys.set(GHOST_kModifierKeyLeftControl, g_gamepad_modifiers_held[1]);
-  keys.set(GHOST_kModifierKeyLeftAlt, g_gamepad_modifiers_held[2]);
+  /* The held keys GHOST pushed (the puck's, a controller's, a hardware keyboard's): Blender asks
+   * for them when a window becomes active (`wm_window_update_eventstate_modifiers`) and would
+   * otherwise let go of a latched Shift there. */
+  auto held = [](const GHOST_TKey key) {
+    return g_keyboard_modifiers_held[GHOST_KEY_MODIFIER_TO_INDEX(key)];
+  };
+  keys.set(GHOST_kModifierKeyLeftShift,
+           g_gamepad_modifiers_held[0] || held(GHOST_kKeyLeftShift));
+  keys.set(GHOST_kModifierKeyRightShift, held(GHOST_kKeyRightShift));
+  keys.set(GHOST_kModifierKeyLeftControl,
+           g_gamepad_modifiers_held[1] || held(GHOST_kKeyLeftControl));
+  keys.set(GHOST_kModifierKeyRightControl, held(GHOST_kKeyRightControl));
+  keys.set(GHOST_kModifierKeyLeftAlt, g_gamepad_modifiers_held[2] || held(GHOST_kKeyLeftAlt));
+  keys.set(GHOST_kModifierKeyRightAlt, held(GHOST_kKeyRightAlt));
+  keys.set(GHOST_kModifierKeyLeftOS, held(GHOST_kKeyLeftOS));
+  keys.set(GHOST_kModifierKeyRightOS, held(GHOST_kKeyRightOS));
   return GHOST_kSuccess;
 }
 
@@ -3564,12 +3644,6 @@ GHOST_TSuccess GHOST_SystemIOS::handleMouseEvent(void * /*eventPtr*/)
 #  include <Metal/Metal.h>
 bool frame_capture = false;
 extern id<MTLDevice> extern_device;
-GHOST_TSuccess GHOST_SystemIOS::handleKeyEvent(void * /*eventPtr*/)
-{
-  /* TODO: Handle events (here or elsewhere). */
-  GHOST_ASSERT(FALSE,"GHOST_SystemIOS::handleKeyEvent unsupported on iOS");
-  return GHOST_kSuccess;
-}
 #endif
 
 #pragma mark Clipboard get/set
@@ -3649,6 +3723,57 @@ extern "C" void GHOST_iosTouchPadSet(const int on, const float x, const float y,
   }
 }
 
+/* (-=S=- sculpt, 12-09, the user: "if you tap the analog stick it should bring up the pie menus
+ * like when use a gamepad") A tap on the on-screen stick is the controller's stick click: the
+ * left thumbstick button is held in the state merged below for #k_touch_pad_click_seconds,
+ * counted from the first read after the tap (several readers read this state, each at its own
+ * pace; each finds its own press in it, as it does a controller's). So the tap does what the
+ * click does where the click is handled (`pollGamepad`, `GHOST_NativeUIIOS.mm`: the mode's pie,
+ * a pick in an open pie, the running tool committed) and nothing of its own. The kit tells of
+ * the tap with a notification (`SKPuckControls.h`; named here by its text, GHOST does not
+ * include the kit). Main thread. */
+static bool g_touch_pad_click_asked = false;
+static double g_touch_pad_click_until = 0.0;
+static constexpr double k_touch_pad_click_seconds = 0.12;
+
+extern "C" void GHOST_iosTouchPadClick()
+{
+  g_touch_pad_click_asked = true;
+  GHOST_iosPerfWake();
+}
+
+static bool touch_pad_click_held()
+{
+  const double now = CACurrentMediaTime();
+  if (g_touch_pad_click_asked) {
+    g_touch_pad_click_asked = false;
+    g_touch_pad_click_until = now + k_touch_pad_click_seconds;
+    /* (The readers are awake until the click is let go, and see that too.) */
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 int64_t((k_touch_pad_click_seconds + 0.02) * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                     GHOST_iosPerfWake();
+                   });
+  }
+  return now < g_touch_pad_click_until;
+}
+
+static void touch_pad_click_listen()
+{
+  static bool listening = false;
+  if (listening) {
+    return;
+  }
+  listening = true;
+  [NSNotificationCenter.defaultCenter
+      addObserverForName:@"SKPuckControlsStickTappedNotification"
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification *) {
+                GHOST_iosTouchPadClick();
+              }];
+}
+
 static bool read_gamepad_state(GHOST_GamepadState &r_state);
 
 /**
@@ -3692,7 +3817,8 @@ bool GHOST_ISystem::getGamepadState(GHOST_GamepadState &r_state)
   if (connected) {
     mirror_right_side(r_state);
   }
-  if (!g_touch_pad_on) {
+  const bool click = touch_pad_click_held();
+  if (!g_touch_pad_on && !click) {
     return connected;
   }
   if (!connected) {
@@ -3710,6 +3836,9 @@ bool GHOST_ISystem::getGamepadState(GHOST_GamepadState &r_state)
   }
   if (g_touch_pad_l2) {
     r_state.left_trigger = 1.0f;
+  }
+  if (click) {
+    r_state.buttons |= uint32_t(GHOST_kGamepadButtonLeftStick);
   }
   return true;
 }
@@ -3838,6 +3967,505 @@ void GHOST_ISystem::setGamepadModifierKeys(bool shift, bool ctrl, bool alt)
         keys[i],
         false,
         utf8));
+  }
+}
+
+/** \} */
+
+/* -------------------------------------------------------------------- */
+/** \name Hardware Keyboard (SHARiT, editors, 12-08)
+ *
+ * A hardware keyboard's keys reach Blender's window from UIKit as presses (`pressesBegan` /
+ * `Ended` / `Cancelled` with `UIPress.key`, see `GHOSTUIWindow` in GHOST_WindowIOS.mm), the
+ * presses no responder of SHARiT's took first (a native text field, the number pad, a native
+ * menu or pie). Here they become Blender's key events, as #GHOST_SystemCocoa::handleKeyEvent
+ * makes them from an #NSEvent:
+ * - The key: by its HID usage, except the letters and punctuation, which go by the character the
+ *   keyboard's layout gives (as `convertKey` on macOS: Z on a German keyboard is Blender's Z), and
+ *   by their place on a US keyboard when the layout gives none of Blender's (a Cyrillic layout).
+ *   The number row goes by place, as on macOS (a French keyboard's digits).
+ * - The text (#GHOST_TEventKeyData::utf8_buf): `UIKey.characters`, the layout and modifiers
+ *   applied by the system, for the keys that type (not arrows, function keys, Esc...), and none
+ *   with Command or Control held.
+ * - The modifiers: each one a key of its own, left and right (UIKit gives their presses), matched
+ *   with the key's modifier flags at each key so that none stays held.
+ * - Repeat: UIKit gives no repeats; the last key pressed repeats while held, after a delay, as on
+ *   a desktop. Its presses carry `is_repeat`.
+ * \{ */
+
+/** The delay before a held key repeats and the time between repeats, close to iPadOS's own
+ * (Settings, Accessibility, Keyboards, Key Repeat: their values are not readable by an app). */
+static constexpr double ghost_ios_key_repeat_delay = 0.5;
+static constexpr double ghost_ios_key_repeat_interval = 0.08;
+
+/** Implemented in GHOST_WindowIOS.mm: the keys go to Blender now (no native text entry, number pad
+ * or other responder of SHARiT's holds the keyboard). */
+extern "C" bool GHOST_iosKeysReachBlender(void);
+
+namespace {
+/** A non-modifier key held down, as Blender was told. */
+struct GHOST_IOSHeldKey {
+  long usage;
+  GHOST_IWindow *window;
+  GHOST_TKey key;
+  char utf8[6];
+};
+}  // namespace
+
+static std::vector<GHOST_IOSHeldKey> g_keys_held;
+/** The window each held modifier was pressed in (its release goes there). */
+static GHOST_IWindow *g_keyboard_modifiers_window[GHOST_KEY_MODIFIER_NUM] = {nullptr};
+static NSTimer *g_key_repeat_timer = nil;
+static long g_key_repeat_usage = -1;
+
+/** The key a HID usage of the keyboard page is (\a c: the character the layout gives for it,
+ * without modifiers; 0: none). */
+static GHOST_TKey ghost_ios_key_convert(const long usage, const uint32_t c)
+{
+  /* Letters, by the layout's character; by place when it gives no Latin letter. */
+  if (usage >= 0x04 && usage <= 0x1D) { /* `UIKeyboardHIDUsageKeyboardA` ... `Z`. */
+    if (c >= 'a' && c <= 'z') {
+      return GHOST_TKey(GHOST_kKeyA + (c - 'a'));
+    }
+    if (c >= 'A' && c <= 'Z') {
+      return GHOST_TKey(GHOST_kKeyA + (c - 'A'));
+    }
+  }
+  /* Punctuation, by the layout's character, wherever it is (as `convertKey` on macOS). */
+  if ((usage >= 0x04 && usage <= 0x1D) || (usage >= 0x2D && usage <= 0x38) || usage == 0x64) {
+    switch (c) {
+      case '-':
+        return GHOST_kKeyMinus;
+      case '+':
+        return GHOST_kKeyPlus;
+      case '=':
+        return GHOST_kKeyEqual;
+      case ',':
+        return GHOST_kKeyComma;
+      case '.':
+        return GHOST_kKeyPeriod;
+      case '/':
+        return GHOST_kKeySlash;
+      case ';':
+        return GHOST_kKeySemicolon;
+      case '\'':
+        return GHOST_kKeyQuote;
+      case '\\':
+        return GHOST_kKeyBackslash;
+      case '[':
+        return GHOST_kKeyLeftBracket;
+      case ']':
+        return GHOST_kKeyRightBracket;
+      case '`':
+      case '<': /* The place of '`' in the French layout (as on macOS). */
+        return GHOST_kKeyAccentGrave;
+      default:
+        break;
+    }
+  }
+  if (usage >= 0x04 && usage <= 0x1D) {
+    return GHOST_TKey(GHOST_kKeyA + (usage - 0x04));
+  }
+  /* The number row by place: 1 ... 9, then 0. */
+  if (usage >= 0x1E && usage <= 0x26) {
+    return GHOST_TKey(GHOST_kKey1 + (usage - 0x1E));
+  }
+  if (usage >= 0x3A && usage <= 0x45) { /* F1 ... F12. */
+    return GHOST_TKey(GHOST_kKeyF1 + (usage - 0x3A));
+  }
+  if (usage >= 0x68 && usage <= 0x72) { /* F13 ... F23 (iOS has no F24: its value is TextEdit). */
+    return GHOST_TKey(GHOST_kKeyF13 + (usage - 0x68));
+  }
+  if (usage >= 0x59 && usage <= 0x61) { /* Keypad 1 ... 9. */
+    return GHOST_TKey(GHOST_kKeyNumpad1 + (usage - 0x59));
+  }
+  switch (usage) {
+    case 0x27:
+      return GHOST_kKey0;
+    /* A punctuation key whose character the layout makes none of Blender's: its US place. */
+    case 0x2D:
+      return GHOST_kKeyMinus;
+    case 0x2E:
+      return GHOST_kKeyEqual;
+    case 0x2F:
+      return GHOST_kKeyLeftBracket;
+    case 0x30:
+      return GHOST_kKeyRightBracket;
+    case 0x31: /* Backslash. */
+    case 0x32: /* Non-US # (ISO). */
+      return GHOST_kKeyBackslash;
+    case 0x33:
+      return GHOST_kKeySemicolon;
+    case 0x34:
+      return GHOST_kKeyQuote;
+    case 0x35:
+    case 0x64: /* Non-US \ (ISO, beside the left Shift). */
+      return GHOST_kKeyAccentGrave;
+    case 0x36:
+      return GHOST_kKeyComma;
+    case 0x37:
+      return GHOST_kKeyPeriod;
+    case 0x38:
+      return GHOST_kKeySlash;
+
+    case 0x28: /* `UIKeyboardHIDUsageKeyboardReturnOrEnter`. */
+      return GHOST_kKeyEnter;
+    case 0x29:
+      return GHOST_kKeyEsc;
+    case 0x2A: /* `DeleteOrBackspace`. */
+      return GHOST_kKeyBackSpace;
+    case 0x2B:
+      return GHOST_kKeyTab;
+    case 0x2C:
+      return GHOST_kKeySpace;
+    case 0x39:
+      return GHOST_kKeyCapsLock;
+    case 0x46:
+      return GHOST_kKeyPrintScreen;
+    case 0x47:
+      return GHOST_kKeyScrollLock;
+    case 0x48:
+      return GHOST_kKeyPause;
+    case 0x49:
+      return GHOST_kKeyInsert;
+    case 0x4A:
+      return GHOST_kKeyHome;
+    case 0x4B:
+      return GHOST_kKeyUpPage;
+    case 0x4C: /* `DeleteForward`. */
+      return GHOST_kKeyDelete;
+    case 0x4D:
+      return GHOST_kKeyEnd;
+    case 0x4E:
+      return GHOST_kKeyDownPage;
+    case 0x4F:
+      return GHOST_kKeyRightArrow;
+    case 0x50:
+      return GHOST_kKeyLeftArrow;
+    case 0x51:
+      return GHOST_kKeyDownArrow;
+    case 0x52:
+      return GHOST_kKeyUpArrow;
+    case 0x53: /* Keypad Num Lock (Clear on Apple's keyboards). */
+      return GHOST_kKeyNumLock;
+    case 0x54:
+      return GHOST_kKeyNumpadSlash;
+    case 0x55:
+      return GHOST_kKeyNumpadAsterisk;
+    case 0x56:
+      return GHOST_kKeyNumpadMinus;
+    case 0x57:
+      return GHOST_kKeyNumpadPlus;
+    case 0x58:
+      return GHOST_kKeyNumpadEnter;
+    case 0x62:
+      return GHOST_kKeyNumpad0;
+    case 0x63:
+      return GHOST_kKeyNumpadPeriod;
+    case 0x65: /* Application (the menu key). */
+      return GHOST_kKeyApp;
+
+    case 0xE0:
+      return GHOST_kKeyLeftControl;
+    case 0xE1:
+      return GHOST_kKeyLeftShift;
+    case 0xE2:
+      return GHOST_kKeyLeftAlt;
+    case 0xE3:
+      return GHOST_kKeyLeftOS;
+    case 0xE4:
+      return GHOST_kKeyRightControl;
+    case 0xE5:
+      return GHOST_kKeyRightShift;
+    case 0xE6:
+      return GHOST_kKeyRightAlt;
+    case 0xE7:
+      return GHOST_kKeyRightOS;
+    default:
+      return GHOST_kKeyUnknown;
+  }
+}
+
+static bool ghost_ios_key_is_modifier(const GHOST_TKey key)
+{
+  return key >= _GHOST_KEY_MODIFIER_MIN && key <= _GHOST_KEY_MODIFIER_MAX;
+}
+
+/** Keys that type (their press carries the layout's text); the others never do. */
+static bool ghost_ios_key_types(const GHOST_TKey key)
+{
+  switch (key) {
+    case GHOST_kKeyBackSpace:
+    case GHOST_kKeyTab:
+    case GHOST_kKeyEnter:
+    case GHOST_kKeyEsc:
+    case GHOST_kKeyNumpadEnter:
+    case GHOST_kKeyCapsLock:
+    case GHOST_kKeyNumLock:
+    case GHOST_kKeyScrollLock:
+    case GHOST_kKeyPrintScreen:
+    case GHOST_kKeyPause:
+    case GHOST_kKeyInsert:
+    case GHOST_kKeyDelete:
+    case GHOST_kKeyHome:
+    case GHOST_kKeyEnd:
+    case GHOST_kKeyUpPage:
+    case GHOST_kKeyDownPage:
+    case GHOST_kKeyLeftArrow:
+    case GHOST_kKeyRightArrow:
+    case GHOST_kKeyUpArrow:
+    case GHOST_kKeyDownArrow:
+    case GHOST_kKeyApp:
+      return false;
+    default:
+      break;
+  }
+  if (key >= GHOST_kKeyF1 && key <= GHOST_kKeyF24) {
+    return false;
+  }
+  return !ghost_ios_key_is_modifier(key);
+}
+
+/** The first character of UTF-8 \a text (0: none). */
+static uint32_t ghost_ios_first_char(const char *text)
+{
+  if (text == nullptr || text[0] == '\0') {
+    return 0;
+  }
+  NSString *s = [NSString stringWithUTF8String:text];
+  if (s.length == 0) {
+    return 0;
+  }
+  uint32_t c = [s characterAtIndex:0];
+  if (CFStringIsSurrogateHighCharacter(c) && s.length > 1) {
+    c = CFStringGetLongCharacterForSurrogatePair(c, [s characterAtIndex:1]);
+  }
+  return c;
+}
+
+/** The first character of UTF-8 \a text into \a r_utf8 (6 bytes, null-terminated); none for a
+ * control character. */
+static void ghost_ios_key_text(const char *text, char r_utf8[6])
+{
+  memset(r_utf8, 0, 6);
+  const uint32_t c = ghost_ios_first_char(text);
+  if (c < 32 || c == 127 || (c >= 0xF700 && c <= 0xF8FF)) {
+    /* (Control characters; 0xF700...: the function keys' private characters.) */
+    return;
+  }
+  /* The bytes of the first character only (a dead key's leftover may come with a second). */
+  int len = 1;
+  const uint8_t lead = uint8_t(text[0]);
+  if (lead >= 0xF0) {
+    len = 4;
+  }
+  else if (lead >= 0xE0) {
+    len = 3;
+  }
+  else if (lead >= 0xC0) {
+    len = 2;
+  }
+  for (int i = 0; i < len && text[i]; i++) {
+    r_utf8[i] = text[i];
+  }
+}
+
+static void ghost_ios_key_repeat_stop()
+{
+  [g_key_repeat_timer invalidate];
+  [g_key_repeat_timer release];
+  g_key_repeat_timer = nil;
+  g_key_repeat_usage = -1;
+}
+
+/** Sets Blender's modifier \a key held or not, telling \a window when it changes. Returns
+ * whether it changed. */
+static bool ghost_ios_modifier_set(GHOST_SystemIOS *system,
+                                   GHOST_IWindow *window,
+                                   const GHOST_TKey key,
+                                   const bool held)
+{
+  const int index = GHOST_KEY_MODIFIER_TO_INDEX(key);
+  if (g_keyboard_modifiers_held[index] == held) {
+    return false;
+  }
+  g_keyboard_modifiers_held[index] = held;
+  GHOST_IWindow *to = held ? window : g_keyboard_modifiers_window[index];
+  g_keyboard_modifiers_window[index] = held ? window : nullptr;
+  if (to == nullptr || !system->getWindowManager()->getWindowFound(to)) {
+    return true;
+  }
+  system->pushEvent(std::make_unique<GHOST_EventKey>(
+      system->getMilliSeconds(), held ? GHOST_kEventKeyDown : GHOST_kEventKeyUp, to, key, false));
+  return true;
+}
+
+GHOST_TSuccess GHOST_SystemIOS::handleKeyEvent(void *eventPtr)
+{
+  const GHOST_IOSKeyPress &press = *static_cast<const GHOST_IOSKeyPress *>(eventPtr);
+  GHOST_IWindow *window = press.window;
+  if (window == nullptr || !window_manager_->getWindowFound(window)) {
+    return GHOST_kFailure;
+  }
+  static bool observing = false;
+  if (!observing) {
+    /* The app leaving the foreground lets go of every key: their releases may never come. */
+    observing = true;
+    for (NSNotificationName name :
+         {UIApplicationWillResignActiveNotification, UISceneWillDeactivateNotification})
+    {
+      [NSNotificationCenter.defaultCenter
+          addObserverForName:name
+                      object:nil
+                       queue:nil
+                  usingBlock:^(NSNotification * /*note*/) {
+                    GHOST_SystemIOS *system = static_cast<GHOST_SystemIOS *>(
+                        GHOST_ISystem::getSystem());
+                    if (system) {
+                      system->releaseKeys();
+                    }
+                  }];
+    }
+  }
+
+  const GHOST_TKey key = ghost_ios_key_convert(press.usage,
+                                               ghost_ios_first_char(press.characters_ignoring));
+
+  if (ghost_ios_key_is_modifier(key)) {
+    return ghost_ios_modifier_set(this, window, key, press.down) ? GHOST_kSuccess :
+                                                                   GHOST_kFailure;
+  }
+
+  if (!press.down) {
+    /* Only a key Blender was told was pressed is released (Failure: not Blender's key). */
+    bool held = false;
+    for (auto it = g_keys_held.begin(); it != g_keys_held.end(); ++it) {
+      if (it->usage == press.usage) {
+        if (window_manager_->getWindowFound(it->window)) {
+          pushEvent(std::make_unique<GHOST_EventKey>(
+              getMilliSeconds(), GHOST_kEventKeyUp, it->window, it->key, false));
+        }
+        g_keys_held.erase(it);
+        held = true;
+        break;
+      }
+    }
+    if (press.usage == g_key_repeat_usage) {
+      ghost_ios_key_repeat_stop();
+    }
+    return held ? GHOST_kSuccess : GHOST_kFailure;
+  }
+
+  /* The modifiers as the key has them (a modifier pressed before the app had the keyboard, or
+   * released while a native field had it): Blender's held modifiers made to match. Only this
+   * keyboard's: the puck's latched Shift stays. */
+  const struct {
+    long flag;
+    GHOST_TKey left, right;
+  } mods[4] = {
+      {UIKeyModifierShift, GHOST_kKeyLeftShift, GHOST_kKeyRightShift},
+      {UIKeyModifierControl, GHOST_kKeyLeftControl, GHOST_kKeyRightControl},
+      {UIKeyModifierAlternate, GHOST_kKeyLeftAlt, GHOST_kKeyRightAlt},
+      {UIKeyModifierCommand, GHOST_kKeyLeftOS, GHOST_kKeyRightOS},
+  };
+  for (const auto &m : mods) {
+    const bool flag = (press.modifier_flags & m.flag) != 0;
+    const bool left = g_keyboard_modifiers_held[GHOST_KEY_MODIFIER_TO_INDEX(m.left)];
+    const bool right = g_keyboard_modifiers_held[GHOST_KEY_MODIFIER_TO_INDEX(m.right)];
+    if (flag && !left && !right) {
+      ghost_ios_modifier_set(this, window, m.left, true);
+    }
+    else if (!flag) {
+      ghost_ios_modifier_set(this, window, m.left, false);
+      ghost_ios_modifier_set(this, window, m.right, false);
+    }
+  }
+
+  char utf8[6] = {0};
+  if (ghost_ios_key_types(key) &&
+      (press.modifier_flags & (UIKeyModifierCommand | UIKeyModifierControl)) == 0)
+  {
+    ghost_ios_key_text(press.characters, utf8);
+  }
+  if (key == GHOST_kKeyUnknown && utf8[0] == '\0') {
+    return GHOST_kFailure; /* A key Blender has no name for, typing nothing. */
+  }
+
+  /* A second press of a held key (its release went elsewhere): the old one lets go first. */
+  for (auto it = g_keys_held.begin(); it != g_keys_held.end(); ++it) {
+    if (it->usage == press.usage) {
+      if (window_manager_->getWindowFound(it->window)) {
+        pushEvent(std::make_unique<GHOST_EventKey>(
+            getMilliSeconds(), GHOST_kEventKeyUp, it->window, it->key, false));
+      }
+      g_keys_held.erase(it);
+      break;
+    }
+  }
+  GHOST_IOSHeldKey held = {press.usage, window, key, {0}};
+  memcpy(held.utf8, utf8, sizeof(utf8));
+  g_keys_held.push_back(held);
+  pushEvent(std::make_unique<GHOST_EventKey>(
+      getMilliSeconds(), GHOST_kEventKeyDown, window, key, false, utf8));
+
+  /* This key repeats while it is held (the last key pressed, as on a desktop). */
+  ghost_ios_key_repeat_stop();
+  g_key_repeat_usage = press.usage;
+  const long usage = press.usage;
+  g_key_repeat_timer = [[NSTimer
+      scheduledTimerWithTimeInterval:ghost_ios_key_repeat_interval
+                             repeats:YES
+                               block:^(NSTimer * /*timer*/) {
+                                 GHOST_SystemIOS *system = static_cast<GHOST_SystemIOS *>(
+                                     GHOST_ISystem::getSystem());
+                                 auto it = std::find_if(
+                                     g_keys_held.begin(),
+                                     g_keys_held.end(),
+                                     [&](const GHOST_IOSHeldKey &h) { return h.usage == usage; });
+                                 if (system == nullptr || it == g_keys_held.end() ||
+                                     !system->getWindowManager()->getWindowFound(it->window))
+                                 {
+                                   ghost_ios_key_repeat_stop();
+                                   return;
+                                 }
+                                 if (!GHOST_iosKeysReachBlender()) {
+                                   /* A native field or Blender's own text entry took the
+                                    * keyboard (the key opened it): the key lets go here. */
+                                   system->pushEvent(std::make_unique<GHOST_EventKey>(
+                                       system->getMilliSeconds(),
+                                       GHOST_kEventKeyUp,
+                                       it->window,
+                                       it->key,
+                                       false));
+                                   g_keys_held.erase(it);
+                                   ghost_ios_key_repeat_stop();
+                                   return;
+                                 }
+                                 system->pushEvent(
+                                     std::make_unique<GHOST_EventKey>(system->getMilliSeconds(),
+                                                                      GHOST_kEventKeyDown,
+                                                                      it->window,
+                                                                      it->key,
+                                                                      true,
+                                                                      it->utf8));
+                               }] retain];
+  /* The first repeat after the delay, the next ones at the interval. */
+  g_key_repeat_timer.fireDate = [NSDate dateWithTimeIntervalSinceNow:ghost_ios_key_repeat_delay];
+  return GHOST_kSuccess;
+}
+
+void GHOST_SystemIOS::releaseKeys()
+{
+  ghost_ios_key_repeat_stop();
+  for (const GHOST_IOSHeldKey &held : g_keys_held) {
+    if (window_manager_->getWindowFound(held.window)) {
+      pushEvent(std::make_unique<GHOST_EventKey>(
+          getMilliSeconds(), GHOST_kEventKeyUp, held.window, held.key, false));
+    }
+  }
+  g_keys_held.clear();
+  for (int i = 0; i < GHOST_KEY_MODIFIER_NUM; i++) {
+    ghost_ios_modifier_set(this, nullptr, GHOST_KEY_MODIFIER_FROM_INDEX(i), false);
   }
 }
 

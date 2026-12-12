@@ -12,13 +12,16 @@ screen space. And ... turn off ... under viewport overlays ... text ... for defa
   cursor ... and turn off origins as well ... keep them off when we start it up";
   `wm_ios_native_ui.cc`, `touch_gizmo_pending`);
   a file of the person's own keeps its own.
-- Every launch: the puck as its dot, the standard gap right of the Undo and Redo group, level with
-  its middle (`sharit_touch_layout.mm`, `sk_placePuckHome`); a tap opens it (the stick and L1/L2
-  above it).
+- Every launch: the puck as its dot at the bottom left, the standard gap right of the tool column
+  (the Undo and Redo group's column) and above the window's bottom (-=S=- interface, 12-09:
+  decision 44 amended, "the puck is there, but it's minimized"; `sharit_touch_layout.mm`,
+  `sk_placePuckHome`), unless the person dragged it elsewhere; a tap opens it (the stick and
+  L1/L2 above it).
 """
 
 import time
 
+import test_hidden_by_default as hb  # noqa: E402
 import test_puck_stick as ps
 
 VIEWS = ("result = {}\n"
@@ -48,8 +51,11 @@ def _mid(r):
 
 
 def test_a_launch_starts_the_puck_as_its_dot_beside_undo(b):
-    """Quit and launched again: the puck is its dot, a small gap right of Undo and Redo, level
-    with their middle; a tap opens it, with the stick and L1/L2 above."""
+    """Quit and launched again: the puck is its dot, a small gap right of the column of Undo and
+    Redo and above the window's bottom; a tap opens it, with the stick and L1/L2 above."""
+    # (A place a person dragged the dot to is kept and wins at launch, by design: the puck tests
+    # that drag it leave one on the copy, so it is forgotten first, as on a new iPad.)
+    hb._forget_place(b)
     b.quit()
     b.launch()
     b.reset()
@@ -58,8 +64,11 @@ def test_a_launch_starts_the_puck_as_its_dot_beside_undo(b):
         c = ps._controls(b)
         dot, undo = c["group"], c["undo"]
         gap = dot[0] - (undo[0] + undo[2])
-        return c["collapsed"] and 4.0 <= gap <= 20.0 and abs(_mid(dot)[1] - _mid(undo)[1]) < 2.0
-    b.wait_until(placed, timeout=8.0, what="the dot beside Undo (%r)" % ps._controls(b))
+        below = window[1] + window[3] - (dot[1] + dot[3])
+        return c["collapsed"] and 4.0 <= gap <= 20.0 and 4.0 <= below <= 40.0
+    window = b.one(cls="SHTouchLayoutView")["f"]
+    b.wait_until(placed, timeout=8.0, what="the dot at the bottom left, right of the column (%r)"
+                 % ps._controls(b))
     c = ps._controls(b)
     assert c["group"][2] <= 32.0, "not the dot: %r" % c["group"]
     # Shown (the Mac bench's keyboard hides it), tapped: open, the stick and L1/L2 above.

@@ -52,6 +52,12 @@
 
 #include "grease_pencil_intern.hh"
 
+#ifdef WITH_APPLE_CROSSPLATFORM
+/* -=S=-: the latency measurement's step (the Pencil's sample is in the stroke from here on;
+ * `GHOST_SystemIOS.mm`, as a sculpt dab's in `draw_pbvh.cc`). Nothing unless it is measuring. */
+extern "C" void GHOST_iosLatencyStep();
+#endif
+
 #include <numeric>
 #include <optional>
 
@@ -1253,6 +1259,11 @@ void PaintOperation::on_stroke_begin(const bContext &C, const InputSample &start
 
   /* We're now starting to draw. */
   grease_pencil->runtime->is_drawing_stroke = true;
+  /* -=S=-: which stroke grows (the curve the start sample adds: the drawing's last, or its first
+   * with "Draw on Back"); until the stroke is done nothing else of the object changes here. */
+  grease_pencil->runtime->drawing_stroke_drawing = drawing_;
+  grease_pencil->runtime->drawing_stroke_on_back = (scene_->toolsettings->gpencil_flags &
+                                                    GP_TOOL_FLAG_PAINT_ONBACK) != 0;
 
   /* Initialize the start time to the current time. */
   start_time_ = BLI_time_now_seconds();
@@ -1272,6 +1283,9 @@ void PaintOperation::on_stroke_extended(const bContext &C, const InputSample &ex
 
   PaintOperationExecutor executor{*scene_};
   executor.execute(*this, C, extension_sample);
+#ifdef WITH_APPLE_CROSSPLATFORM
+  GHOST_iosLatencyStep();
+#endif
 
   DEG_id_tag_update(&grease_pencil->id, ID_RECALC_GEOMETRY);
   WM_event_add_notifier(&C, NC_GEOM | ND_DATA, grease_pencil);
@@ -1824,6 +1838,7 @@ void PaintOperation::on_stroke_done(const bContext &C)
 
   /* Now we're done drawing. */
   grease_pencil.runtime->is_drawing_stroke = false;
+  grease_pencil.runtime->drawing_stroke_drawing = nullptr;
 
   if (do_fill_guides_) {
     this->toggle_fill_guides_brush_off(C);

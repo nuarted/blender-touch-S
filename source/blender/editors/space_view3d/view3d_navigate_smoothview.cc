@@ -13,6 +13,7 @@
 #include "BLI_listbase.hh"
 #include "BLI_math_rotation_c.hh"
 #include "BLI_math_vector_c.hh"
+#include "BLI_time.hh"
 
 #include "BKE_context.hh"
 
@@ -534,6 +535,89 @@ static void view3d_smoothview_apply_from_timer(bContext *C, View3D *v3d, ARegion
   ED_region_tag_redraw(region);
 }
 
+/* -=S=- (12-09, decision 45): the camera's frame (its zoom and place in the view) eased as a
+ * view change is, for the navigation gizmo's camera button in a view whose rotation is the
+ * gizmo's alone and that is through the camera already (#view_camera_exec): the smooth view above
+ * moves a view's rotation, centre and distance, not these. One at a time, on the smooth view's
+ * own timer event and operator. */
+static struct {
+  wmTimer *timer = nullptr;
+  ARegion *region = nullptr;
+  float from[3] = {};
+  float to[3] = {};
+  double start = 0.0;
+  double duration = 0.0;
+} g_camera_frame;
+
+static void camera_frame_set(RegionView3D *rv3d, const float value[3])
+{
+  rv3d->camzoom = value[0];
+  rv3d->camdx = value[1];
+  rv3d->camdy = value[2];
+}
+
+void view3d_camera_frame_ease(bContext *C,
+                              ARegion *region,
+                              const float to[3],
+                              const int smooth_viewtx)
+{
+  RegionView3D *rv3d = static_cast<RegionView3D *>(region->regiondata);
+  wmWindowManager *wm = CTX_wm_manager(C);
+  wmWindow *win = CTX_wm_window(C);
+  if (g_camera_frame.timer) {
+    /* (A file load frees a window's timers; the removal looks the timer up first.) */
+    WM_event_timer_remove(wm, nullptr, g_camera_frame.timer);
+    g_camera_frame.timer = nullptr;
+  }
+  if (smooth_viewtx <= 0 || win == nullptr) {
+    camera_frame_set(rv3d, to);
+    ED_region_tag_redraw(region);
+    return;
+  }
+  g_camera_frame.region = region;
+  g_camera_frame.from[0] = rv3d->camzoom;
+  g_camera_frame.from[1] = rv3d->camdx;
+  g_camera_frame.from[2] = rv3d->camdy;
+  copy_v3_v3(g_camera_frame.to, to);
+  g_camera_frame.start = BLI_time_now_seconds();
+  g_camera_frame.duration = double(smooth_viewtx) / 1000.0;
+  g_camera_frame.timer = WM_event_timer_add(wm, win, TIMER1, 1.0 / 100.0);
+}
+
+/** A step on the timer's event; true when the event was this ease's. */
+static bool camera_frame_step(bContext *C, ARegion *region, const wmEvent *event)
+{
+  if (g_camera_frame.timer == nullptr || g_camera_frame.timer != event->customdata) {
+    return false;
+  }
+  if (region != g_camera_frame.region) {
+    /* Every 3D view hears a timer; the one eased takes the step. */
+    return true;
+  }
+  RegionView3D *rv3d = static_cast<RegionView3D *>(region->regiondata);
+  const double duration = g_camera_frame.duration;
+  const float step = duration > 0.0 ?
+                         float((BLI_time_now_seconds() - g_camera_frame.start) / duration) :
+                         1.0f;
+  if (rv3d->persp != RV3D_CAMOB || step >= 1.0f) {
+    if (rv3d->persp == RV3D_CAMOB) {
+      camera_frame_set(rv3d, g_camera_frame.to);
+    }
+    WM_event_timer_remove(CTX_wm_manager(C), CTX_wm_window(C), g_camera_frame.timer);
+    g_camera_frame.timer = nullptr;
+    g_camera_frame.region = nullptr;
+  }
+  else {
+    /* The smooth view's own ease (#view3d_smoothview_apply_with_interp's caller). */
+    const float ease = (3.0f * step * step - 2.0f * step * step * step);
+    float value[3];
+    interp_v3_v3v3(value, g_camera_frame.from, g_camera_frame.to, ease);
+    camera_frame_set(rv3d, value);
+  }
+  ED_region_tag_redraw(region);
+  return true;
+}
+
 static wmOperatorStatus view3d_smoothview_invoke(bContext *C,
                                                  wmOperator * /*op*/,
                                                  const wmEvent *event)
@@ -541,6 +625,11 @@ static wmOperatorStatus view3d_smoothview_invoke(bContext *C,
   View3D *v3d = CTX_wm_view3d(C);
   ARegion *region = CTX_wm_region(C);
   RegionView3D *rv3d = static_cast<RegionView3D *>(region->regiondata);
+
+  if (camera_frame_step(C, region, event)) {
+    /* (Passed on: the other 3D views hear the same event.) */
+    return OPERATOR_PASS_THROUGH;
+  }
 
   /* Escape if not our timer. */
   if (rv3d->smooth_timer == nullptr || rv3d->smooth_timer != event->customdata) {

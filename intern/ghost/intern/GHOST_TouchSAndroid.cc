@@ -127,6 +127,30 @@ GHOST_ISystem::IOSCursorFn GHOST_ISystem::getIOSCursorCallback()
   return g_cursor_fn;
 }
 
+/* -=S=- 1.04 (editors, 12-09; decision 44), as `GHOST_WindowIOS.mm`: whether the input
+ * table's last answer for a finger was given working with fingers (Preferences > Input >
+ * Work with), and whether Pencil mode is chosen. Set by Blender with each finger answer
+ * (#wm_ghost_ios_input_action). */
+static bool g_finger_answer_fingers_work = false;
+static bool g_pencil_mode = false;
+static const GHOST_TouchSAndroid *g_touch_s = nullptr;
+
+extern "C" void GHOST_iosFingerAnswerFingersWork(bool on)
+{
+  g_finger_answer_fingers_work = on;
+}
+
+extern "C" void GHOST_iosPencilModeSet(bool on)
+{
+  g_pencil_mode = on;
+}
+
+/* Window pixels per point: a point is one dp here (see #GHOST_TouchSAndroid::ptToPx). */
+extern "C" float GHOST_iosPixelsPerPoint(void * /*ghost_window*/)
+{
+  return g_touch_s ? g_touch_s->pixelsPerPoint() : 2.0f;
+}
+
 /** \} */
 
 /* -------------------------------------------------------------------- */
@@ -207,7 +231,10 @@ static bool tool_is_finger(const int32_t tool)
          tool != AMOTION_EVENT_TOOL_TYPE_MOUSE;
 }
 
-GHOST_TouchSAndroid::GHOST_TouchSAndroid(GHOST_SystemAndroid *system) : system_(system) {}
+GHOST_TouchSAndroid::GHOST_TouchSAndroid(GHOST_SystemAndroid *system) : system_(system)
+{
+  g_touch_s = this;
+}
 
 bool GHOST_TouchSAndroid::enabled()
 {
@@ -485,7 +512,19 @@ void GHOST_TouchSAndroid::fingerAdd(AInputEvent *event, const size_t index, cons
       }
       sendButton(GHOST_kButtonMaskLeft, false, GHOST_TABLET_DATA_NONE);
     }
-    if (pan_began_ && !is_nav_action(pan_action_)) {
+    if (pan_began_ && pan_fingers_work_ && pan_action_ == GHOST_kIOSInputLeftDrag) {
+      /* -=S=- 1.04: a finger's stroke (working with fingers) that a second finger joins ends
+       * where it is: the button is let go and the fingers pan or zoom. */
+      if (const Finger *p = fingerFind(primary_id_)) {
+        sendCursor(p->x, p->y, GHOST_TABLET_DATA_NONE);
+      }
+      sendButton(GHOST_kButtonMaskLeft, false, GHOST_TABLET_DATA_NONE);
+      pan_began_ = false;
+      pan_action_ = GHOST_kIOSInputNone;
+      pan_fingers_work_ = false;
+      multi_ = true;
+    }
+    else if (pan_began_ && !is_nav_action(pan_action_)) {
       /* A drag runs with the first finger: the others are not part of it. */
       extra_ignored_ = true;
       cursor_to_finger = false;
@@ -612,7 +651,9 @@ void GHOST_TouchSAndroid::fingerRemove(const int32_t id, const uint64_t time, co
 void GHOST_TouchSAndroid::panBegin(const Finger &f)
 {
   pan_began_ = true;
+  g_finger_answer_fingers_work = false;
   pan_action_ = action(GHOST_kIOSGestureDrag, GHOST_kIOSPointerFinger, down_x_, down_y_);
+  pan_fingers_work_ = g_finger_answer_fingers_work;
   pan_flick_action_ = action(GHOST_kIOSGestureFlick, GHOST_kIOSPointerFinger, down_x_, down_y_);
   pan_acc_x_ = pan_acc_y_ = 0.0f;
   /* The travel since the finger landed; the moves before the drag was known are not sent. */
@@ -667,6 +708,7 @@ void GHOST_TouchSAndroid::panEnd(const Finger &f, const bool ended)
 {
   const int pan_action = pan_action_;
   pan_began_ = false;
+  pan_fingers_work_ = false;
   pan_action_ = GHOST_kIOSInputNone;
   if (is_tool_drag_action(pan_action)) {
     return;
@@ -860,7 +902,24 @@ void GHOST_TouchSAndroid::holdCheck()
   if (std::hypot(p->x - down_x_, p->y - down_y_) > ptToPx(S_HOLD_ALLOWABLE_PT)) {
     return;
   }
-  switch (action(GHOST_kIOSGestureHold, GHOST_kIOSPointerFinger, p->x, p->y)) {
+  int hold_action = action(GHOST_kIOSGestureHold, GHOST_kIOSPointerFinger, p->x, p->y);
+  /* -=S=- 1.03/1.04: a hand resting while the stylus draws is not a hold. In Pencil mode, where
+   * a click paints, a hand resting between strokes opens no context menu either: the stylus
+   * hovered within the last half second or lifted within the last second and a half. */
+  if (stylus_down_) {
+    hold_action = GHOST_kIOSInputNone;
+  }
+  else if (hold_action == GHOST_kIOSInputRightClick && g_pencil_mode) {
+    const uint64_t t = now();
+    const bool recent = (stylus_hover_known_ && t - stylus_hover_time_ < 500) ||
+                        (stylus_lift_known_ && t - stylus_lift_time_ < 1500);
+    if (recent && action(GHOST_kIOSGestureTap, GHOST_kIOSPointerFinger, p->x, p->y) ==
+                      GHOST_kIOSInputCursorMove)
+    {
+      hold_action = GHOST_kIOSInputNone;
+    }
+  }
+  switch (hold_action) {
     case GHOST_kIOSInputLeftHoldThenRightClick:
       /* The press goes to Blender at once (it picks up what is under the finger); a lift that
        * never moved makes it the context menu. */
@@ -1040,6 +1099,10 @@ void GHOST_TouchSAndroid::stylusHover(AInputEvent *event, const int32_t action_t
   stylusSideButton(event, tablet);
   const bool follows = action(GHOST_kIOSGestureHover, GHOST_kIOSPointerPencil, x, y) ==
                        GHOST_kIOSInputCursorMove;
+  if (!exit) {
+    stylus_hover_time_ = now();
+    stylus_hover_known_ = true;
+  }
   if (exit) {
     /* Out of range: the cursor is parked outside the window a moment later (hoverExitCheck),
      * unless the hover moves nothing here (a running tool's value must not jump). */
@@ -1107,6 +1170,8 @@ int32_t GHOST_TouchSAndroid::stylusMotion(AInputEvent *event, const int32_t acti
         break;
       }
       stylus_down_ = false;
+      stylus_lift_time_ = now();
+      stylus_lift_known_ = true;
       if (stylus_drag_.action == GHOST_kIOSInputNone) {
         sendCursor(x, y, tablet);
         sendButton(GHOST_kButtonMaskLeft, false, tablet);

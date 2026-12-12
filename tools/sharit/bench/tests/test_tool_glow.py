@@ -2,18 +2,17 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-"""The tool in use in Touch's tool column, lit as a solid accent key with a glowing edge (the
-user, 12-07, comparing with their Joy-Con status app: "It's like solid blue, but then if you look
-on the edges, it's glowing, like around the perimeter ... Instead of the faded blue gradient we
-have now, I want this solid look with a glowing perimeter around it to really make it pop";
-12-06: "Have the icon turn white"). `sharit_touch_layout.mm`, `tool_lit` / `SHToolGlow`: its
-icon white on a key filled with the accent (inset 3 pt in the button), the accent's light around
-the key's edge.
+"""The tool in use in Touch's tool column, lit as the lit menu row is (-=S=-, 12-09, the user:
+"copy the exact code, whatever highlighting that object and use that ... the new way we
+highlight": the subdued blue glass with dimension, "not just the flat color blue", and on it the
+row's yellow, not white). `sharit_touch_layout.mm`, `tool_lit` / `SHToolGlow`: over the dark
+interface a highlight glass (`SKMakeHighlightGlass`, inset 3 pt in the button) tinted with
+`SKTheme.accentFill`, the icon in `SKTheme.accentContent`. (Before 12-09: a solid bright key, a
+glowing edge, a white icon.) Over the light canvas the same (`test_light_canvas.py`).
 
-Judged in the app's own picture (what a person sees): the active tool's brightest pixels are
-white (its icon); the key's corners and its middle around the icon are the solid accent
-(`SKTheme.accent`, the system's blue: the same blue as the open Tools button's toolbox); between
-the key's edge and the button's, the accent's light (blue, though not the solid key)."""
+Judged in the app's own picture (what a person sees): the tool's brightest pixels are the yellow
+(its icon); the glass's corners and its middle around the icon are a subdued blue (the system
+blue's hue, darker than the bright key it replaced); no bright blue anywhere on it."""
 
 import colorsys
 import os
@@ -39,7 +38,21 @@ def _mean(colours):
     return tuple(sum(c[i] for c in colours) / len(colours) for i in range(3))
 
 
-def test_the_tool_in_use_glows_and_its_icon_is_white(b):
+def _is_yellow(c):
+    """The lit menu row's yellow (`SKTheme.menuHighlightContent`, rgb 255 176 43), as the
+    picture shows it, blended a little with what lies under the glyph's edge."""
+    r, g, b_ = c
+    return r > 200 and 130 < g < 215 and b_ < 130
+
+
+def _is_lit_glass(c):
+    """The lit row's glass: the system blue's hue, subdued (the bright key it replaced was
+    value 1.0)."""
+    h, s, v = colorsys.rgb_to_hsv(*(x / 255.0 for x in c))
+    return 0.53 < h < 0.65 and s > 0.35 and 0.2 < v < 0.82
+
+
+def test_the_tool_in_use_is_lit_glass_and_its_icon_is_yellow(b):
     b.reset()
     fold._settled(b, True)
     time.sleep(0.6)
@@ -48,28 +61,21 @@ def test_the_tool_in_use_glows_and_its_icon_is_white(b):
     grid, w, h = _pixels(b, tool)
     colours = list(grid.values())
     bright = sorted(colours, key=lambda c: -sum(c))[:max(10, len(colours) // 25)]
-    assert min(_mean(bright)) > 200, "the icon is not white: %r" % (_mean(bright),)
-    # The key (inset 3 pt): its corners, 3 to 6 pt inside it, the solid accent. (Not the bottom
-    # right one: the tool's variants mark, a small white triangle, is drawn there.)
-    for name, xs, ys in (("top left", (6, 9), (6, 9)), ("top right", (w - 9, w - 6), (6, 9)),
-                         ("bottom left", (6, 9), (h - 9, h - 6))):
-        c = _mean([v for (cx, cy), v in grid.items()
-                   if xs[0] <= cx <= xs[1] and ys[0] <= cy <= ys[1]])
-        assert fold._is_accent(c), "the key's %s corner is not the solid accent: %r" % (name, c)
-    # Its middle around the icon: the solid accent too (the bluest there).
+    assert _is_yellow(_mean(bright)), "the icon is not the lit row's yellow: %r" % (_mean(bright),)
+    # The glass (inset 3 pt): along its left and right edges, between the glass's edge and the
+    # icon (Select Box's dashed square reaches the corners), the bluest there.
+    for name, xs in (("left", (4, 8)), ("right", (w - 8, w - 4))):
+        band = [v for (cx, cy), v in grid.items() if xs[0] <= cx <= xs[1] and abs(cy - h / 2) < 10]
+        c = _mean(sorted(band, key=lambda c: -(c[2] - c[0]))[:max(6, len(band) // 3)])
+        assert _is_lit_glass(c), "the glass's %s edge is not the lit row's blue: %r" % (name, c)
+    # Its middle around the icon (the bluest there): the same subdued blue.
     middle = [v for (cx, cy), v in grid.items() if abs(cx - w / 2) < 12 and abs(cy - h / 2) < 12]
     blue = _mean(sorted(middle, key=lambda c: -(c[2] - c[0]))[:max(10, len(middle) // 4)])
-    assert fold._is_accent(blue), "the key's middle is not the solid accent: %r" % (blue,)
-    gh, gs, gv = colorsys.rgb_to_hsv(*(x / 255.0 for x in blue))
-    assert 0.55 < gh < 0.63 and gs > 0.5 and gv > 0.6, (blue, gh)
-    # The glow: between the key's edge and the button's (its left and right, mid-height), the
-    # accent's light, blue though not the solid key.
-    for name, xs in (("left", (0.3, 2.2)), ("right", (w - 2.2, w - 0.3))):
-        band = _mean([v for (cx, cy), v in grid.items()
-                      if xs[0] <= cx <= xs[1] and abs(cy - h / 2) < 8])
-        bh = colorsys.rgb_to_hsv(*(x / 255.0 for x in band))[0]
-        assert band[2] - band[0] > 40 and 0.53 < bh < 0.65, (
-            "no accent glow at the key's %s edge: %r (hue %.3f)" % (name, band, bh))
+    assert _is_lit_glass(blue), "the glass's middle is not the lit row's blue: %r" % (blue,)
+    # No bright blue on it (the old key, system blue at full strength).
+    bright_blue = [v for v in colours if v[2] > 220 and v[2] - v[0] > 150]
+    assert len(bright_blue) < len(colours) // 50, (
+        "%d bright blue pixels of %d" % (len(bright_blue), len(colours)))
 
 
 def test_another_tool_has_its_own_colours_and_no_glow(b):

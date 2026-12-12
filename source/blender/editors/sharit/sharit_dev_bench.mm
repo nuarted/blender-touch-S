@@ -39,7 +39,9 @@
 #import <objc/runtime.h>
 
 #import "SKControl.h"
+#import "SKGlass.h"
 #import "SKOverlayList.h"
+#import "SKPullDown.h"
 #import "SKTheme.h"
 
 #include <dlfcn.h>
@@ -96,6 +98,8 @@ extern "C" void GHOST_iosPencilSettingBench(int ignore);
 extern "C" void GHOST_iosBenchGamepadSet(int on, uint32_t buttons, const float axes[6]);
 extern "C" void GHOST_iosBenchGamepadPower(int power_info);
 extern "C" void GHOST_iosBenchGamepadBattery(float level, int state);
+extern "C" bool GHOST_iosBenchKey(
+    long usage, const char *characters, const char *ignoring, long flags, bool down);
 /* The sculpt rail's Objects panel (`sharit_sculpt_objects.mm`): a held row shown and let go. */
 std::string sculpt_objects_dev_drop(const std::string &name, double x, double y, bool drop);
 
@@ -764,6 +768,25 @@ static void views_walk(UIView *view,
       entry[@"num"] = @(((UISlider *)view).value);
     }
   }
+  /* -=S=- (12-09) A glass view's corner radius as drawn (the kit's read, the system's own). */
+  if ([view isKindOfClass:SKGlassView.class]) {
+    entry[@"cr"] = @(std::round(((SKGlassView *)view).effectiveCornerRadius * 10.0) / 10.0);
+  }
+  /* And a control's own glass (a button's lit or pressed shape), which the list does not walk
+   * into. */
+  if ([view isKindOfClass:UIControl.class]) {
+    for (UIView *sub in view.subviews) {
+      if ([sub isKindOfClass:SKGlassView.class]) {
+        entry[@"gcr"] = @(std::round(((SKGlassView *)sub).effectiveCornerRadius * 10.0) / 10.0);
+        break;
+      }
+    }
+  }
+  /* -=S=- (interface, 12-10) A pull-down's menu open now, as UIKit tells the button: that a
+   * finger's tap opened it (UIKit shows the menu outside the app's views on the Mac). */
+  if ([view isKindOfClass:SKPullDownButton.class]) {
+    entry[@"mo"] = @(((SKPullDownButton *)view).isMenuOpen ? 1 : 0);
+  }
   if ([view isKindOfClass:UIScrollView.class]) {
     UIScrollView *scroll = (UIScrollView *)view;
     entry[@"scroll"] = @[
@@ -804,11 +827,28 @@ static void views_request_read(NSString *path)
       @"f" : rect_list(screen),
       @"key" : @(w.isKeyWindow ? 1 : 0),
       @"blender" : @(w == blender ? 1 : 0),
+      /* -=S=- (12-08): the light-canvas state as this window's views see it (the trait). */
+      @"lc" : @([w.traitCollection valueForNSIntegerTrait:SKLightCanvasTrait.class]),
     }];
     views_walk(w, index, -1, screen, views);
     index++;
   }
   const CGRect bounds = blender ? [blender convertRect:blender.bounds toWindow:nil] : CGRectZero;
+  /* -=S=- (12-09) A number that is not one (JSON refuses it, and the app stopped): 0 in its
+   * place, the view and key named in the log. */
+  for (NSMutableDictionary *entry in views) {
+    for (NSString *key in entry.allKeys) {
+      id v = entry[key];
+      NSArray *list = [v isKindOfClass:NSArray.class] ? v : @[ v ];
+      for (id n in list) {
+        if ([n isKindOfClass:NSNumber.class] && !std::isfinite([n doubleValue])) {
+          NSLog(@"SHARiT bench: view %@ %@ has %@ not a number", entry[@"c"], entry[@"a"], key);
+          entry[key] = [v isKindOfClass:NSArray.class] ? @[ @0, @0, @0, @0 ] : @0;
+          break;
+        }
+      }
+    }
+  }
   NSDictionary *root = @{
     @"token" : token ?: @"",
     @"screen" : rect_list(bounds),
@@ -1775,6 +1815,57 @@ static void gamepad_request_read(NSString *path)
   write_answer(@"sharit_gamepad.txt", [NSString stringWithFormat:@"done %@\n", token]);
 }
 
+/**
+ * `Documents/sharit_keyboard_request` (editors, 12-08): hardware keys, as UIKit gives them
+ * (`GHOST_iosBenchKey`): `id <token>`, then lines `down|up <usage> <flags> <text> <ignoring>`, the
+ * key's HID usage and #UIKeyModifierFlags in decimal, its text with and without the modifiers in
+ * UTF-8 hex (`-`: none). All lines at once, in order (the bench waits between requests for a held
+ * key). The answer, in `run/sharit_keyboard.txt`: `done <token>` and per line 1 (Blender took it)
+ * or 0 (a text field typed it, or not Blender's keys).
+ */
+static NSString *hex_text(NSString *hex)
+{
+  if ([hex isEqualToString:@"-"]) {
+    return @"";
+  }
+  NSMutableData *data = [NSMutableData data];
+  for (NSUInteger i = 0; i + 1 < hex.length; i += 2) {
+    const uint8_t byte = uint8_t(strtol([hex substringWithRange:NSMakeRange(i, 2)].UTF8String,
+                                        nullptr, 16));
+    [data appendBytes:&byte length:1];
+  }
+  return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+static void keyboard_request_read(NSString *path)
+{
+  NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+  [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+  NSString *token = @"";
+  NSMutableString *taken = [NSMutableString string];
+  for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
+  {
+    NSArray<NSString *> *w = [[line stringByTrimmingCharactersInSet:NSCharacterSet
+                                                                        .whitespaceCharacterSet]
+        componentsSeparatedByString:@" "];
+    if (w.count == 0 || w[0].length == 0) {
+      continue;
+    }
+    if ([w[0] isEqualToString:@"id"] && w.count > 1) {
+      token = w[1];
+    }
+    else if (([w[0] isEqualToString:@"down"] || [w[0] isEqualToString:@"up"]) && w.count >= 5) {
+      const bool took = GHOST_iosBenchKey(w[1].integerValue,
+                                          hex_text(w[3]).UTF8String,
+                                          hex_text(w[4]).UTF8String,
+                                          w[2].integerValue,
+                                          [w[0] isEqualToString:@"down"]);
+      [taken appendString:took ? @" 1" : @" 0"];
+    }
+  }
+  write_answer(@"sharit_keyboard.txt", [NSString stringWithFormat:@"done %@%@\n", token, taken]);
+}
+
 static MTKView *metal_view_in(UIView *view)
 {
   if ([view isKindOfClass:MTKView.class]) {
@@ -2010,6 +2101,11 @@ static void watcher_tick()
   if (access(gamepad.c_str(), F_OK) == 0) {
     g_last_request = now;
     gamepad_request_read([NSString stringWithUTF8String:gamepad.c_str()]);
+  }
+  const std::string keyboard = docs + "/sharit_keyboard_request";
+  if (access(keyboard.c_str(), F_OK) == 0) {
+    g_last_request = now;
+    keyboard_request_read([NSString stringWithUTF8String:keyboard.c_str()]);
   }
 }
 

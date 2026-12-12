@@ -5,11 +5,17 @@ Where the behaviour comes from:
 - Hardness is Blender's `Brush.hardness` (`rna_brush.cc`), the brush's own; Blender's tool
   settings show the same property (`properties_paint_common.py`, `row.prop(brush, "hardness")`).
 - Symmetry is one button (12-06, the user: "Get rid of the X, Y, and Z. I don't need to see
-  them"): it opens Blender's Symmetry popover (`VIEW3D_PT_sculpt_symmetry_for_topbar`,
-  `space_view3d.py`), whose Mirror row is the active mesh's `use_mirror_x / y / z`
-  (`rna_mesh.cc`), and it is lit (the accent, as Touch's switches) while any of the three is on
-  (the user: "if you have any of the mirrors X, Y, and Z selected, I want that symmetry icon to
-  be highlighted in blue"); VoiceOver hears which ("Mirror X, Z", or "No mirror").
+  them"). -=S=- 12-09 (the user: "if I just tap it, I want it to automatically just go to X
+  symmetry, because that's what I'm doing 99% of the time with symmetry ... if you want to change
+  that, you can hold down the butterfly and then change it to Y or Z or something else"): a tap
+  switches the active mesh's mirror (`use_mirror_x / y / z`, `rna_mesh.cc`): on is Mirror X
+  alone, or the axes it had when a tap last switched it off; off is all three off. A hold opens
+  Blender's Symmetry popover (`VIEW3D_PT_sculpt_symmetry_for_topbar`, `space_view3d.py`), whose
+  Mirror row is the same three, and switches nothing. The button is lit (its icon in
+  `SKTheme.accent`, as Touch's lit toggles: the lit menu row's yellow since the highlight glass,
+  12-09) while any of the three is on (the user: "if you have any of the mirrors X, Y, and Z
+  selected, I want that symmetry icon to be highlighted in blue"); VoiceOver hears which
+  ("Mirror X, Z", or "No mirror") and has the action "Symmetry Options" for what the hold opens.
 - The Subdivision popover's actions are SHARiT's shared sculpt actions
   (`ED_sharit_sculpt.hh`; the contract is `notes/sculpt-6a-contract.md`, written by the sculpt
   worker from the code): Subdivide is Blender's `object.multires_subdivide` (Catmull-Clark) and
@@ -29,6 +35,7 @@ Object Mode level, total levels]. In Sculpt Mode Blender's subdivide raises the 
 the total and leaves the Object Mode level where it was (seen: 0 after the first Subdivide);
 Level then sets both."""
 
+import math
 import os
 import sys
 import time
@@ -69,9 +76,10 @@ def _symmetry(b):
 
 
 def _open_symmetry(b):
-    """Blender's Symmetry popover, opened by a tap on the Symmetry button if it is not open."""
+    """Blender's Symmetry popover, opened by a hold on the Symmetry button if it is not open (a
+    tap switches the mirror, 12-09)."""
     if not b.find(ident=SYMMETRY_POPOVER, cls="SKSection"):
-        b.tap(_symmetry(b))
+        b.long_press(_symmetry(b), ms=800, settle=0.4)
         b.wait_for(ident=SYMMETRY_POPOVER, cls="SKSection", timeout=5.0)
         time.sleep(0.5)
     return b.one(ident=SYMMETRY_POPOVER, cls="SKSection")
@@ -93,19 +101,54 @@ def _close_symmetry(b):
         b.wait_gone(ident=SYMMETRY_POPOVER, cls="SKSection")
 
 
-def _blue_share(b, view):
-    """The share of the view's pixels in the app's picture (what a person sees) that are the
-    accent blue: Touch's lit icon (`SKTheme.accent`), not the plain white or grey one."""
+def _theme_rgb(b, name):
+    """`SKTheme`'s colour `name` as the app resolves it in its window's traits, as 0-255 RGB
+    (read from the app, so the test follows the theme, not numbers copied from it)."""
+    return tuple(b.py(b._OBJC + (
+        "_d = ctypes.c_double\n"
+        "_win = _msg(_msg(_scene, b'windows'), b'firstObject')\n"
+        "_tr = _msg(_win, b'traitCollection')\n"
+        "_c = _msg(_objc.objc_getClass(b'SKTheme'), b'%s')\n"
+        "_c = _msg(_c, b'resolvedColorWithTraitCollection:', _tr, argtypes=(ctypes.c_void_p,))\n"
+        "_v = [_d(), _d(), _d(), _d()]\n"
+        "_msg(_c, b'getRed:green:blue:alpha:', *[ctypes.byref(x) for x in _v], restype=ctypes.c_bool,\n"
+        "     argtypes=(ctypes.c_void_p,) * 4)\n"
+        "result = [round(x.value * 255) for x in _v[:3]]") % name))
+
+
+def _lit_share(b, view):
+    """Of the icon's ink (the view's pixels in the app's picture, what a person sees, that stand
+    out from the button's ground), the share in the lit icon's colour: a bare-icon toggle that is
+    on draws its icon in `SKTheme.accent` (since the highlight glass, 12-09: the lit menu row's
+    yellow; before, the blue); off, white or grey. The icon is thin lines, so most of its ink is
+    edge, a blend of the colour and the ground: a pixel counts when it lies on the line from the
+    ground to the accent (between 15 % and 110 % of the way, within 28 of the line)."""
+    lit = _theme_rgb(b, "accent")
     picture = b.picture("sculpt_symmetry_button")
     scale = b.picture_scale(picture, b.one(cls="SHTouchLayoutView")["f"][2])
     x, y, w, h = view.frame
-    blue = n = 0
-    for py in range(int(y * scale), int((y + h) * scale), 2):
-        for px in range(int(x * scale), int((x + w) * scale), 2):
-            r, g, bl = b.picture_rgb(picture, px, py)
-            n += 1
-            blue += bl > 150 and bl > r + 70
-    return blue / float(max(n, 1))
+    pixels = [b.picture_rgb(picture, px, py)
+              for py in range(int(y * scale), int((y + h) * scale), 2)
+              for px in range(int(x * scale), int((x + w) * scale), 2)]
+    # (The ground: the most common colour, the button's glass.)
+    counts = {}
+    for c in pixels:
+        k = tuple(v // 8 for v in c)
+        counts[k] = counts.get(k, 0) + 1
+    gk = max(counts, key=counts.get)
+    ground = [k * 8 + 4 for k in gk]
+    d = [lit[i] - ground[i] for i in range(3)]
+    dd = sum(v * v for v in d) or 1.0
+    ink = on = 0
+    for c in pixels:
+        e = [c[i] - ground[i] for i in range(3)]
+        if max(abs(v) for v in e) < 30:
+            continue
+        ink += 1
+        t = sum(e[i] * d[i] for i in range(3)) / dd
+        off = math.sqrt(sum((e[i] - t * d[i]) ** 2 for i in range(3)))
+        on += 0.15 <= t <= 1.1 and off < 28
+    return on / float(max(ink, 1))
 
 
 def _header(b, name, cls):
@@ -212,39 +255,160 @@ def test_hardness_is_the_brushs_own(b):
     assert _header(b, "Hardness", "SKNumberField").get("v") == "0.600"
 
 
+def _says(b, value):
+    b.wait_until(lambda: _symmetry(b).get("v") == value, what="the Symmetry button saying %s" % value)
+
+
+def _lit(b, lit, when):
+    time.sleep(0.4)
+    share = _lit_share(b, _symmetry(b))
+    if lit:
+        assert share > 0.6, "the Symmetry button is not lit %s (%.2f)" % (when, share)
+    else:
+        assert share < 0.15, "the Symmetry button is lit %s (%.2f)" % (when, share)
+
+
 def test_symmetry_is_the_meshs_mirror_and_lights_its_button(b):
-    """A tap on the Symmetry button opens Blender's Symmetry popover; its Mirror X and Z set the
-    mesh's `use_mirror_x / z`, and the button is lit (its icon the accent blue in the app's
-    picture, its value "Mirror X, Z") while any is on, plain with none ("No mirror"). A change
-    from a script shows too. (Not Undo: in Sculpt Mode Blender pushes no undo step for a property
-    edit, `ed_undo.cc` `ED_undo_is_legacy_compatible_for_property`, so a mirror switched in the
-    popover is not an undo step, and Undo takes back the step before it, here entering Sculpt
-    Mode. The button reads the mesh at each refresh, as it does after any change.)"""
+    """A tap on the Symmetry button switches the mesh's mirror: on is `use_mirror_x` alone, a
+    second tap clears all three; no popover opens. A hold opens Blender's Symmetry popover and
+    switches nothing; Y and Z chosen there, switched off by a tap, come back on the next tap. The
+    button is lit (its icon the accent colour in the app's picture, its value "Mirror X") while
+    any is on, plain with none ("No mirror"). A change from a script shows too. (Not Undo: in
+    Sculpt Mode Blender pushes no undo step for a property edit, `ed_undo.cc`
+    `ED_undo_is_legacy_compatible_for_property`, so a mirror switched here or in the popover is
+    not an undo step. The button reads the mesh at each refresh, as it does after any change.)"""
     _sculpt(b)
     assert b.py(MIRROR) == [False, False, False]
     symmetry = _symmetry(b)
     assert symmetry.get("v") == "No mirror", symmetry
-    assert _blue_share(b, symmetry) < 0.01, "the Symmetry button is lit with no mirror"
-    b.tap(_mirror(b, "X"))
-    b.wait_until(lambda: b.py(MIRROR) == [True, False, False], what="use_mirror_x on")
-    b.wait_until(lambda: _symmetry(b).get("v") == "Mirror X", what="the button saying Mirror X")
+    assert _lit_share(b, symmetry) < 0.15, "the Symmetry button is lit with no mirror"
+    # A tap: Mirror X alone, and no popover.
+    b.tap(_symmetry(b))
+    b.wait_until(lambda: b.py(MIRROR) == [True, False, False], what="use_mirror_x alone on a tap")
+    assert not b.find(ident=SYMMETRY_POPOVER, cls="SKSection"), "a tap opened the Symmetry popover"
+    _says(b, "Mirror X")
+    _lit(b, True, "with X on by a tap")
+    # A second tap: all off.
+    b.tap(_symmetry(b))
+    b.wait_until(lambda: b.py(MIRROR) == [False, False, False], what="no mirror on the second tap")
+    _says(b, "No mirror")
+    _lit(b, False, "after the second tap")
+    # A hold opens the options and switches nothing; Y and Z chosen there.
+    _open_symmetry(b)
+    assert b.py(MIRROR) == [False, False, False], "the hold switched the mirror: %r" % b.py(MIRROR)
+    b.tap(_mirror(b, "Y"))
+    b.wait_until(lambda: b.py(MIRROR) == [False, True, False], what="use_mirror_y on")
+    _says(b, "Mirror Y")
     b.tap(_mirror(b, "Z"))
-    b.wait_until(lambda: b.py(MIRROR) == [True, False, True], what="use_mirror_z on")
-    b.wait_until(lambda: _symmetry(b).get("v") == "Mirror X, Z", what="the button saying Mirror X, Z")
-    time.sleep(0.4)
-    assert _blue_share(b, _symmetry(b)) > 0.03, "the Symmetry button is not lit with X and Z on"
-    b.tap(_mirror(b, "X"))
-    b.tap(_mirror(b, "Z"))
-    b.wait_until(lambda: b.py(MIRROR) == [False, False, False], what="X and Z off again")
-    b.wait_until(lambda: _symmetry(b).get("v") == "No mirror", what="the button saying No mirror")
+    b.wait_until(lambda: b.py(MIRROR) == [False, True, True], what="use_mirror_z on")
+    _says(b, "Mirror Y, Z")
     _close_symmetry(b)
-    time.sleep(0.4)
-    assert _blue_share(b, _symmetry(b)) < 0.01, "the Symmetry button is still lit with no mirror"
+    _lit(b, True, "with Y and Z on")
+    # Off by a tap, on by a tap: Y and Z again.
+    b.tap(_symmetry(b))
+    b.wait_until(lambda: b.py(MIRROR) == [False, False, False], what="Y and Z off by a tap")
+    _says(b, "No mirror")
+    _lit(b, False, "with Y and Z switched off by a tap")
+    b.tap(_symmetry(b))
+    b.wait_until(lambda: b.py(MIRROR) == [False, True, True], what="Y and Z back on a tap")
+    _says(b, "Mirror Y, Z")
     # Set in the file: the button follows.
-    b.py("bpy.context.object.data.use_mirror_y = True")
-    b.wait_until(lambda: _symmetry(b).get("v") == "Mirror Y", what="the button following Blender")
-    time.sleep(0.4)
-    assert _blue_share(b, _symmetry(b)) > 0.03, "the Symmetry button is not lit with Y on"
+    b.py("m = bpy.context.object.data\nm.use_mirror_y = m.use_mirror_z = False")
+    _says(b, "No mirror")
+    _lit(b, False, "with the mirror switched off by a script")
+    b.py("bpy.context.object.data.use_mirror_x = True")
+    _says(b, "Mirror X")
+    _lit(b, True, "with X on by a script")
+
+
+# The app made busy by the mirror's own change, once: Blender evaluates the mesh again after the
+# switch (`rna_Mesh_update_draw`), and this handler of that evaluation holds the main thread, as
+# a heavy mesh or a first compile does.
+BUSY = r'''
+import bpy, time
+def _sharit_busy(scene, depsgraph=None):
+    ob = bpy.context.view_layer.objects.active
+    if ob is not None and ob.data.use_mirror_x:
+        bpy.app.handlers.depsgraph_update_post.remove(_sharit_busy)
+        bpy.app.driver_namespace['sharit_busy'] = True
+        time.sleep(%.2f)
+bpy.app.driver_namespace['sharit_busy'] = False
+bpy.app.handlers.depsgraph_update_post.append(_sharit_busy)
+'''
+BUSY_END = r'''
+import bpy
+for _h in list(bpy.app.handlers.depsgraph_update_post):
+    if getattr(_h, '__name__', '') == '_sharit_busy':
+        bpy.app.handlers.depsgraph_update_post.remove(_h)
+result = bool(bpy.app.driver_namespace.get('sharit_busy'))
+'''
+
+
+def _taps(view, times):
+    """Taps on `view` at `times` (ms), as one script of touches: each carries its own time, as
+    a real finger's does, however late the app takes it."""
+    x, y = view.frame[0] + view.frame[2] / 2.0, view.frame[1] + view.frame[3] / 2.0
+    out = []
+    for ms in times:
+        out += [(ms, 1, "b", x, y), (ms + 60, 1, "e", x, y)]
+    return out
+
+
+def test_symmetry_taps_made_while_the_app_is_busy_are_not_taken(b):
+    """The user's iPad, 12-09: the first tap froze the app for seconds and "I kind of kept tapping
+    it because I thought the whole program froze", and each of those taps then switched the
+    mirror again. Here the mirror's own change holds the app for a second and a half, and three
+    more taps are made meanwhile: the mirror stays as the first tap set it. Once the app has
+    caught up, a tap is taken again."""
+    _sculpt(b)
+    assert b.py(MIRROR) == [False, False, False]
+    b.py(BUSY % 1.5)
+    try:
+        b.touch(_taps(_symmetry(b), (0, 500, 900, 1300)))
+        time.sleep(1.0)
+        mirror = b.py(MIRROR)
+    finally:
+        was_busy = b.py(BUSY_END)
+    assert was_busy, "the app was not held busy by the mirror's change: the test shows nothing"
+    assert mirror == [True, False, False], \
+        "taps made while the app was busy were taken: the mirror is %r" % (mirror,)
+    _says(b, "Mirror X")
+    time.sleep(0.5)
+    b.tap(_symmetry(b))
+    b.wait_until(lambda: b.py(MIRROR) == [False, False, False], what="a tap taken once caught up")
+
+
+def test_symmetry_on_then_off_is_never_refused(b):
+    """With nothing slow, a deliberate on-then-off is two taps taken: half a second apart the
+    mirror ends off, and a third tap half a second later puts it on (no fixed wait after a
+    tap)."""
+    _sculpt(b)
+    assert b.py(MIRROR) == [False, False, False]
+    b.touch(_taps(_symmetry(b), (0, 500)))
+    time.sleep(0.8)
+    assert b.py(MIRROR) == [False, False, False], \
+        "on, then off half a second later, left the mirror %r" % b.py(MIRROR)
+    _says(b, "No mirror")
+    b.touch(_taps(_symmetry(b), (0, 500, 1000)))
+    time.sleep(0.8)
+    assert b.py(MIRROR) == [True, False, False], \
+        "three taps half a second apart left the mirror %r" % b.py(MIRROR)
+
+
+def test_voiceover_reaches_symmetrys_options_without_a_hold(b):
+    """The hold's options have a custom action, "Symmetry Options", and the hold's hint (as the
+    row's other switches with options, `test_header_hold.py`)."""
+    _sculpt(b)
+    v = _symmetry(b)
+    got = b.py(b._OBJC + (
+        "_v = ctypes.c_void_p(%d)\n"
+        "_s = lambda o: ctypes.string_at(_msg(o, b'UTF8String')).decode() if o else ''\n"
+        "_acts = _msg(_v, b'accessibilityCustomActions')\n"
+        "_n = _msg(_acts, b'count', restype=ctypes.c_ulong) if _acts else 0\n"
+        "result = [_s(_msg(_v, b'accessibilityHint'))] + [_s(_msg(_msg(_acts, b'objectAtIndex:', i,"
+        " argtypes=(ctypes.c_ulong,)), b'name')) for i in range(_n)]") % int(v["a"], 16))
+    assert got[0] == "Touch and hold for options.", got
+    assert got[1:] == ["Symmetry Options"], got
 
 
 # ---------------------------------------------------------------------------- the popover
@@ -576,8 +740,8 @@ def _wide(b, width, height):
             assert not b.find(text="Symmetry", cls=ROW), "Symmetry is also in Mode Options"
             b.tap(b.view3d_point(0.3, 0.8))
             b.wait_gone(cls=ROW)
-        # Symmetry's button at the right column's top opens its popover at every width.
-        b.tap(_column(b, "Symmetry", "SHSymmetryButton"))
+        # Symmetry's button at the right column's top opens its popover (on a hold) at every width.
+        b.long_press(_column(b, "Symmetry", "SHSymmetryButton"), ms=800, settle=0.4)
         b.wait_for(ident="VIEW3D_PT_sculpt_symmetry_for_topbar", cls="SKSection", timeout=5.0)
         b.tap(_beside_popover(b))
         b.wait_gone(ident="VIEW3D_PT_sculpt_symmetry_for_topbar", cls="SKSection")
@@ -738,8 +902,8 @@ def test_symmetry_and_subdivision_head_the_right_column_where_search_was(b):
     # The row no longer has them.
     assert not [v for v in top_row if v.text in ("Symmetry", "Subdivision")], [v.text for v in top_row]
     _picture(b, "sculpt_right_column")
-    # Their popovers, as before.
-    b.tap(_column(b, "Symmetry", "SHSymmetryButton"))
+    # Their popovers, as before (Symmetry's on a hold since 12-09).
+    b.long_press(_column(b, "Symmetry", "SHSymmetryButton"), ms=800, settle=0.4)
     b.wait_for(ident="VIEW3D_PT_sculpt_symmetry_for_topbar", cls="SKSection", timeout=5.0)
     b.tap(_beside_popover(b))
     b.wait_gone(ident="VIEW3D_PT_sculpt_symmetry_for_topbar", cls="SKSection")

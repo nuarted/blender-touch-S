@@ -28,15 +28,13 @@ NATIVE = {
     "Rendering": ("Timeline",),
     "UV Editing": ("UV Editor",),
     "Texture Paint": ("Image Editor",),
-    "Shading": ("Shader Editor", "Image Editor"),
+    "Shading": ("Shader Editor", "Image Editor", "File Browser"),
     "Compositing": ("Image Editor", "Timeline"),
-    "Geometry Nodes": ("Geometry Node Editor", "Timeline"),
+    "Geometry Nodes": ("Geometry Node Editor", "Timeline", "Spreadsheet"),
     "Scripting": ("Python Console",),
 }
 # ...and rows whose editor has none: Blender's own header stays under the bar.
 BLENDERS = {
-    "Shading": ("File Browser",),
-    "Geometry Nodes": ("Spreadsheet",),
 }
 
 

@@ -390,11 +390,25 @@ wmOperatorStatus view3d_touch_navigate(bContext *C, const wmEvent *event)
     return OPERATOR_FINISHED;
   }
 
+  /* -=S=- (12-09, decision 45): rotation by the gizmo only. One finger's drag pans as two
+   * fingers' does, so nothing goes dead; and through the camera (where the 2D templates open) the
+   * camera's frame moves and the view stays the camera's, as Blender's own pan there
+   * (#viewmove_apply). */
+  const bool gizmo_only = ED_view3d_rotation_gizmo_only(rv3d);
+  if (gizmo_only && rv3d->persp == RV3D_CAMOB &&
+      !ED_view3d_camera_lock_check(CTX_wm_view3d(C), rv3d))
+  {
+    const float event_ofs[2] = {-delta[0], -delta[1]};
+    ED_view3d_camera_view_pan(region, event_ofs);
+    ED_region_tag_redraw(region);
+    return OPERATOR_FINISHED;
+  }
+
   if (rv3d->persp == RV3D_CAMOB) {
     rv3d->persp = RV3D_PERSP;
   }
 
-  if (event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS) {
+  if ((event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS) || gizmo_only) {
     float view_location[3], dvec[3];
     negate_v3_v3(view_location, rv3d->ofs);
     const float zfac = ED_view3d_calc_zfac(rv3d, view_location);
@@ -433,11 +447,21 @@ static wmOperatorStatus viewrotate_invoke(bContext *C, wmOperator *op, const wmE
 #endif
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* Only scroll view with multiple fingers on iOS. (Not on Android: a mouse's middle button
-   * orbits there.) */
-  if (!(event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS)) {
+   * orbits there.)
+   * -=S=- (12-09): and from the navigation gizmo's ball, whose drag comes as a left button's
+   * (it was turned away here with every other, so the ball did nothing on the iPad). */
+  if (!(event->flag & WM_EVENT_MULTITOUCH_TWO_FINGERS) &&
+      !ED_view3d_navigate_gizmo_is_modal(CTX_wm_region(C)))
+  {
     return OPERATOR_FINISHED;
   }
 #endif
+
+  /* -=S=- (12-09, decision 45): rotation by the gizmo only: any other drag that would orbit
+   * pans. */
+  if (ED_view3d_rotation_gizmo_only_refuses(CTX_wm_region(C))) {
+    return view3d_navigate_invoke_impl(C, op, event, &ViewOpsType_move);
+  }
 
   return view3d_navigate_invoke_impl(C, op, event, &ViewOpsType_rotate);
 }

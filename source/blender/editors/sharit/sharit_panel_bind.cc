@@ -22,6 +22,7 @@
 #include "DNA_text_types.h"
 #include "DNA_texture_types.h"
 #include "DNA_userdef_types.h"
+#include "DNA_viewer_path_types.h"
 
 #include "BLI_listbase.hh"
 #include "BLI_math_base.hh"
@@ -119,6 +120,14 @@ Roots roots_from_context(bContext *C)
     wmWindow *main_win = wm ? wm->windows.first() : nullptr;
     bScreen *screen = main_win ? WM_window_get_active_screen(main_win) : nullptr;
     ScrArea *main_area = screen ? frame_main_area(screen) : nullptr;
+    /* SHARiT (editors, 12-08: decision 40) A drawer editor whose sidebar the drawer's bar shows
+     * in a popover (the Movie Clip editor's, #frame_drawer_sidebar_native): the set is about
+     * that editor, the popover's own area. */
+    if (ScrArea *own = CTX_wm_area(C); own && own != main_area && own->spacedata.first() &&
+                                        frame_drawer_sidebar_native(own->spacetype))
+    {
+      main_area = own;
+    }
     if (main_area && main_area->spacedata.first()) {
       roots.main_space = RNA_pointer_create_discrete(
           &screen->id, RNA_Space, main_area->spacedata.first());
@@ -438,10 +447,34 @@ bool binding_rebind(Binding &b, keys::IdCache &ids)
   return true;
 }
 
+std::string id_data_ref(const ID *id)
+{
+  if (id == nullptr || id->lib != nullptr || (id->flag & ID_FLAG_EMBEDDED_DATA)) {
+    return "";
+  }
+  return "id:" + std::string(id->name, 2) + ":" + std::string(id->name + 2);
+}
+
 PointerRNA resolve_data(const Roots &roots, StringRef data_path)
 {
   if (data_path.startswith("py:")) {
     return resolve_py_data(roots, std::string(data_path.substr(3)));
+  }
+  /* -=S=- (12-08): "id:<ID code>:<name>", a local data-block by its type's two letters and its
+   * name (Blender's `BKE_libblock_find_name`): the data an add-on's dialog or panel shows, read
+   * by SHARiT (`sharit_layout_reader.cc`, `sharit_popups.mm`). No Python: a set made at run time
+   * may name data this way, where `py:` is only for SHARiT's built-in sets. */
+  if (data_path.startswith("id:")) {
+    const StringRef rest = data_path.substr(3);
+    if (rest.size() < 4 || rest[2] != ':') {
+      return {};
+    }
+    short code = 0;
+    memcpy(&code, rest.data(), sizeof(code));
+    Main *bmain = roots.C ? CTX_data_main(roots.C) : G_MAIN;
+    ID *id = bmain ? BKE_libblock_find_name(bmain, code, std::string(rest.substr(3)).c_str(), nullptr) :
+                     nullptr;
+    return id ? RNA_id_pointer_create(id) : PointerRNA();
   }
   /* "<collection>[<index property>]": the collection's item at that index (a list's active item
    * where RNA has only its index: `annotation.layers[active_index]`, the property looked up on the
@@ -702,6 +735,34 @@ CondValue RnaResolver::resolve(StringRef name) const
     }
     const StringRef text_name = text->id.name + 2;
     return CondValue::boolean(text_name.endswith(".osl") || text_name.endswith(".oso"));
+  }
+  /* The Spreadsheet's header (`SPREADSHEET_HT_header._selection_filter_available`,
+   * `space_spreadsheet.py`): Show Only Selected applies (its viewer path starts at an Object, a
+   * mesh or point cloud in Edit Mode, curves in Edit or Sculpt Mode). */
+  if (name == "spreadsheet_selection_filter") {
+    const SpaceLink *sl = static_cast<const SpaceLink *>(roots_.space.data);
+    if (sl == nullptr || sl->spacetype != SPACE_SPREADSHEET) {
+      return CondValue::boolean(false);
+    }
+    const ViewerPath &path = reinterpret_cast<const SpaceSpreadsheet *>(sl)->geometry_id.viewer_path;
+    const ViewerPathElem *first = path.path.first();
+    if (first == nullptr || first->type != VIEWER_PATH_ELEM_TYPE_ID) {
+      return CondValue::boolean(false);
+    }
+    const ID *id = reinterpret_cast<const IDViewerPathElem *>(first)->id;
+    if (id == nullptr || GS(id->name) != ID_OB) {
+      return CondValue::boolean(false);
+    }
+    const Object *ob = reinterpret_cast<const Object *>(id);
+    switch (ob->type) {
+      case OB_MESH:
+      case OB_POINTCLOUD:
+        return CondValue::boolean(ob->mode == OB_MODE_EDIT);
+      case OB_CURVES:
+        return CondValue::boolean(ELEM(ob->mode, OB_MODE_SCULPT_CURVES, OB_MODE_EDIT));
+      default:
+        return CondValue::boolean(false);
+    }
   }
   if (name == "framerate_custom") {
     bool custom = false;

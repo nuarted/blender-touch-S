@@ -83,7 +83,15 @@ extern "C" void GHOST_iosSetNumberPad(const GHOST_IOSNumberPad *pad);
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
 {
   UIView *hit = [super hitTest:point withEvent:event];
-  if (hit == self || hit == self.rootViewController.view) {
+  /* -=S=- (12-08, GitHub issue 1): on iPadOS 26 UIKit puts a plain UIView between the window's
+   * drop-shadow view and the root view controller's view (iPadOS 27 has none). The root view lets
+   * a touch through by answering nil, so the hit is then that wrapper: neither the window nor the
+   * root view, and this window kept every touch meant for the window below. The app took no touch
+   * outside a native control ("it freezes when the welcome sheet closes"). Whatever the root view
+   * sits in is the window's own wrapping, never a control: all of it lets the touch through.
+   * (`isDescendantOfView:` holds for the view itself.) */
+  UIView *root = self.rootViewController.view;
+  if (hit == self || (hit != nil && root != nil && [root isDescendantOfView:hit])) {
     return nil;
   }
   return hit;

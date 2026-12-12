@@ -34,6 +34,24 @@ class GHOST_WindowIOS;
 
 GHOST_TKey convertKey(int rawCode, uint16_t recvChar, uint16_t /*keyAction*/);
 
+/**
+ * SHARiT (editors, 12-08): one press or release of a hardware keyboard's key, as UIKit gives it
+ * (`UIPress.key`, a #UIKey), for #GHOST_SystemIOS::handleKeyEvent. The strings are UTF-8 and may
+ * be null.
+ */
+struct GHOST_IOSKeyPress {
+  GHOST_IWindow *window;
+  /** `UIKey.keyCode`: the key's HID usage (keyboard page). */
+  long usage;
+  /** `UIKey.characters`: the text the key gives, the keyboard's layout and modifiers applied. */
+  const char *characters;
+  /** `UIKey.charactersIgnoringModifiers`: the same without the modifiers. */
+  const char *characters_ignoring;
+  /** `UIKey.modifierFlags` (#UIKeyModifierFlags). */
+  long modifier_flags;
+  bool down;
+};
+
 class GHOST_SystemIOS : public GHOST_System {
  public:
   /**
@@ -305,14 +323,18 @@ class GHOST_SystemIOS : public GHOST_System {
    */
   GHOST_TSuccess handleMouseEvent(void *eventPtr);
 
+#endif
+
   /**
-   * Handles a key event.
-   * \param eventPtr: An #NSEvent pointer (cast to `void *` to enable compilation in standard C++).
-   * \return Indication whether the event was handled.
+   * SHARiT (editors, 12-08): a hardware keyboard's key, pressed or released (\a eventPtr: a
+   * #GHOST_IOSKeyPress), as Blender's key events: the key, its text, the modifiers left and right,
+   * and the key's repeat while it is held (UIKit gives no repeats of its own). As
+   * #GHOST_SystemCocoa::handleKeyEvent does from an #NSEvent.
    */
   GHOST_TSuccess handleKeyEvent(void *eventPtr);
-
-#endif
+  /** Lets go of every hardware key Blender holds (the app leaves the foreground; the keys went to
+   * a native field mid-press), as releases, so that none stays held or repeats. */
+  void releaseKeys();
 
   /** SHARiT: make \a window Blender's active window (it was touched; windows may each be an iPad
    * window of their own). */

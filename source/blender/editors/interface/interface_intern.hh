@@ -1484,6 +1484,9 @@ void button_execute_end(bContext *C, ARegion *region, Button *but, void *active_
 void button_funcs_after_apply(bContext *C);
 /* SHARiT: the undo step a click on the button would queue (#button_execute queues none). */
 void button_undo_queue(Button *but);
+/* -=S=- (interface, 12-09) #button_execute with the value a number button is set to (the
+ * handler's value: a fresh one's is 0), as a typed or dragged value is applied. */
+void button_execute_value(bContext *C, ARegion *region, Button *but, double value);
 #endif
 void button_active_free(const bContext *C, Button *but);
 void button_semi_modal_state_free(const bContext *C, Button *but);

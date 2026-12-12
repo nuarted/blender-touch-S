@@ -71,6 +71,7 @@
   NSMutableArray<SKSegmentView *> *_segments;
   NSMutableArray<UIView *> *_dividers;
   UIView *_pill;
+  SKGlassView *_pill_glass;
   SKGlassView *_glass;
   NSMutableIndexSet *_selection;
   NSIndexSet *_selection_at_touch;
@@ -104,6 +105,11 @@
   _pill.userInteractionEnabled = NO;
   _pill.layer.cornerCurve = kCACornerCurveContinuous;
   [self addSubview:_pill];
+  /* -=S=- (12-09) The selected segment is the lit menu row's glass (#SKMakeHighlightGlass). */
+  _pill_glass = SKMakeHighlightGlass();
+  _pill_glass.frame = _pill.bounds;
+  _pill_glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  [_pill addSubview:_pill_glass];
 
   self.items = items;
   return self;
@@ -434,7 +440,7 @@
 
 - (UIColor *)sk_selectedFill
 {
-  return self.stateTint ?: SKTheme.accent;
+  return self.stateTint ?: SKTheme.accentFill;
 }
 
 - (void)sk_selectionChangedAnimated:(BOOL)animated
@@ -442,9 +448,13 @@
   void (^apply)(void) = ^{
     const CGFloat alpha = self.sk_contentAlpha;
     UIColor *fill = [self sk_selectedFill];
-    UIColor *on_text = SKTextColorOnColor(fill);
+    UIColor *on_text = self.stateTint ? SKTextColorOnColor(fill) : SKTheme.accentContent;
     const BOOL mixed = (self.propertyState & SKPropertyStateIndeterminate) != 0;
-    self->_pill.backgroundColor = fill;
+    /* (The accent's pill is the glass; a state's tint stays its flat colour.) */
+    /* (-=S=- 12-09) The lit blue under the glass too: a glass inside another glass (a popover, the
+     * dock) loses its own tint, so the fill under it keeps the blue, as the tool column's key. */
+    self->_pill.backgroundColor = self.stateTint ? fill : SKTheme.accentFill;
+    self->_pill_glass.hidden = self.stateTint != nil;
     self->_pill.alpha = alpha;
     for (NSUInteger i = 0; i < self->_segments.count; i++) {
       SKSegmentView *seg = self->_segments[i];

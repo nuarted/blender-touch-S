@@ -260,10 +260,50 @@ bool settings_sheet_show(const std::string &title,
                          std::function<void()> confirmed,
                          std::function<void()> cancelled);
 void settings_sheet_set_rows(void *retained_view, float width);
+/** -=S=- (editors, 12-09, one Import): the confirm button on or off (off: pressing it does
+ * nothing; on again with every new sheet); the rows taken down at once, the sheet kept (before
+ * the operator they are bound to is freed); a new title and the rows asked for again. */
+void settings_sheet_set_confirm_enabled(bool enabled);
+void settings_sheet_rows_clear();
+void settings_sheet_reload(const std::string &title, const std::string &described);
 bool settings_sheet_showing();
 /** Touch's native Preferences (`sharit_preferences.mm`, -=S=- 12-06): false when it can't show
  * now (then Blender's own opens). */
 bool preferences_sheet_show();
+/** The native sheet at Blender's current section (`U.space_data.section_active`): shown there,
+ * or, already up, switched to it (its rows made anew). False when that section isn't native or
+ * the sheet can't show: the caller opens Blender's own window, as before. */
+bool preferences_sheet_show_current();
+/** An add-on's sidebar category (Blender's N panel) shown natively in the dock: true when the
+ * layout reader reads every panel of it whole (`sharit_panels.mm`), false otherwise (nothing
+ * changes: editors' dock tab opens Blender's sidebar). The main editor is the frame's. */
+bool addon_sidebar_native_show(bContext *C, ScrArea *main_area, const std::string &category);
+/** The category the dock shows natively now ("" none). */
+std::string addon_sidebar_native_shown();
+/** The dock back to Properties' own tab. */
+void addon_sidebar_native_clear();
+
+/* -=S=- (interface, 12-09) The 3D view's own sidebar in Touch (`sharit_panels.mm`): a Liquid
+ * Glass panel at the window's trailing edge; Blender keeps whether it is open (the region's
+ * hidden flag) and its chosen tab (the region's active category). */
+/** The main 3D view's sidebar categories that have a panel Blender would show now, in the
+ * order Blender registered them (Item, Tool, View, then add-ons'). With `r_addon_only`, the
+ * categories only add-ons fill go there instead (the sidebar's More menu), in the same order. */
+std::vector<std::string> view3d_sidebar_categories(bContext *C,
+                                                   wmWindow *win,
+                                                   std::vector<std::string> *r_addon_only = nullptr);
+/** The chosen category among `categories` (Blender's latest chosen that shows; else the first). */
+std::string view3d_sidebar_category(wmWindow *win, const std::vector<std::string> &categories);
+void view3d_sidebar_category_set(wmWindow *win, const std::string &category);
+/** Whether the main editor is a 3D view whose sidebar Blender has open. */
+bool view3d_sidebar_open(wmWindow *win);
+/** A view of the chosen category's panels (retained; null: no main 3D view). */
+void *view3d_sidebar_view(wmWindow *win);
+void view3d_sidebar_view_refresh(void *view, bContext *C, wmWindow *win, const std::string &category);
+/** The category the native sidebar refreshed on last holds an add-on's panel the layout reader
+ * doesn't read whole: Blender's own sidebar draws that category in the native panel's place (its
+ * tabs lead back), so nothing an add-on draws is out of reach. -=S=- (interface, 12-09) */
+bool view3d_sidebar_blender_draws();
 bool preferences_sheet_showing();
 void preferences_sheet_close();
 /** -=S=- (12-07, Preferences > Add-ons): one add-on's own Preferences (drawn by the add-on's

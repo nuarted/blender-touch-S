@@ -58,6 +58,41 @@ const char *const k_header_sequence_editor = R"JSON(
       ]
     },
     {
+      "id": "playback", "side": "leading", "when": "workspace.sequencer_scene and view_type in {'SEQUENCER', 'SEQUENCER_PREVIEW'}",
+      "rows": [
+        {"kind": "popover", "popover": "TIME_PT_playback", "icon": "OPTIONS"},
+        {"kind": "toggle", "prop": "workspace.sequencer_scene.tool_settings.use_keyframe_insert_auto"},
+        {"kind": "popover", "popover": "TIME_PT_keyframing", "icon": "KEYTYPE_KEYFRAME_VEC"}
+      ]
+    },
+    {
+      "id": "transport", "side": "leading", "when": "workspace.sequencer_scene and view_type in {'SEQUENCER', 'SEQUENCER_PREVIEW'}",
+      "rows": [
+        {"kind": "operator", "operator": "screen.frame_jump", "props": {"end": false}, "icon": "REW", "text": "Jump to Start"},
+        {"kind": "operator", "operator": "screen.time_jump", "props": {"backward": true}, "icon": "FRAME_PREV", "text": "Jump Back"},
+        {"kind": "operator", "operator": "screen.keyframe_jump", "props": {"next": false}, "icon": "PREV_KEYFRAME", "text": "Previous Keyframe"},
+        {"kind": "operator", "operator": "screen.animation_play", "props": {"reverse": true}, "icon": "PLAY_REVERSE", "text": "Play Reversed", "when": "not window.screen.is_animation_playing"},
+        {"kind": "operator", "operator": "screen.animation_play", "icon": "PLAY", "text": "Play", "when": "not window.screen.is_animation_playing"},
+        {"kind": "operator", "operator": "screen.animation_pause", "icon": "PAUSE", "text": "Pause", "when": "window.screen.is_animation_playing"},
+        {"kind": "operator", "operator": "screen.keyframe_jump", "props": {"next": true}, "icon": "NEXT_KEYFRAME", "text": "Next Keyframe"},
+        {"kind": "operator", "operator": "screen.time_jump", "props": {"backward": false}, "icon": "FRAME_NEXT", "text": "Jump Forward"},
+        {"kind": "operator", "operator": "screen.frame_jump", "props": {"end": true}, "icon": "FF", "text": "Jump to End"},
+        {"kind": "popover", "popover": "TIME_PT_playback_options"}
+      ]
+    },
+    {
+      "id": "frame", "side": "trailing", "when": "workspace.sequencer_scene and view_type in {'SEQUENCER', 'SEQUENCER_PREVIEW'}",
+      "rows": [
+        {"kind": "number", "prop": "workspace.sequencer_scene.frame_current", "text": "-", "when": "not workspace.sequencer_scene.show_subframe"},
+        {"kind": "number", "prop": "workspace.sequencer_scene.frame_float", "text": "-", "when": "workspace.sequencer_scene.show_subframe"},
+        {"kind": "toggle", "prop": "workspace.sequencer_scene.use_preview_range"},
+        {"kind": "number", "prop": "workspace.sequencer_scene.frame_start", "text": "Start", "when": "not workspace.sequencer_scene.use_preview_range"},
+        {"kind": "number", "prop": "workspace.sequencer_scene.frame_end", "text": "End", "when": "not workspace.sequencer_scene.use_preview_range"},
+        {"kind": "number", "prop": "workspace.sequencer_scene.frame_preview_start", "text": "Start", "when": "workspace.sequencer_scene.use_preview_range"},
+        {"kind": "number", "prop": "workspace.sequencer_scene.frame_preview_end", "text": "End", "when": "workspace.sequencer_scene.use_preview_range"}
+      ]
+    },
+    {
       "id": "preview", "side": "trailing", "when": "view_type in {'PREVIEW', 'SEQUENCER_PREVIEW'}",
       "rows": [
         {"kind": "enum", "prop": "display_mode"},

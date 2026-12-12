@@ -26,8 +26,12 @@ extern "C" bool GPU_ios_dev_switch(const char *prefix);
 extern "C" bool GHOST_iosLatencyOn();
 extern "C" void *GHOST_iosLinkDrawable();
 extern "C" void GHOST_iosFrameDrawableUsed(void *drawable);
-extern "C" void GHOST_iosLatencyPresented(
-    double presented, double step, double pencil, double pencil_newest, bool continuous);
+extern "C" void GHOST_iosLatencyPresented(double presented,
+                                          double step,
+                                          double pencil,
+                                          double pencil_newest,
+                                          bool continuous,
+                                          double handed_over);
 extern "C" double GHOST_iosLatencyTakeNewestPencil();
 extern "C" bool GHOST_iosLatencyPreviousTickDrew();
 extern "C" bool GHOST_iosSharitFrameTakeSkipPresent(void *view);
@@ -491,12 +495,15 @@ void GHOST_ContextIOS::metalSwapBuffers()
                                                               0.0;
     const bool latency_continuous = GHOST_iosLatencyPreviousTickDrew();
     if (latency_step > 0.0 || GHOST_iosLatencyOn()) {
+      /* (The redraw ends here: the frame is handed over to be presented.) */
+      const double latency_handed_over = CACurrentMediaTime();
       [current_drawable addPresentedHandler:^(id<MTLDrawable> drawable) {
         GHOST_iosLatencyPresented(drawable.presentedTime,
                                   latency_step,
                                   latency_pencil,
                                   latency_pencil_newest,
-                                  latency_continuous);
+                                  latency_continuous,
+                                  latency_handed_over);
       }];
     }
 

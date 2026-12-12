@@ -33,6 +33,7 @@ struct Material;
 
 namespace draw {
 struct GreasePencilBatchCache;
+struct GreasePencilStrokeCache;
 };
 
 namespace bke::bake {
@@ -1003,6 +1004,16 @@ class GreasePencilRuntime {
    * Used for example to temporarily hide the paint cursor in the viewport.
    */
   bool is_drawing_stroke = false;
+  /**
+   * -=S=- (12-09): which stroke that is, on the original data: its drawing, and whether the
+   * stroke is the drawing's first curve ("Draw on Back") or its last. While the stroke grows the
+   * draw cache keeps the buffers of everything else (#stroke_batch_cache) and rebuilds only the
+   * stroke's own (`draw/intern/sharit_grease_pencil_stroke.hh`).
+   */
+  const greasepencil::Drawing *drawing_stroke_drawing = nullptr;
+  bool drawing_stroke_on_back = false;
+  /** Allocated and freed by the drawing code, on the original data only. */
+  draw::GreasePencilStrokeCache *stroke_batch_cache = nullptr;
   /**
    * Temporarily enable the eraser. Used by the draw tool.
    */

@@ -78,6 +78,8 @@ NSString *SKSpoken(NSString *text)
 
 static SKIconProvider g_icon_provider = nil;
 
+NSString *const SKMoreSymbol = @"ellipsis";
+
 @implementation SKIcons
 
 + (SKIconProvider)provider

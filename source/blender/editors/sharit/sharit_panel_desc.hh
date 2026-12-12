@@ -119,6 +119,26 @@ enum class RowKind {
    * Multicam's Cut To, four to a row): `buttons` holds them, each with its own `when` and
    * `enabled`; `columns` keeps Blender's column count when fewer show (the rest left empty). */
   Buttons,
+  /** (editors, 12-09) A label with its icon and Blender's icon-only toggles at its end, as the
+   * layout reader reads a label followed on its line by only those (the 3D view's Selectability
+   * & Visibility: a type's pointer and eye): `text`, `icon`, the toggles in `trailing`. */
+  IconToggles,
+  /** -=S=- (interface, 12-09) One of Blender's own value buttons, on a C pointer and applied by
+   * its function and the block's handle function (the 3D view's Transform: Dimensions, Median,
+   * Global / Local), as the layout reader reads it: `prop` the panel's idname, `index` the
+   * button's place in the panel's block, `text`, and #BlenderButtonDesc. The host reads its value
+   * and runs it through Blender (`blender_button_values`, `blender_button_apply`). */
+  BlenderButton,
+};
+
+/** How a #RowKind::BlenderButton shows: a number field or a switch. */
+struct BlenderButtonDesc {
+  bool number = false;
+  double min = 0.0, max = 0.0, soft_min = 0.0, soft_max = 0.0, step = 0.0;
+  int precision = 0;
+  bool integer = false, slider = false;
+  /** "length", "rotation" or "". */
+  std::string unit;
 };
 
 /** A button drawn after the row's control, in the decorator column's place (Blender draws the
@@ -143,6 +163,11 @@ struct TrailingDesc {
    * `icon_off`. */
   std::string op;
   std::vector<std::pair<std::string, std::string>> op_props;
+  /* (editors, 12-09) An icon toggles row's toggle (#RowKind::IconToggles): shown on while the
+   * value is off (`invert_checkbox`), and dimmed (still answering) while the boolean `active`
+   * names is off ("not <prop>": while it is on), as Blender's `rowsub.active`. */
+  bool invert = false;
+  std::string active;
 };
 
 /** A list row (`template_list` and its column of buttons, as Blender's list panels draw them):
@@ -288,6 +313,8 @@ struct RowDesc {
   /** A group of items in one control: the segments of a "segments" item, the menus of a
    * "menus" item. */
   std::vector<RowDesc> segments;
+  /** #RowKind::BlenderButton's control. */
+  BlenderButtonDesc blender_button;
 };
 
 /** A header's preset menu (Blender's `draw_header_preset` with a `PresetPanel`): the presets in

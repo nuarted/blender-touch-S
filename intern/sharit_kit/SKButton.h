@@ -66,6 +66,16 @@ typedef NS_ENUM(NSInteger, SKButtonStyle) {
 /** The icon drawn larger or smaller than the theme's size (1 = the theme's; a wide tool-column
  * row uses more). */
 @property(nonatomic) CGFloat iconScale;
+/** -=S=- (12-09) A glass button that is a group of the chrome on its own (the workspace button,
+ * the Adjust Last Operation and report capsules, a bar's name): its glass is
+ * #SKGlassShapeSection, not a capsule. Default NO. (A button inside a section group needs
+ * nothing: its glass, lit or pressed, takes corners concentric with the group's.) */
+@property(nonatomic) BOOL sectionShaped;
+/** -=S=- (editors, 12-09) The title wraps onto as many lines as it needs in the width the layout
+ * gives the button, which grows in height to hold them (a message is never cut: the report
+ * capsule). Its height in the layout is then at least, not exactly, a row's. Default NO: one
+ * line, cut at its end. */
+@property(nonatomic) BOOL titleWraps;
 
 /** Called on a hold instead of a tap; also sends #SKControlEventHoldTriggered. Setting it turns
  * #holdEnabled on. The hold is the system's long press (`UILongPressGestureRecognizer`'s own

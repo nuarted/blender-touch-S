@@ -365,6 +365,7 @@ set(SRC
   BLI_set.hh
   BLI_sharit_dev_switch.hh
   BLI_sharit_support.hh
+  BLI_sharit_switch.hh
   BLI_set_slots.hh
   BLI_shared_cache.hh
   BLI_simd.hh

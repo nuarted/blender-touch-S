@@ -722,26 +722,14 @@ test_a_view_moved_by_a_script_in_object_mode_is_blenders_touch.style = s.TOUCH
 # ---------------------------------------------------------------------- symmetry, switched on
 
 def _mirror_x_on(b, style):
-    """Symmetry in X switched on as the interface does it: in Touch, the Symmetry button (12-06:
-    the row's X / Y / Z toggles are gone, and the button stands at the top of the right column)
-    and its popover's Mirror X (Blender's `VIEW3D_PT_sculpt_symmetry_for_topbar`); the SHARiT
-    style's Symmetry menu, its X."""
-    if style == s.TOUCH:
-        pop = "VIEW3D_PT_sculpt_symmetry_for_topbar"
-        row = b.find(text="Symmetry", cls="SHSymmetryButton")
-        assert len(row) == 1, "%d Symmetry buttons" % len(row)
-        b.tap(row[0])
-        b.wait_for(ident=pop, cls="SKSection", timeout=5.0)
-        time.sleep(0.5)
-        xs = sorted((v for v in b.find(text="X", inside=b.one(ident=pop, cls="SKSection"))
-                     if v.cls.endswith("Button")), key=lambda v: v.frame[1])
-        b.tap(xs[0])
-        b.wait_until(lambda: b.py("result = bpy.context.object.data.use_mirror_x"),
-                     what="Mirror X on")
-        b.tap(b.view3d_point(0.3, 0.85))
-        b.wait_gone(ident=pop, cls="SKSection")
-    else:
-        b.system_menu(b.one(text="Symmetry", cls="UIButton"), pick="X")
+    """Symmetry in X switched on as the interface does it: in Touch, a tap on the Symmetry button
+    at the top of the right column, in the SHARiT style the top bar's (-=S=- 12-09: a tap
+    switches the mesh's mirror, X alone, in both)."""
+    row = b.find(text="Symmetry", cls="SHSymmetryButton" if style == s.TOUCH else "UIButton")
+    assert len(row) == 1, "%d Symmetry buttons" % len(row)
+    b.tap(row[0])
+    b.wait_until(lambda: b.py("result = bpy.context.object.data.use_mirror_x"),
+                 what="Mirror X on")
     time.sleep(0.4)
 
 
@@ -764,7 +752,7 @@ def _a_stroke_with_symmetry_is_mirrored(b, style):
 # ---------------------------------------------------------------------- multires, its controls
 
 def _open_multires_card(b):
-    if not b.find(cls="SKTabButton"):
+    if not b.dock_tabs():
         b.tap(b.one(text="Properties", cls="SKToggleButton"))
     b.tap(b.wait_for(text="Modifiers", cls="SKTabButton"))
     return b.wait_for(ident="SHARIT_PT_modifier@Multires", cls="SKSection")

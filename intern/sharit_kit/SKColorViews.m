@@ -15,6 +15,17 @@
 #import "SKColorViews.h"
 #import "SKDrawnCommon.h"
 #import "SKItems.h"
+#import "SKMisc.h"
+
+/* -=S=- (12-09, the user: the wheel and the value bar "scrolls the whole bar ... very erratic"):
+ * the wheel's disc, the square and the strips keep a touch that began on them; a panel does not
+ * scroll for it (#SKScrollView). */
+@interface SKColorWheel () <SKTouchClaiming>
+@end
+@interface SKColorSquare () <SKTouchClaiming>
+@end
+@interface SKColorStrip () <SKTouchClaiming>
+@end
 
 #if !__has_feature(objc_arc)
 #  error "sharit_kit must be compiled with -fobjc-arc"
@@ -214,6 +225,18 @@ static NSString *degrees(CGFloat hue)
 {
   const CGFloat side = round(180.0 * SKDrawnUnit(self.traitCollection));
   return CGSizeMake(side, side);
+}
+
+- (BOOL)sk_claimsTouchesFromScrollView
+{
+  return YES;
+}
+
+/** The disc and its rim's handle (11 pt); the corners of the square around it scroll. */
+- (BOOL)sk_claimsTouchAtPoint:(CGPoint)point
+{
+  const CGPoint c = [self center_point];
+  return hypot(point.x - c.x, point.y - c.y) <= [self radius] + 11.0;
 }
 
 - (CGRect)discRect
@@ -553,6 +576,11 @@ static NSString *degrees(CGFloat hue)
   SKColorDrag _drag;
   SKDrawnAXElement *_ax_x;
   SKDrawnAXElement *_ax_y;
+}
+
+- (BOOL)sk_claimsTouchesFromScrollView
+{
+  return YES;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -928,6 +956,11 @@ typedef NS_ENUM(NSInteger, SKComponent) { SKComponentHue, SKComponentSat, SKComp
   CAShapeLayer *_frame_layer;
   BOOL _active;
   SKColorDrag _drag;
+}
+
+- (BOOL)sk_claimsTouchesFromScrollView
+{
+  return YES;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
@@ -1819,6 +1852,9 @@ static CGFloat sk_luminance(CGFloat r, CGFloat g, CGFloat b)
   return sqrt(r * r + g * g + b * b);
 }
 
+/** The inline wheel's largest side. */
+static const CGFloat k_wheel_cap = 220.0;
+
 @implementation SKInlineColorPicker {
   SKColorWheel *_wheel;
   SKColorStrip *_strip;
@@ -1826,6 +1862,7 @@ static CGFloat sk_luminance(CGFloat r, CGFloat g, CGFloat b)
   CGFloat _r, _g, _b;
   CGFloat _edit_luminance;
   NSInteger _edits;
+  CGFloat _sk_laid_width;
 }
 
 - (instancetype)initWithSwatch:(SKColorSwatch *)swatch
@@ -1857,9 +1894,16 @@ static CGFloat sk_luminance(CGFloat r, CGFloat g, CGFloat b)
        }]
         forControlEvents:UIControlEventEditingDidEnd | SKControlEventEditingCancelled];
   }
-  UIStackView *disc = [[UIStackView alloc] initWithArrangedSubviews:@[ _wheel, _strip ]];
+  /* -=S=- (12-09) A spacer takes the room past the wheel's 220 pt, so its cap always holds
+   * (without it a wider panel stretched the wheel past the cap, beyond the height the picker
+   * asked for, and the wheel rode up over the row above). */
+  UIView *rest = [[UIView alloc] init];
+  [rest setContentHuggingPriority:UILayoutPriorityDefaultLow
+                          forAxis:UILayoutConstraintAxisHorizontal];
+  UIStackView *disc = [[UIStackView alloc] initWithArrangedSubviews:@[ _wheel, _strip, rest ]];
   disc.axis = UILayoutConstraintAxisHorizontal;
   disc.spacing = 12.0;
+  [disc setCustomSpacing:0.0 afterView:_strip]; /* (The spacer adds no gap of its own.) */
   disc.alignment = UIStackViewAlignmentFill;
   UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[ disc, swatch ]];
   stack.axis = UILayoutConstraintAxisVertical;
@@ -1867,7 +1911,10 @@ static CGFloat sk_luminance(CGFloat r, CGFloat g, CGFloat b)
   stack.translatesAutoresizingMaskIntoConstraints = NO;
   [self addSubview:stack];
   NSLayoutConstraint *square = [_wheel.heightAnchor constraintEqualToAnchor:_wheel.widthAnchor];
-  NSLayoutConstraint *cap = [_wheel.widthAnchor constraintLessThanOrEqualToConstant:220.0];
+  NSLayoutConstraint *cap = [_wheel.widthAnchor constraintLessThanOrEqualToConstant:k_wheel_cap];
+  /* (As large as the cap allows; less where the panel is narrower.) */
+  NSLayoutConstraint *want = [_wheel.widthAnchor constraintEqualToConstant:k_wheel_cap];
+  want.priority = UILayoutPriorityDefaultHigh - 1;
   [NSLayoutConstraint activateConstraints:@[
     [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
     [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
@@ -1875,10 +1922,36 @@ static CGFloat sk_luminance(CGFloat r, CGFloat g, CGFloat b)
     [stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
     square,
     cap,
+    want,
     [_strip.widthAnchor constraintEqualToConstant:28.0],
     [swatch.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
   ]];
+  /* -=S=- (12-08): its height comes from its width (#intrinsicContentSize), so a row that sizes
+   * itself by what it holds is as tall as the wheel; given less, the wheel spread over the rows
+   * around it (the user's picture: Grease Pencil's Color in the Tool tab). */
+  [self setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                        forAxis:UILayoutConstraintAxisVertical];
+  [self setContentHuggingPriority:UILayoutPriorityDefaultHigh
+                          forAxis:UILayoutConstraintAxisVertical];
   return self;
+}
+
+/** The wheel as wide as the room beside the value strip allows (220 pt at most), and the
+ * colour's row (44 pt) under it. */
+- (CGSize)intrinsicContentSize
+{
+  const CGFloat width = self.bounds.size.width > 1.0 ? self.bounds.size.width : 268.0;
+  const CGFloat wheel = MIN(k_wheel_cap, MAX(60.0, width - 28.0 - 12.0));
+  return CGSizeMake(UIViewNoIntrinsicMetric, wheel + 8.0 + 44.0);
+}
+
+- (void)layoutSubviews
+{
+  [super layoutSubviews];
+  if (fabs(self.bounds.size.width - _sk_laid_width) > 0.5) {
+    _sk_laid_width = self.bounds.size.width;
+    [self invalidateIntrinsicContentSize];
+  }
 }
 
 - (void)setEnabled:(BOOL)enabled

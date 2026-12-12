@@ -6,10 +6,17 @@
  * \ingroup spview3d
  */
 
+#include "BLI_math_base_c.hh"
+#include "BLI_rect.hh"
+
+#include "BKE_camera.h"
 #include "BKE_context.hh"
 #include "BKE_layer.hh"
+#include "BKE_screen.hh"
 
 #include "DEG_depsgraph.hh"
+
+#include "ED_screen.hh"
 
 #include "WM_api.hh"
 
@@ -22,6 +29,33 @@ namespace blender {
 /* -------------------------------------------------------------------- */
 /** \name View Camera Operator
  * \{ */
+
+/**
+ * -=S=- (12-09, decision 45): the camera's frame centred in the view and fitted to it (camzoom,
+ * camdx, camdy), as `view3d.view_center_camera` sets it (#view3d_center_camera_exec).
+ */
+static void camera_frame_fitted(bContext *C,
+                                const View3D *v3d,
+                                const ARegion *region,
+                                const RegionView3D *rv3d,
+                                float r_frame[3])
+{
+  const rctf viewborder = BKE_camera_view_border(CTX_data_scene(C),
+                                                 CTX_data_ensure_evaluated_depsgraph(C),
+                                                 v3d,
+                                                 rv3d,
+                                                 region->winx,
+                                                 region->winy,
+                                                 true,
+                                                 true,
+                                                 false);
+  /* 4px is just a little room from the edge of the area */
+  const float xfac = float(region->winx) / float(BLI_rctf_size_x(&viewborder) + 4);
+  const float yfac = float(region->winy) / float(BLI_rctf_size_y(&viewborder) + 4);
+  r_frame[0] = BKE_screen_view3d_zoom_from_fac(min_ff(xfac, yfac));
+  CLAMP(r_frame[0], RV3D_CAMZOOM_MIN, RV3D_CAMZOOM_MAX);
+  r_frame[1] = r_frame[2] = 0.0f;
+}
 
 static wmOperatorStatus view_camera_exec(bContext *C, wmOperator *op)
 {
@@ -87,6 +121,19 @@ static wmOperatorStatus view_camera_exec(bContext *C, wmOperator *op)
       /* finally do snazzy view zooming */
       rv3d->persp = RV3D_CAMOB;
 
+      /* -=S=- (12-09, decision 45): in a view whose rotation is the gizmo's alone this button is
+       * the way back (the user: "we'll just use the camera button"): it ends through the camera
+       * with the frame centred and fitted, whatever the frame was left at. */
+      if (ED_view3d_rotation_gizmo_only(rv3d)) {
+        float frame[3];
+        rv3d->camroll = 0.0f;
+        rv3d->rflag &= ~RV3D_FLIP_X;
+        camera_frame_fitted(C, v3d, region, rv3d, frame);
+        rv3d->camzoom = frame[0];
+        rv3d->camdx = frame[1];
+        rv3d->camdy = frame[2];
+      }
+
       V3D_SmoothParams sview = {nullptr};
       sview.camera = v3d->camera;
       sview.ofs = rv3d->ofs;
@@ -97,6 +144,17 @@ static wmOperatorStatus view_camera_exec(bContext *C, wmOperator *op)
       sview.undo_str = nullptr;
 
       ED_view3d_smooth_view(C, v3d, region, smooth_viewtx, &sview);
+    }
+    else if (ED_view3d_rotation_gizmo_only(rv3d)) {
+      /* -=S=- (12-09, decision 45): through the camera already, in a view whose rotation is the
+       * gizmo's alone: the button never leaves the camera's view there (the gizmo's ball does
+       * that); a frame that was panned or zoomed goes back centred and fitted, eased as a view
+       * change is. Elsewhere it is Blender's toggle, below. */
+      float frame[3];
+      rv3d->camroll = 0.0f;
+      rv3d->rflag &= ~RV3D_FLIP_X;
+      camera_frame_fitted(C, v3d, region, rv3d, frame);
+      view3d_camera_frame_ease(C, region, frame, smooth_viewtx);
     }
     else {
       /* return to settings of last view */

@@ -122,6 +122,14 @@ void WM_sharit_kit_icons(void)
   }
   done = true;
   SKIcons.provider = ^UIImage *(NSString *name, CGFloat point_size) {
+    /* -=S=- (sculpt, 12-09; the user: "if we do have hamburger menus anywhere else, we need the
+     * more button like Apple has"): a button that opens a menu of more choices shows the app's
+     * one More glyph (#SKMoreSymbol), whichever of Blender's two icons for it its maker named:
+     * the three lines of `COLLAPSEMENU` (the top row's Menus, the editors' menus, Mode Options,
+     * every header's Menus) or `THREE_DOTS` (a modifier's, a constraint's menu). */
+    if ([name isEqualToString:@"COLLAPSEMENU"] || [name isEqualToString:@"THREE_DOTS"]) {
+      return [SKIcons symbol:SKMoreSymbol size:point_size];
+    }
     return blender_icon(name, point_size);
   };
   /* -=S=-: the name as written is said "S" (decision 35), wherever the kit takes a label from a

@@ -441,6 +441,9 @@ void ED_view3d_smooth_view_force_finish_no_camera_lock(const Depsgraph *depsgrap
                                                        ARegion *region);
 
 void VIEW3D_OT_smoothview(wmOperatorType *ot);
+/** -=S=- (12-09, decision 45): the camera's zoom and place in the view (`to`: camzoom, camdx,
+ * camdy) eased as a view change is; at once with no smooth view. */
+void view3d_camera_frame_ease(bContext *C, ARegion *region, const float to[3], int smooth_viewtx);
 
 /* view3d_navigate_view_all.cc */
 

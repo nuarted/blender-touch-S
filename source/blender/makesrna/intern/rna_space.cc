@@ -6293,6 +6293,16 @@ static void rna_def_space_view3d(BlenderRNA *brna)
       prop, "Lock Rotation", "Lock view rotation of side views to Top/Front/Right");
   RNA_def_property_update(prop, NC_SPACE | ND_SPACE_VIEW3D, "rna_RegionView3D_quadview_update");
 
+  /* -=S=- (12-09, decision 45). */
+  prop = RNA_def_property(srna, "lock_rotation_gizmo_only", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "viewlock", RV3D_LOCK_ROTATION_GIZMO_ONLY);
+  RNA_def_property_ui_text(
+      prop,
+      "Rotate with Gizmo Only",
+      "Only the navigation gizmo rotates this view: a drag, a stick or a key that would orbit "
+      "pans instead");
+  RNA_def_property_update(prop, NC_SPACE | ND_SPACE_VIEW3D, nullptr);
+
   prop = RNA_def_property(srna, "show_sync_view", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "viewlock", RV3D_BOXVIEW);
   RNA_def_property_ui_text(prop, "Sync Zoom/Pan", "Sync view position between side views");

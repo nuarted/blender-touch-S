@@ -123,14 +123,24 @@ static void pending_run(bContext *C, const Pending &p, const bool ok, const int 
     }
     return;
   }
-  in_region_context(C, found->win, found->area, found->region, [&]() {
+  auto answer = [&]() {
     if (p.done_button) {
       p.done_button(C, ok ? id : -1);
     }
     else {
       p.done(C, ok);
     }
-  });
+  };
+  if (found->area == nullptr || found->region == nullptr) {
+    /* -=S=- (12-08, found by audio): asked with a window and no editor (an open-document event,
+     * a script's own context): answered there, as asked. The region scope below finds no place
+     * without a region and dropped the answer, so neither OK nor Cancel ran and the operator
+     * was left waiting. */
+    const door::Scope scope(C, door::Where::given(found->win, found->area, found->region));
+    answer();
+    return;
+  }
+  in_region_context(C, found->win, found->area, found->region, answer);
 }
 
 /** An answer from UIKit (a button, a tap outside, the background): the views go now, Blender's
