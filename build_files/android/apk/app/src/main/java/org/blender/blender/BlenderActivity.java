@@ -655,10 +655,23 @@ public class BlenderActivity extends NativeActivity {
   /* -=S=- Touch: a game controller's sticks, triggers and hat (SharitPadInput). */
   @Override
   public boolean dispatchGenericMotionEvent(MotionEvent event) {
+    if (sharitUi != null && sharitUi.stylus(event)) {
+      return true;
+    }
     if (sharitUi != null && sharitUi.padInput.motion(event)) {
       return true;
     }
     return super.dispatchGenericMotionEvent(event);
+  }
+
+  /* -=S=- 1.04: the pen's side buttons pressed while it touches (the brush pie). */
+  @Override
+  public boolean dispatchTouchEvent(MotionEvent event) {
+    if (sharitUi != null && event.getActionMasked() != MotionEvent.ACTION_UP
+        && sharitUi.stylus(event)) {
+      return true;
+    }
+    return super.dispatchTouchEvent(event);
   }
 
   /* Whether Blender is editing text, i.e. would like a keyboard. Only touched on the UI thread. */

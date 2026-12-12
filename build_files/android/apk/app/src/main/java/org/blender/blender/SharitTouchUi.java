@@ -73,6 +73,7 @@ final class SharitTouchUi {
   private final SharitMenus menus;
   private final SharitSearch search;
   private final SharitPie pie;
+  final SharitBrushPie brushPie;
   private final SharitPanels popover;
   /** A game controller's sticks and buttons (gamepad navigation). */
   final SharitPadInput padInput;
@@ -84,6 +85,7 @@ final class SharitTouchUi {
     this.menus = new SharitMenus(activity, sender);
     this.search = new SharitSearch(activity, sender);
     this.pie = new SharitPie(activity, sender);
+    this.brushPie = new SharitBrushPie(activity, sender);
     this.layout = new SharitLayout(activity, sender, panels, menus);
     this.panels.menus = menus;
     this.outliner = new SharitOutliner(activity, sender);
@@ -215,6 +217,9 @@ final class SharitTouchUi {
     }
     else if (message.equals("numpad_close")) {
       SharitNumberPad.closeQuietly();
+    }
+    else if (message.startsWith("brushpie\t") || message.equals("brushpie")) {
+      brushPie.state(message);
     }
     else if (message.startsWith("pie\t")) {
       pie.open(message);
@@ -820,7 +825,8 @@ final class SharitTouchUi {
     return new View.OnTouchListener() {
       float downX, downY;
       int startX, startY;
-      boolean moved;
+      boolean moved, held;
+      Runnable hold;
       @Override
       public boolean onTouch(View v, MotionEvent e) {
         switch (e.getActionMasked()) {
@@ -830,6 +836,16 @@ final class SharitTouchUi {
             startX = puckX;
             startY = puckY;
             moved = false;
+            held = false;
+            /* -=S=- 1.04: a long press on the puck opens the brush pie (the iPad's stick tap). */
+            if (brushPie.available()) {
+              final float px = downX, py = downY;
+              hold = () -> {
+                held = true;
+                brushPie.open(px, py - dp(160));
+              };
+              v.postDelayed(hold, 450);
+            }
             return true;
           case MotionEvent.ACTION_MOVE: {
             final float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
@@ -837,6 +853,9 @@ final class SharitTouchUi {
               return true;
             }
             moved = true;
+            if (hold != null) {
+              v.removeCallbacks(hold);
+            }
             puckX = startX + Math.round(dx);
             puckY = startY + Math.round(dy);
             puckHomeFollows = false;
@@ -844,7 +863,10 @@ final class SharitTouchUi {
             return true;
           }
           case MotionEvent.ACTION_UP:
-            if (!moved) {
+            if (hold != null) {
+              v.removeCallbacks(hold);
+            }
+            if (!moved && !held) {
               puckToggle();
             }
             return true;
@@ -1240,5 +1262,32 @@ final class SharitTouchUi {
       alertId = 0;
       alert.dismiss();
     }
+  }
+
+  private int stylusButtons = 0;
+
+  /** -=S=- 1.04: the pen's side button opens the brush pie where the pen is (the iPad's
+   * squeeze); its second button goes back to the previous tool (the Pencil's double tap). */
+  boolean stylus(MotionEvent e) {
+    final int now = e.getButtonState()
+                    & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_STYLUS_SECONDARY
+                       | MotionEvent.BUTTON_SECONDARY | MotionEvent.BUTTON_TERTIARY);
+    final int pressed = now & ~stylusButtons;
+    stylusButtons = now;
+    final boolean pen = e.getPointerCount() > 0 && e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS;
+    if (!pen || pressed == 0 || !brushPie.available()) {
+      return false;
+    }
+    if ((pressed & (MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_SECONDARY)) != 0) {
+      if (brushPie.isOpen()) {
+        brushPie.close();
+      }
+      else {
+        brushPie.open(e.getRawX(), e.getRawY());
+      }
+      return true;
+    }
+    brushPie.previous();
+    return true;
   }
 }

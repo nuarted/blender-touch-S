@@ -94,6 +94,9 @@ bool gamepad_command(bContext *C, const std::string &command);
 /** The axis puck while a transform runs (`sharit_android_axis.cc`, -=S=- beta 1.04). */
 void axis_tick(bContext *C);
 bool axis_command(bContext *C, const std::string &command);
+/** The brush pie (`sharit_android_brushpie.cc`, -=S=- beta 1.04). */
+void brushpie_tick(bContext *C);
+bool brushpie_command(bContext *C, const std::string &command);
 /** `sharit_android_files.cc`: the native file sheet's answers. */
 bool files_command(bContext *C, const std::string &command);
 bool shelf_command(bContext *C, const std::string &command);
