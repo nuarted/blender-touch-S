@@ -17,6 +17,7 @@
  * Java -> Blender: `axis key <0..4>` (X, Y, Z, Snap held, Snap let go), `axis frame`.
  */
 
+#include <android/log.h>
 #include <cstdio>
 #include <sstream>
 #include <string>
@@ -130,6 +131,13 @@ static bool axis_key(const int what)
     modifier |= kmi->oskey == KM_MOD_HELD ? KM_OSKEY : 0;
     modifier |= kmi->hyper == KM_MOD_HELD ? KM_HYPER : 0;
     event.modifier = wmEventModifierFlag(modifier);
+    event.utf8_buf[0] = '\0';
+    event.customdata = nullptr;
+    event.customdata_free = false;
+    event.prev_xy[0] = event.xy[0];
+    event.prev_xy[1] = event.xy[1];
+    __android_log_print(ANDROID_LOG_INFO, "SharitAxis", "key %d -> type %d val %d mod %d", what,
+                        int(kmi->type), int(kmi->val), modifier);
     WM_event_add(win, &event);
     if (kmi->val == KM_PRESS && what < 3) {
       event.val = KM_RELEASE;
@@ -187,9 +195,14 @@ static void work_with_tick()
 {
   static int told = -1;
   const int pencil = U.interface_style.work_with == USER_WORK_WITH_PENCIL ? 1 : 0;
-  if (pencil != told) {
-    told = pencil;
-    GHOST_android_sharit_ui(pencil ? "workwith\t1" : "workwith\t0");
+  const int puck = (U.interface_style.flag & USER_INTERFACE_STYLE_HIDE_PUCK) ? 1 : 0;
+  const int undo = (U.interface_style.flag & USER_INTERFACE_STYLE_HIDE_UNDO_REDO) ? 1 : 0;
+  const int now = pencil | (puck << 1) | (undo << 2);
+  if (now != told) {
+    told = now;
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "workwith\t%d\t%d\t%d", pencil, puck, undo);
+    GHOST_android_sharit_ui(buf);
   }
 }
 
@@ -249,6 +262,7 @@ bool axis_command(bContext * /*C*/, const std::string &command)
   if (verb != "axis") {
     return false;
   }
+  __android_log_print(ANDROID_LOG_INFO, "SharitAxis", "%s", command.c_str());
   if (what == "key") {
     int n = -1;
     in >> n;

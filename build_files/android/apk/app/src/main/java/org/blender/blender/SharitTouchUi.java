@@ -51,7 +51,7 @@ final class SharitTouchUi {
 
   private static final int COLOR_BAR = 0xEE242428;
   private static final int COLOR_BUTTON = 0xFF3A3A40;
-  private static final int COLOR_ON = 0xFF4772B3;
+  private static final int COLOR_ON = 0x420A84FF;
   private static final int COLOR_CONFIRM = 0xFF4772B3;
   private static final int COLOR_TEXT = 0xFFF2F2F2;
 
@@ -307,6 +307,19 @@ final class SharitTouchUi {
     }
     else if (message.startsWith("workwith\t")) {
       layout.workWith(message);
+      String[] f = message.split("\t");
+      boolean hide = f.length > 2 && f[2].equals("1");
+      if (hide != puckHidden) {
+        puckHidden = hide;
+        if (hide) {
+          if (puckWindow != null && puckWindow.isShowing()) {
+            puckWindow.dismiss();
+          }
+        }
+        else {
+          puckShow();
+        }
+      }
     }
     else if (message.startsWith("axis\t")) {
       axisShow(message);
@@ -897,8 +910,11 @@ final class SharitTouchUi {
     puckWindow.update(puckX, puckY, puckSize(), puckSize());
   }
 
+  /** -=S=- (12-06): the puck hidden in the Gizmos popover ("Puck"). */
+  private boolean puckHidden = false;
+
   private void puckShow() {
-    if (puckWindow != null && puckWindow.isShowing()) {
+    if (puckHidden || (puckWindow != null && puckWindow.isShowing())) {
       return;
     }
     final View anchor = activity.getWindow().getDecorView();

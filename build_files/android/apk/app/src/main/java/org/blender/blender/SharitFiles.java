@@ -56,8 +56,8 @@ final class SharitFiles {
   private static final int COLOR_SHEET = 0xFF202024;
   private static final int COLOR_SIDE = 0xFF1A1A1E;
   private static final int COLOR_ROW = 0xFF2A2A30;
-  private static final int COLOR_SELECTED = 0xFF35507A;
-  private static final int COLOR_ACCENT = 0xFF4772B3;
+  private static final int COLOR_SELECTED = 0x420A84FF;
+  private static final int COLOR_ACCENT = 0x420A84FF;
   private static final int COLOR_TEXT = 0xFFF2F2F2;
   private static final int COLOR_DIM = 0xFF9A9AA2;
   private static final String PREFS = "sharit_files";

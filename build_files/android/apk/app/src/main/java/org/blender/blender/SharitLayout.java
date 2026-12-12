@@ -49,8 +49,10 @@ final class SharitLayout {
 
   private static final int COLOR_GLASS = 0xE0202024;
   private static final int COLOR_BUTTON = 0x00000000;
-  private static final int COLOR_ON = 0xFF4772B3;
+  private static final int COLOR_ON = 0x420A84FF;
   private static final int COLOR_TEXT = 0xFFF2F2F2;
+  /** -=S=- 1.04 (12-09): the content on the lit glass, the lit menu row's yellow. */
+  private static final int COLOR_LIT_CONTENT = 0xFFFFB02B;
   private static final int COLOR_DIM = 0xFFA8A8B0;
 
   /* The iPad's measures (points there, dp here). */
@@ -211,6 +213,21 @@ final class SharitLayout {
     return at[0] + "," + (at[1] + v.getHeight());
   }
 
+  /** -=S=- 1.04 (12-09): the More glyph, three dots in a row (`SKMoreSymbol`), for every button
+   * that opens a menu of more choices. */
+  private View more(String name, int size, int glyph) {
+    TextView t = new TextView(activity);
+    t.setText("\u2022\u2022\u2022");
+    t.setTextColor(COLOR_TEXT);
+    t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, glyph * 0.62f);
+    t.setLetterSpacing(0.08f);
+    t.setGravity(Gravity.CENTER);
+    t.setIncludeFontPadding(false);
+    t.setContentDescription(name);
+    t.setBackground(rounded(COLOR_BUTTON, 11));
+    return t;
+  }
+
   /** A square icon button (`sk_icon`): the icon white, lit by the accent while `on`. */
   private View icon(String path, String name, boolean on, int size, int glyph) {
     Bitmap b = bitmap(path);
@@ -222,14 +239,14 @@ final class SharitLayout {
       int pad = (dp(size) - dp(glyph)) / 2;
       img.setPadding(pad, pad, pad, pad);
       if (!path.contains("SHARIT_MARK")) {
-        img.setColorFilter(COLOR_TEXT, PorterDuff.Mode.SRC_IN);
+        img.setColorFilter(on ? COLOR_LIT_CONTENT : COLOR_TEXT, PorterDuff.Mode.SRC_IN);
       }
       v = img;
     }
     else {
       TextView t = new TextView(activity);
       t.setText(name.length() > 2 ? name.substring(0, 2) : name);
-      t.setTextColor(COLOR_TEXT);
+      t.setTextColor(on ? COLOR_LIT_CONTENT : COLOR_TEXT);
       t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
       t.setGravity(Gravity.CENTER);
       t.setSingleLine(true);
@@ -423,7 +440,7 @@ final class SharitLayout {
   /** The editor's name in the bar's glass: its icon and name, not a control. */
   private View paneName(String name, String icon) {
     LinearLayout c = row(false);
-    c.setBackground(rounded(COLOR_GLASS, PANE_BUTTON / 2f));
+    c.setBackground(rounded(COLOR_GLASS, 15));
     c.setPadding(dp(12), 0, dp(16), 0);
     Bitmap bm = bitmap(icon);
     if (bm != null) {
@@ -448,7 +465,7 @@ final class SharitLayout {
    * alone when `iconsOnly`. */
   private View paneTabs(String[] items, boolean iconsOnly) {
     LinearLayout c = row(false);
-    c.setBackground(rounded(COLOR_GLASS, PANE_BUTTON / 2f));
+    c.setBackground(rounded(COLOR_GLASS, 15));
     c.setPadding(dp(3), dp(3), dp(3), dp(3));
     for (String item : items) {
       final String[] p = item.split("\u001f", -1);
@@ -492,7 +509,7 @@ final class SharitLayout {
     String name = exits ? "Exit Full Screen" : "Fill Screen";
     String path = iconOf(exits ? "FULLSCREEN_EXIT" : "FULLSCREEN_ENTER");
     View b = icon(path, exits ? "\u2921" : "\u2922", false, PANE_BUTTON, 22);
-    b.setBackground(rounded(COLOR_GLASS, PANE_BUTTON / 2f));
+    b.setBackground(rounded(COLOR_GLASS, 15));
     b.setContentDescription(name);
     b.setOnClickListener(v -> sender.send(exits ? "pane_exit" : "pane_fill"));
     return b;
@@ -551,7 +568,7 @@ final class SharitLayout {
               }
               if (row[2].charAt(0) == 'O') {
                 /* ≡ the editor's menus (Blender's `*_MT_editor_menus`) as a native list. */
-                c = icon(iconOf("COLLAPSEMENU"), row[3], false, 38, 22);
+                c = more(row[3], 38, 22);
                 c.setOnClickListener(v -> send("op", row[1], below(v)));
               }
               add(g, c, 38, 38);
@@ -793,7 +810,7 @@ final class SharitLayout {
 
   /** A ≡ button whose list holds `rows` (operators: Blender's menus, or popovers). */
   private View foldButton(final String title, final List<String[]> rows, int size, int glyph) {
-    final View b = icon(iconOf("COLLAPSEMENU"), title, false, size, glyph);
+    final View b = more(title, size, glyph);
     b.setOnClickListener(v -> {
       List<String[]> entries = new ArrayList<>();
       final List<String[]> picks = new ArrayList<>();
@@ -835,15 +852,25 @@ final class SharitLayout {
   }
 
   /** `workwith\t<0|1>`: Blender's Work with (1: Pencil mode). */
+  /** -=S=- 1.04: Undo and Redo hidden by default (the Gizmos popover's "Undo and Redo"). */
+  boolean undoHidden = false;
+
   void workWith(String message) {
-    workPencil = message.endsWith("1");
+    String[] f = message.split("\t");
+    workPencil = f.length > 1 && f[1].equals("1");
     workButtonShow();
+    boolean hide = f.length > 3 && f[3].equals("1");
+    if (hide != undoHidden) {
+      undoHidden = hide;
+      buildUndo();
+      relayout();
+    }
   }
 
   private void buildTop() {
     /* Left: the file group and ≡ Menus. */
     LinearLayout l = row(false);
-    l.setBackground(rounded(COLOR_GLASS, TOP_ITEM / 2f));
+    l.setBackground(rounded(COLOR_GLASS, 15));
     l.setPadding(dp(4), 0, dp(4), 0);
     for (String[] f : sections.get(S_TOP_LEFT)) {
       View c = control(f, TOP_ITEM, 26);
@@ -858,7 +885,7 @@ final class SharitLayout {
     buildTopCentre();
     /* Right: Scene, Render, Help, Preferences. */
     LinearLayout r = row(false);
-    r.setBackground(rounded(COLOR_GLASS, TOP_ITEM / 2f));
+    r.setBackground(rounded(COLOR_GLASS, 15));
     r.setPadding(dp(4), 0, dp(4), 0);
     if (gamepad != null && gamepad.connected()) {
       /* A game controller is connected: its symbol; a tap lists them with their battery. */
@@ -883,7 +910,23 @@ final class SharitLayout {
       workButton.setTextColor(COLOR_TEXT);
       workButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
       workButtonShow();
+      final boolean[] stylus = {false};
+      workButton.setOnTouchListener((v, e) -> {
+        if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+          int tool = e.getToolType(0);
+          stylus[0] = tool == android.view.MotionEvent.TOOL_TYPE_STYLUS ||
+                      tool == android.view.MotionEvent.TOOL_TYPE_ERASER;
+        }
+        return false;
+      });
       workButton.setOnClickListener(v -> {
+        /* In Touch mode the stylus's press goes to Pencil mode; a finger's shows a short tip
+         * and changes nothing. In Pencil mode either goes back (test_work_mode_button). */
+        if (!workPencil && !stylus[0]) {
+          android.widget.Toast.makeText(activity, "Press with the pen to switch to Pencil mode",
+                                        android.widget.Toast.LENGTH_SHORT).show();
+          return;
+        }
         workPencil = !workPencil;
         workButtonShow();
         sender.send(workPencil ? "workwith pencil" : "workwith fingers");
@@ -913,7 +956,7 @@ final class SharitLayout {
         continue;
       }
       LinearLayout ws = row(false);
-      ws.setBackground(rounded(COLOR_GLASS, TOP_ITEM / 2f));
+      ws.setBackground(rounded(COLOR_GLASS, 15));
       ws.setPadding(dp(12), 0, dp(14), 0);
       Bitmap bm = bitmap(iconOf("WORKSPACE"));
       if (bm != null) {
@@ -1000,7 +1043,7 @@ final class SharitLayout {
       if (c != null) {
         if (f[2].charAt(0) == 'O') {
           /* ≡ View, Select, Add...: Blender's `VIEW3D_MT_editor_menus` as a native list. */
-          c = icon(iconOf("COLLAPSEMENU"), f[3], false, 38, 22);
+          c = more(f[3], 38, 22);
           c.setOnClickListener(v -> send("op", f[1], below(v)));
         }
         add(m, c, 38, 38);
@@ -1221,7 +1264,7 @@ final class SharitLayout {
         add(u, c, TOOL_ROW, TOOL_ROW);
       }
     }
-    undo.set(u.getChildCount() > 0 ? u : null);
+    undo.set(u.getChildCount() > 0 && !undoHidden ? u : null);
   }
 
   /* ------------------------------------------------------------------ */
@@ -1404,8 +1447,10 @@ final class SharitLayout {
     int colY = y + dp(GROUP + GAP);
     int undoH = dp(2 * TOOL_ROW + 6);
     int roomBottom = h - dp(24);
-    int columnMax = roomBottom - undoH - dp(TOOL_SECTION_GAP) - colY - dp(TOOL_ROW + 6 +
-                                                                          TOOL_SECTION_GAP);
+    /* -=S=- 1.04: the arrows hidden, the column's room runs to the window's bottom edge. */
+    int columnMax = undoHidden ? h - colY - dp(TOOL_ROW + 6 + TOOL_SECTION_GAP) :
+                                 roomBottom - undoH - dp(TOOL_SECTION_GAP) - colY -
+                                     dp(TOOL_ROW + 6 + TOOL_SECTION_GAP);
     column.measure(View.MeasureSpec.makeMeasureSpec(dp(TOOL_COLUMN_W), View.MeasureSpec.EXACTLY),
                    View.MeasureSpec.UNSPECIFIED);
     int colH = toolsOpen ? Math.min(column.getMeasuredHeight(), Math.max(dp(TOOL_ROW), columnMax))
@@ -1417,7 +1462,7 @@ final class SharitLayout {
     int toolsH = dp(TOOL_ROW + 6) + (toolsOpen ? dp(TOOL_SECTION_GAP) + colH : 0);
     undo.place(dp(EDGE), colY + toolsH + dp(TOOL_SECTION_GAP), true);
     if (undoPlaced != null) {
-      undoPlaced.placed(undo.x, undo.y, dp(TOOL_COLUMN_W), undoH);
+      undoPlaced.placed(dp(EDGE), undoHidden ? h - dp(24 + 44) : undo.y, dp(TOOL_COLUMN_W), undoHidden ? dp(44) : undoH);
     }
 
     /* The right column, level with the Tools button. */

@@ -1497,7 +1497,7 @@ void ED_view3d_local_collections_reset(const bContext *C, bool reset_all);
 void ED_view3d_ios_navigation_hold(ARegion *region);
 void ED_view3d_ios_navigation_settle(bContext *C);
 #endif
-#ifdef WITH_APPLE_CROSSPLATFORM
+#if defined(WITH_APPLE_CROSSPLATFORM) || defined(WITH_GHOST_ANDROID)
 /**
  * -=S=- (editors, 12-10): Frame Selected with room around it (the axis puck's Frame key): the
  * selection centred, its box on screen filling `fill` (0..1) of the view's shorter side; a tiny

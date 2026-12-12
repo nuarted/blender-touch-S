@@ -46,7 +46,8 @@ final class SharitPanels {
   private static final int COLOR_SHEET = 0xFF202024;
   private static final int COLOR_SECTION = 0xFF2C2C31;
   private static final int COLOR_FIELD = 0xFF3A3A40;
-  private static final int COLOR_ON = 0xFF4772B3;
+  private static final int COLOR_ON = 0x420A84FF;
+  private static final int COLOR_LIT_CONTENT = 0xFFFFB02B;
   private static final int COLOR_TEXT = 0xFFF2F2F2;
   private static final int COLOR_DIM = 0xFF9A9AA2;
 
@@ -595,7 +596,7 @@ final class SharitPanels {
     if (b != null) {
       ImageView img = new ImageView(activity);
       img.setImageBitmap(b);
-      img.setColorFilter(COLOR_TEXT, PorterDuff.Mode.SRC_IN);
+      img.setColorFilter(on ? COLOR_LIT_CONTENT : COLOR_TEXT, PorterDuff.Mode.SRC_IN);
       img.setPadding(dp(11), dp(11), dp(11), dp(11));
       t = img;
     }
@@ -653,7 +654,7 @@ final class SharitPanels {
           ilp.setMargins(0, 0, dp(5), 0);
           c.addView(img, ilp);
         }
-        TextView t = label(tabLabel(name), COLOR_TEXT);
+        TextView t = label(tabLabel(name), name.equals(activeTab) ? COLOR_LIT_CONTENT : COLOR_TEXT);
         c.addView(t);
         c.setBackground(rounded(name.equals(activeTab) ? COLOR_ON : 0x00000000, 20));
         c.setOnClickListener(v -> sender.send("p\ttab\t0\t-1\t" + name));

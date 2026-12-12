@@ -50,7 +50,7 @@ final class SharitSearch {
   private static final int COLOR_DIM = 0xFF8E8E96;
   private static final int COLOR_DISABLED = 0xFF5E5E66;
   private static final int COLOR_ACTIVE = 0x554772B3;
-  private static final int COLOR_PRESSED = 0xFF4772B3;
+  private static final int COLOR_PRESSED = 0x420A84FF;
 
   private final Activity activity;
   private final SharitTouchUi.Sender sender;

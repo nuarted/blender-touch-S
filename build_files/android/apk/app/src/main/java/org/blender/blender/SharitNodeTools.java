@@ -43,7 +43,7 @@ import java.util.Map;
 final class SharitNodeTools {
 
   private static final int COLOR_GLASS = 0xE0202024;
-  private static final int COLOR_ON = 0xFF4772B3;
+  private static final int COLOR_ON = 0x420A84FF;
   private static final int COLOR_TEXT = 0xFFF2F2F2;
 
   private static final String[] MODES = {"Select", "Cut Links", "Mute Links", "Add Reroute",

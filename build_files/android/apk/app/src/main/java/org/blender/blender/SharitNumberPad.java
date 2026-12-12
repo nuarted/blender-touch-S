@@ -48,7 +48,7 @@ final class SharitNumberPad {
   private static final int COLOR_KEY = 0xFF38383E;
   private static final int COLOR_OPERATOR = 0xFF4A4A52;
   private static final int COLOR_FUNCTION = 0xFF2E2E34;
-  private static final int COLOR_ACCENT = 0xFF4772B3;
+  private static final int COLOR_ACCENT = 0x420A84FF;
   private static final int COLOR_TEXT = 0xFFF2F2F2;
   private static final int COLOR_DIM = 0xFF8E8E96;
   private static final int COLOR_BAD = 0xFFE06060;

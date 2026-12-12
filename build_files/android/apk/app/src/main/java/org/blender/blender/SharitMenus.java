@@ -35,7 +35,7 @@ final class SharitMenus {
   private static final int COLOR_TEXT = 0xFFF2F2F2;
   private static final int COLOR_DIM = 0xFF8E8E96;
   private static final int COLOR_DISABLED = 0xFF5E5E66;
-  private static final int COLOR_PRESSED = 0xFF4772B3;
+  private static final int COLOR_PRESSED = 0x420A84FF;
 
   private final Activity activity;
   private final SharitTouchUi.Sender sender;

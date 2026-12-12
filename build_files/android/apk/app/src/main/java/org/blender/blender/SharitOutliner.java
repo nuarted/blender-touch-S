@@ -38,7 +38,7 @@ import java.util.Map;
 final class SharitOutliner {
 
   private static final int COLOR_BACK = 0xFF202024;
-  private static final int COLOR_SELECTED = 0xFF334D80;
+  private static final int COLOR_SELECTED = 0x420A84FF;
   private static final int COLOR_ACTIVE = 0xFF4772B3;
   private static final int COLOR_TEXT = 0xFFF2F2F2;
   private static final int COLOR_DIM = 0xFF9A9AA2;

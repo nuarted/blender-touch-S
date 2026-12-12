@@ -76,6 +76,7 @@
 #include "ED_screen.hh"
 #include "ED_sharit_frame.hh"
 #include "ED_sharit_android.hh"
+#include "ED_sharit_sculpt.hh"
 
 #include "RNA_access.hh"
 #include "RNA_prototypes.hh"
@@ -1617,7 +1618,8 @@ static const char *k_header_view3d = R"JSON({
       {"operator": "ed.redo", "text": "Redo", "icon": "LOOP_FORWARDS"}
     ]},
     {"id": "right_top", "hide_header": true, "rows": [
-      {"operator": "wm.call_panel", "text": "Symmetry", "icon": "MOD_MIRROR", "props": {"name": "VIEW3D_PT_sculpt_symmetry_for_topbar", "keep_open": true}, "when": "object and object.mode == 'SCULPT' and object.type == 'MESH'"}
+      {"kind": "operator", "operator": "wm.context_toggle", "text": "Symmetry", "icon": "MOD_MIRROR", "props": {"data_path": "'@symmetry_tap'"}, "depress": "object.data.use_mirror_x or object.data.use_mirror_y or object.data.use_mirror_z", "when": "object and object.mode == 'SCULPT' and object.type == 'MESH'"},
+      {"operator": "wm.call_panel", "text": "@hold", "props": {"name": "VIEW3D_PT_sculpt_symmetry_for_topbar", "keep_open": true}, "when": "object and object.mode == 'SCULPT' and object.type == 'MESH'"}
     ]}
   ]
 })JSON";
@@ -2213,6 +2215,23 @@ void prefs_open(bContext *C);
 
 static void run_operator(bContext *C, Row &row, const std::string &xy = "")
 {
+  /* -=S=- 1.04 (12-09): the Symmetry button's tap switches the mesh's mirror (X, or the axes a
+   * tap last switched off); its hold opens the Symmetry popover (the row after it). */
+  if (row.op == "wm.context_toggle") {
+    for (const auto &prop : row.op_props) {
+      if (prop.first == "data_path" && prop.second.find("@symmetry_tap") != std::string::npos) {
+        Object *ob = CTX_data_active_object(C);
+        if (ob && ob->type == OB_MESH && ob->data) {
+          PointerRNA mptr = RNA_id_pointer_create(static_cast<ID *>(ob->data));
+          const bool any = RNA_boolean_get(&mptr, "use_mirror_x") ||
+                           RNA_boolean_get(&mptr, "use_mirror_y") ||
+                           RNA_boolean_get(&mptr, "use_mirror_z");
+          ed::sharit_sculpt::symmetry_tap(C, ob, !any);
+        }
+        return;
+      }
+    }
+  }
   wmOperatorType *ot = WM_operatortype_find(row.op.c_str(), true);
   if (ot == nullptr) {
     return;
