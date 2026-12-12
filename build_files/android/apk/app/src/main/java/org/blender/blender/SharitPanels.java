@@ -71,6 +71,8 @@ final class SharitPanels {
   private LinearLayout sceneStrip;
   private View sceneStripBox;
   private String lastSceneTab = "RENDER";
+  /** -=S=- 1.04: the 3D view's sidebar category shown last (`SB:<category>`). */
+  private String lastSidebarTab = "";
   private String sceneIcon = "";
   private static final String[] SCENE_TABS = {
       "RENDER", "OUTPUT", "SCENE", "VIEW_LAYER", "COMPOSITOR", "WORLD"};
@@ -633,13 +635,52 @@ final class SharitPanels {
     if (currentIsScene) {
       lastSceneTab = activeTab;
     }
+    /* -=S=- 1.04 (interface, 12-09): the 3D view's own sidebar, natively: one rail button, its
+     * categories a strip of capsules, the add-ons' behind one More capsule. */
+    final boolean currentIsSidebar = activeTab.startsWith("SB:") || activeTab.startsWith("SB+:");
+    if (currentIsSidebar) {
+      lastSidebarTab = activeTab;
+    }
+    final List<String> addonCats = new ArrayList<>();
+    for (String n : names) {
+      if (n.startsWith("SB+:")) {
+        addonCats.add(n.substring(4));
+      }
+    }
+    boolean sidebarAdded = false;
     for (int i = 0; i < names.length; i++) {
       final String name = names[i];
       if (name.isEmpty()) {
         continue;
       }
       String icon = i < icons.length ? icons[i] : "";
+      if (name.startsWith("SB:") || name.startsWith("SB+:")) {
+        boolean addon = name.startsWith("SB+:");
+        if (currentIsSidebar && !addon) {
+          sceneStrip.addView(capsule(name.substring(3), name.equals(activeTab),
+                                     v -> sender.send("p\ttab\t0\t-1\t" + name)),
+                             capsuleParams());
+        }
+        if (!sidebarAdded) {
+          sidebarAdded = true;
+          final String first = name;
+          View rb = tabButton(icon, "Sidebar", currentIsSidebar, v -> sender.send(
+              "p\ttab\t0\t-1\t" + (lastSidebarTab.isEmpty() ? first : lastSidebarTab)));
+          tabBar.addView(rb, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        }
+        continue;
+      }
       if (isSceneTab(name)) {
+        if (!currentIsScene) {
+          /* (The strip shows the scene tabs only while one is current.) */
+          if (!sceneAdded) {
+            sceneAdded = true;
+            View t2 = tabButton(sceneIcon, "Scene", false,
+                                v -> sender.send("p\ttab\t0\t-1\t" + lastSceneTab));
+            tabBar.addView(t2, new LinearLayout.LayoutParams(dp(44), dp(44)));
+          }
+          continue;
+        }
         /* The strip's capsule: the icon and its short name, the current one filled. */
         LinearLayout c = new LinearLayout(activity);
         c.setOrientation(LinearLayout.HORIZONTAL);
@@ -677,7 +718,39 @@ final class SharitPanels {
                          v -> sender.send("p\ttab\t0\t-1\t" + name));
       tabBar.addView(t, new LinearLayout.LayoutParams(dp(44), dp(44)));
     }
-    sceneStripBox.setVisibility(currentIsScene ? View.VISIBLE : View.GONE);
+    if (currentIsSidebar && !addonCats.isEmpty()) {
+      /* More: the add-ons' categories; a pick replaces the sidebar's category. */
+      boolean addonShown = activeTab.startsWith("SB+:");
+      sceneStrip.addView(capsule(addonShown ? activeTab.substring(4) + " \u2022\u2022\u2022" :
+                                              "\u2022\u2022\u2022",
+                                 addonShown, v -> {
+        List<String[]> entries = new ArrayList<>();
+        for (String c : addonCats) {
+          entries.add(new String[] {c, "", activeTab.equals("SB+:" + c) ? "c" : ""});
+        }
+        menus.list(v, "More", entries,
+                   k -> sender.send("p\ttab\t0\t-1\tSB+:" + addonCats.get(k)));
+      }), capsuleParams());
+    }
+    sceneStripBox.setVisibility(currentIsScene || currentIsSidebar ? View.VISIBLE : View.GONE);
+  }
+
+  private View capsule(String text, boolean on, View.OnClickListener click) {
+    LinearLayout c = new LinearLayout(activity);
+    c.setOrientation(LinearLayout.HORIZONTAL);
+    c.setGravity(Gravity.CENTER_VERTICAL);
+    c.setPadding(dp(12), 0, dp(12), 0);
+    c.addView(label(text, on ? COLOR_LIT_CONTENT : COLOR_TEXT));
+    c.setBackground(rounded(on ? COLOR_ON : 0x00000000, 20));
+    c.setOnClickListener(click);
+    return c;
+  }
+
+  private LinearLayout.LayoutParams capsuleParams() {
+    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+    clp.setMargins(dp(1), 0, dp(1), 0);
+    return clp;
   }
 
   /* ------------------------------------------------------------------ */

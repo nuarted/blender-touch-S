@@ -40,6 +40,11 @@
 
 namespace blender {
 
+#ifdef WITH_GHOST_ANDROID
+/* -=S=- 1.04: the top row's one Import (`sharit_android_import.cc`). */
+void SHARIT_OT_import_any(wmOperatorType *ot);
+#endif
+
 void ED_operatortypes_io()
 {
 #ifdef WITH_ALEMBIC
@@ -110,6 +115,9 @@ void ED_operatortypes_io()
 
   WM_operatortype_append(WM_OT_drop_import_file);
   ED_dropbox_drop_import_file();
+#ifdef WITH_GHOST_ANDROID
+  WM_operatortype_append(SHARIT_OT_import_any);
+#endif
 
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* -=S=- (editors, 12-09): the top row's one Import (`sharit_files.mm`). */

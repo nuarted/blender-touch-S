@@ -37,6 +37,7 @@ set(SRC
   ../sharit_screen_frame.cc
   ../sharit_panel_desc.cc
   ../sharit_panel_bind.cc
+  ../sharit_layout_reader.cc
   ../sharit_keys.cc
   ../sharit_panel_builtin.cc
   ../sharit_header_builtin.cc
@@ -63,6 +64,7 @@ set(SRC
   sharit_android_nodes.cc
   sharit_android_gamepad.cc
   sharit_android_axis.cc
+  sharit_android_import.cc
 
   ../../include/ED_sharit_android.hh
   ../../include/ED_sharit_running_tool.hh

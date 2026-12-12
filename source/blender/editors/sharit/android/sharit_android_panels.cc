@@ -90,6 +90,10 @@
 #include "sharit_internal.hh"
 #include "sharit_panel_bind.hh"
 #include "sharit_panel_desc.hh"
+#include "sharit_layout_reader.hh"
+#include "BKE_workspace.hh"
+#include "BLT_translation.hh"
+#include "ED_view3d.hh"
 
 extern "C" void GHOST_android_sharit_ui(const char *message);
 
@@ -1485,7 +1489,7 @@ static const char *k_header_view3d = R"JSON({
       {"menu": "TOPBAR_MT_file_new", "text": "New", "icon": "FILE_NEW"},
       {"operator": "wm.open_mainfile", "text": "Open", "icon": "FILE_FOLDER"},
       {"operator": "wm.save_mainfile", "text": "Save", "icon": "FILE_TICK"},
-      {"menu": "TOPBAR_MT_file_import", "text": "Import", "icon": "IMPORT"},
+      {"operator": "sharit.import_any", "text": "Import", "icon": "IMPORT"},
       {"menu": "TOPBAR_MT_file_export", "text": "Export", "icon": "EXPORT"}
     ]},
     {"id": "top_menus", "hide_header": true, "rows": [
@@ -2013,6 +2017,147 @@ static Host host_of_gen(const uint64_t gen)
 }
 
 /** Builds a host's rows, in the context #where_for sets. */
+/* -------------------------------------------------------------------- */
+/** \name The 3D view's sidebar, native (-=S=- 1.04, interface 12-09)
+ *
+ * The main 3D view's sidebar categories in the dock: Blender's own (Item, Tool, View...) as the
+ * rail's Sidebar strip, the add-ons' behind one More button; a category's panels read by the
+ * layout reader (`sharit_layout_reader.cc`), as the iPad's `sidebar_category_read`.
+ * \{ */
+
+static std::string g_sidebar; /* The category shown, or empty: a Properties tab. */
+static constexpr const char *k_sidebar_set = "sharit_sidebar";
+
+static ARegion *main_sidebar(bContext *C, wmWindow **r_win, ScrArea **r_area)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first()) : nullptr;
+  bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  ScrArea *area = screen ? frame_main_area(screen) : nullptr;
+  if (area == nullptr || area->spacetype != SPACE_VIEW3D) {
+    return nullptr;
+  }
+  ARegion *region = BKE_area_find_region_type(area, RGN_TYPE_UI);
+  if (region == nullptr || region->runtime->type == nullptr) {
+    return nullptr;
+  }
+  *r_win = win;
+  *r_area = area;
+  return region;
+}
+
+static bool sidebar_panel_in_mode(const bContext *C, const PanelType &pt)
+{
+  if (pt.context[0] == '\0') {
+    return true;
+  }
+  for (const char *c : ED_view3d_buttons_contexts(C)) {
+    if (c && STREQ(c, pt.context)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool sidebar_panel_shown(bContext *C, PanelType &pt)
+{
+  if (pt.parent != nullptr || pt.category[0] == '\0' || (pt.flag & PANEL_TYPE_INSTANCED)) {
+    return false;
+  }
+  if (!sidebar_panel_in_mode(C, pt)) {
+    return false;
+  }
+  const WorkSpace *workspace = CTX_wm_workspace(C);
+  if (pt.owner_id[0] && workspace && !BKE_workspace_owner_id_check(workspace, pt.owner_id)) {
+    return false;
+  }
+  return !(pt.draw && pt.poll && !pt.poll(C, &pt));
+}
+
+/** The categories shown now, in Blender's order: with a panel of Blender's own, and the add-ons'
+ * alone (#view3d_sidebar_categories). */
+static void sidebar_categories(bContext *C,
+                               std::vector<std::string> &r_own,
+                               std::vector<std::string> &r_addons)
+{
+  wmWindow *win;
+  ScrArea *area;
+  ARegion *region = main_sidebar(C, &win, &area);
+  if (region == nullptr) {
+    return;
+  }
+  std::vector<std::pair<std::string, bool>> found;
+  {
+    const door::Scope scope(C, door::Where::region_of(win, area, region));
+    if (!scope.ok()) {
+      return;
+    }
+    for (PanelType &pt : region->runtime->type->paneltypes) {
+      if (!sidebar_panel_shown(C, pt)) {
+        continue;
+      }
+      auto it = std::find_if(found.begin(), found.end(), [&](const auto &f) {
+        return f.first == pt.category;
+      });
+      if (it == found.end()) {
+        found.emplace_back(pt.category, pt.owner_id[0] == '\0');
+      }
+      else if (pt.owner_id[0] == '\0') {
+        it->second = true;
+      }
+    }
+  }
+  for (const auto &[category, own] : found) {
+    (own ? r_own : r_addons).push_back(category);
+  }
+}
+
+/** The category's panels as sections, registered as #k_sidebar_set; a panel the reader can't
+ * read whole is named, nothing Blender-drawn (`view3d_sidebar_view`). */
+static void sidebar_set_build(bContext *C, const std::string &category)
+{
+  std::string sections;
+  wmWindow *win;
+  ScrArea *area;
+  ARegion *region = main_sidebar(C, &win, &area);
+  if (region != nullptr) {
+    const door::Scope scope(C, door::Where::region_of(win, area, region));
+    if (scope.ok()) {
+      ui::panel_category_active_set(region, category.c_str());
+      for (PanelType &pt : region->runtime->type->paneltypes) {
+        if (!STREQ(pt.category, category.c_str()) || !sidebar_panel_shown(C, pt)) {
+          continue;
+        }
+        const ed::sharit::ReadPanel read = ed::sharit::layout_reader_read_panel(
+            C, &pt, region->winx > 100 ? region->winx : 500);
+        std::string section;
+        if (!read.whole) {
+          section = "{\"id\": " + ed::sharit::layout_reader_json_string(pt.idname) +
+                    ", \"title\": " +
+                    ed::sharit::layout_reader_json_string(
+                        CTX_IFACE_(pt.translation_context, pt.label)) +
+                    ", \"rows\": [{\"label\": \"Not shown here yet\"}]}";
+        }
+        else {
+          section = read.section_json;
+        }
+        if (!section.empty()) {
+          sections += (sections.empty() ? "" : ", ") + section;
+        }
+      }
+    }
+  }
+  static std::string last;
+  const std::string json = "{\"root\": \"scene\", \"needs\": \"\", \"sections\": [" + sections +
+                           "]}";
+  if (json != last) {
+    last = json;
+    panel_set_register(k_sidebar_set, json);
+  }
+}
+
+/** \} */
+
 static void build(bContext *C, Built &out, const Host host)
 {
   out = Built();
@@ -2082,6 +2227,25 @@ static void build(bContext *C, Built &out, const Host host)
         tab_add(t.context);
       }
     }
+    /* -=S=- 1.04: the 3D view's sidebar categories ("SB:"), the add-ons' after More. */
+    std::vector<std::string> own, addons;
+    sidebar_categories(C, own, addons);
+    bool shown = false;
+    for (const std::string &c : own) {
+      tabs += (tabs.empty() ? "SB:" : ",SB:") + c;
+      shown |= c == g_sidebar;
+    }
+    for (const std::string &c : addons) {
+      tabs += (tabs.empty() ? "SB+:" : ",SB+:") + c;
+      shown |= c == g_sidebar;
+    }
+    if (!shown) {
+      g_sidebar.clear();
+    }
+    if (!g_sidebar.empty()) {
+      sidebar_set_build(C, g_sidebar);
+      set = k_sidebar_set;
+    }
   }
   py_data_new_refresh();
   Builder builder(C, out);
@@ -2132,7 +2296,10 @@ static void build(bContext *C, Built &out, const Host host)
         if (at > name.size() + 1) {
           icons += ','; /* (Every tab but the first.) */
         }
-        if (name == "DATA" && sbuts && sbuts->dataicon > 0) {
+        if (name.compare(0, 2, "SB") == 0) {
+          icons += icon_png("MENU_PANEL");
+        }
+        else if (name == "DATA" && sbuts && sbuts->dataicon > 0) {
           icons += icon_png_id(sbuts->dataicon);
         }
         else {
@@ -2141,13 +2308,23 @@ static void build(bContext *C, Built &out, const Host host)
       }
     }
     head << "pan\t" << out.gen << '\t' << (set ? set : "") << '\t' << tabs << '\t'
-         << (tab_name(g_tab) ? tab_name(g_tab) : "") << '\t' << icons << '\n';
+         << (!g_sidebar.empty() ? "SB:" + g_sidebar :
+             std::string(tab_name(g_tab) ? tab_name(g_tab) : ""))
+         << '\t' << icons << '\n';
   }
   out.message = head.str() + builder.message();
 }
 
 static door::Where where_for(bContext *C, const Host host)
 {
+  if (host == HOST_PROPERTIES && !g_sidebar.empty()) {
+    /* (A sidebar category's rows run where Blender runs them: the 3D view's sidebar.) */
+    wmWindow *win;
+    ScrArea *area;
+    if (ARegion *region = main_sidebar(C, &win, &area)) {
+      return door::Where::region_of(win, area, region);
+    }
+  }
   if (host == HOST_PROPERTIES) {
     wmWindowManager *wm = CTX_wm_manager(C);
     wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first()) : nullptr;
@@ -2430,8 +2607,14 @@ bool panels_command(bContext *C, const std::string &command)
     return true;
   }
   if (verb == "tab") {
+    if (arg.compare(0, 3, "SB:") == 0 || arg.compare(0, 4, "SB+:") == 0) {
+      g_sidebar = arg.substr(arg.find(':') + 1);
+      g_hosts[HOST_PROPERTIES].sent.clear();
+      return true;
+    }
     const int tab = tab_from_name(arg);
     if (tab >= 0) {
+      g_sidebar.clear();
       g_tab = tab;
       /* Blender's Properties editor follows, as its own tab bar would. */
       wmWindowManager *wm = CTX_wm_manager(C);

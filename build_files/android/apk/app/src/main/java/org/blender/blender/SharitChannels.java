@@ -30,6 +30,7 @@ import android.view.ViewConfiguration;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.TextView;
 import android.widget.FrameLayout;
 import android.widget.PopupWindow;
 
@@ -124,6 +125,8 @@ final class SharitChannels {
     final FrameLayout root;
     final ListView list;
     final EditText filter, rename;
+    /** -=S=- 1.04: the search's Invert, beside the field. */
+    final TextView invert;
     int x, y, w, h, bandPx;
     /** Blender's UI scale (UI_SCALE_FAC), for its icon width. */
     float scale = 1f;
@@ -184,6 +187,13 @@ final class SharitChannels {
         return true;
       });
       root.addView(filter);
+      invert = new TextView(activity);
+      invert.setText("\u21C4");
+      invert.setGravity(Gravity.CENTER);
+      invert.setTextColor(0xFFF2F2F2);
+      invert.setContentDescription("Invert");
+      invert.setOnClickListener(v -> send("invert"));
+      root.addView(invert);
       rename = new EditText(activity);
       rename.setSingleLine(true);
       rename.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
@@ -283,11 +293,24 @@ final class SharitChannels {
         filter.setText(f[9]);
       }
       int pad = Math.round(dp(3));
+      int inv = Math.max(bandPx - 2 * pad, 1);
       FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(
-          Math.max(nw - 2 * pad, 1), Math.max(bandPx - 2 * pad, 1));
+          Math.max(nw - 3 * pad - inv, 1), Math.max(bandPx - 2 * pad, 1));
       fp.leftMargin = pad;
       fp.topMargin = pad;
       filter.setLayoutParams(fp);
+      FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(inv, inv);
+      ip.leftMargin = nw - pad - inv;
+      ip.topMargin = pad;
+      invert.setLayoutParams(ip);
+      boolean inverted = f.length > 10 && f[10].equals("1");
+      GradientDrawable ig = new GradientDrawable();
+      ig.setColor(inverted ? 0x420A84FF : 0xFF1C1C1E);
+      ig.setCornerRadius(dp(8));
+      invert.setBackground(ig);
+      invert.setTextColor(inverted ? 0xFFFFB02B : 0xFFF2F2F2);
+      invert.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(bandPx * 0.5f, dp(9)));
+      invert.setVisibility(bandPx > 0 ? View.VISIBLE : View.GONE);
       /* (No search field over a list without one: the Movie Clip editor's tracks.) */
       filter.setVisibility(bandPx > 0 ? View.VISIBLE : View.GONE);
       filter.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(bandPx * 0.5f, dp(9)));

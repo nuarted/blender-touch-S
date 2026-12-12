@@ -503,11 +503,13 @@ bool channels_draw(const bContext *C, ARegion *region, const short spacetype)
   spec.spacetype = spacetype;
   std::ostringstream rows;
   std::string filter;
+  bool invert = false;
   bAnimContext ac;
   int count_rows = 0;
   if (ANIM_animdata_get_context(C, &ac)) {
     if (ac.ads) {
       filter = ac.ads->searchstr;
+      invert = (ac.ads->flag & ADS_FLAG_INVERT_FILTER) != 0;
     }
     View2D *v2d = &region->v2d;
     ListBaseT<bAnimListElem> anim_data = {nullptr, nullptr};
@@ -640,7 +642,7 @@ bool channels_draw(const bContext *C, ARegion *region, const short spacetype)
   head << "chan\t" << slot << "\t1\t" << r.xmin << '\t' << (win_h - r.ymax - 1) << '\t'
        << (BLI_rcti_size_x(&r) + 1) << '\t' << (BLI_rcti_size_y(&r) + 1) << '\t'
        << int(UI_TIME_SCRUB_MARGIN_Y) << '\t' << int(UI_SCALE_FAC * 100.0f) << '\t'
-       << clean(filter);
+       << clean(filter) << '\t' << (invert ? 1 : 0);
   g_list[slot_index(slot)] = head.str() + rows.str();
   g_list_region[slot_index(slot)] = region;
   return true;
@@ -933,6 +935,23 @@ bool channels_command(bContext *C, const std::string &command)
         ED_area_tag_redraw(CTX_wm_area(C2));
       });
     }
+    return true;
+  }
+  if (verb == "invert") {
+    /* -=S=- 1.04 (12-07): the channel search's Invert (`DopeSheet.use_filter_invert`). */
+    door::run(where, [](bContext *C2) {
+      bAnimContext ac;
+      if (!ANIM_animdata_get_context(C2, &ac) || ac.ads == nullptr) {
+        return;
+      }
+      PointerRNA ptr = RNA_pointer_create_discrete(nullptr, RNA_DopeSheet, ac.ads);
+      PropertyRNA *prop = RNA_struct_find_property(&ptr, "use_filter_invert");
+      if (prop != nullptr) {
+        RNA_property_boolean_set(&ptr, prop, !RNA_property_boolean_get(&ptr, prop));
+        RNA_property_update(C2, &ptr, prop);
+        ED_area_tag_redraw(CTX_wm_area(C2));
+      }
+    });
     return true;
   }
   if (verb == "filter") {

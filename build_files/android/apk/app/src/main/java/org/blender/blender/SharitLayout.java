@@ -219,8 +219,9 @@ final class SharitLayout {
     TextView t = new TextView(activity);
     t.setText("\u2022\u2022\u2022");
     t.setTextColor(COLOR_TEXT);
-    t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, glyph * 0.62f);
-    t.setLetterSpacing(0.08f);
+    t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, glyph * 0.5f);
+    t.setSingleLine(true);
+    t.setLetterSpacing(0.05f);
     t.setGravity(Gravity.CENTER);
     t.setIncludeFontPadding(false);
     t.setContentDescription(name);
@@ -325,7 +326,7 @@ final class SharitLayout {
     sender.send("frame 1 " + density);
     sender.send("p\theader\t0\t-1\t1");
     sender.send("p\ttools\t0\t-1\t1");
-    sender.send("p\ticonreq\t0\t-1\tPROPERTIES,OUTLINER,TIME,WINDOW,COLLAPSEMENU,SHARIT_TOOLBOX," +
+    sender.send("p\ticonreq\t0\t-1\tPROPERTIES,OUTLINER,TIME,WINDOW,COLLAPSEMENU,OPTIONS,SHARIT_TOOLBOX," +
                 "WORKSPACE,OVERLAY,MOD_MIRROR,SCENE_DATA,DOWNARROW_HLT,CANCEL,ERROR,INFO,PANEL_CLOSE," +
                 "FULLSCREEN_ENTER,FULLSCREEN_EXIT");
 
@@ -810,7 +811,10 @@ final class SharitLayout {
 
   /** A ≡ button whose list holds `rows` (operators: Blender's menus, or popovers). */
   private View foldButton(final String title, final List<String[]> rows, int size, int glyph) {
-    final View b = more(title, size, glyph);
+    /* -=S=- 1.04: Mode Options has its own glyph (sliders), the other menus the More glyph. */
+    final View b = title.equals("Mode Options") && iconOf("OPTIONS") != null ?
+                       icon(iconOf("OPTIONS"), title, false, size, glyph) :
+                       more(title, size, glyph);
     b.setOnClickListener(v -> {
       List<String[]> entries = new ArrayList<>();
       final List<String[]> picks = new ArrayList<>();
@@ -1134,6 +1138,12 @@ final class SharitLayout {
                                                            ViewGroup.LayoutParams.WRAP_CONTENT));
     columnScroll = new ScrollView(activity);
     columnScroll.setVerticalScrollBarEnabled(false);
+    /* -=S=- 1.04 (12-09): the scroll cue is a glow in the lit row's yellow, no bar. */
+    if (android.os.Build.VERSION.SDK_INT >= 29) {
+      columnScroll.setEdgeEffectColor(COLOR_LIT_CONTENT);
+    }
+    columnScroll.setVerticalFadingEdgeEnabled(true);
+    columnScroll.setFadingEdgeLength(dp(24));
     column = row(true);
     column.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
     columnScroll.addView(column);

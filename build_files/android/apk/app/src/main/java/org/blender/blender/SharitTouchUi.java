@@ -609,8 +609,8 @@ final class SharitTouchUi {
     if (statusWindow == null) {
       statusRow = new LinearLayout(activity);
       statusRow.setOrientation(LinearLayout.HORIZONTAL);
-      statusWindow = new PopupWindow(statusRow, ViewGroup.LayoutParams.WRAP_CONTENT, dp(44),
-                                     false);
+      statusWindow = new PopupWindow(statusRow, ViewGroup.LayoutParams.WRAP_CONTENT,
+                                     ViewGroup.LayoutParams.WRAP_CONTENT, false);
       statusWindow.setTouchable(true);
     }
     statusRow.removeAllViews();
@@ -622,10 +622,16 @@ final class SharitTouchUi {
       reportView.addView(iconView(kind >= 2 ? "CANCEL" : kind == 1 ? "ERROR" : "INFO", tint), ilp);
       TextView t = text(report);
       t.setMaxWidth(dp(400));
+      /* -=S=- 1.04 (12-09): a long report wraps, never cut; the capsule grows. */
+      t.setSingleLine(false);
+      t.setMaxLines(6);
+      t.setEllipsize(null);
+      reportView.setPadding(dp(16), dp(10), dp(18), dp(10));
+      reportView.setMinimumHeight(dp(44));
       reportView.addView(t);
       reportView.setOnClickListener(v -> sender.send("p\treports\t0\t-1\t"));
       statusRow.addView(reportView, new LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+          ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
     if (job) {
       jobView = capsule();
@@ -674,7 +680,8 @@ final class SharitTouchUi {
       x = Math.max(x, dp(16) + redoView.getMeasuredWidth() + dp(8));
     }
     x = Math.min(x, anchor.getWidth() - w - dp(16));
-    statusWindow.update(x, anchor.getHeight() - dp(10) - dp(44), -1, -1);
+    int hh = Math.max(statusRow.getMeasuredHeight(), dp(44));
+    statusWindow.update(x, anchor.getHeight() - dp(10) - hh, -1, -1);
   }
 
   /** The recent reports (a tap on the report capsule), newest first. */
