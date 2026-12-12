@@ -719,19 +719,12 @@ final class SharitTouchUi {
   private static final long HOLD_MS = 320, DOUBLE_TAP_MS = 300;
 
   private final Handler handler = new Handler(Looper.getMainLooper());
-  private PopupWindow puckWindow;
-  private FrameLayout puck;
-  private TextView puckDot;
-  private final TextView[] puckKeys = new TextView[3]; /* Shift, Ctrl, Alt. */
+  private SharitOverlayWindow puckWindow;
   private boolean puckOpen = false;
   private int puckX = -1, puckY = -1;
   private boolean puckHomeFollows = true;
   private int latched = 0, locked = 0, heldMods = 0;
   private final long[] lastTap = new long[8];
-
-  private int puckSize() {
-    return puckOpen ? dp(3 * 52 + 8) : dp(44);
-  }
 
   private TextView puckKey(String text) {
     TextView k = new TextView(activity);
@@ -750,193 +743,167 @@ final class SharitTouchUi {
     v.setLayoutParams(lp);
   }
 
-  /** Tap latches, double tap locks, hold holds. */
-  private View.OnTouchListener modTouch(final int bit) {
-    return new View.OnTouchListener() {
-      boolean holding = false;
-      final Runnable hold = () -> {
-        holding = true;
-        sender.send("mod hold " + bit + " 1");
-      };
-      @Override
-      public boolean onTouch(View v, MotionEvent e) {
-        switch (e.getActionMasked()) {
-          case MotionEvent.ACTION_DOWN:
-            holding = false;
-            handler.postDelayed(hold, HOLD_MS);
-            return true;
-          case MotionEvent.ACTION_UP:
-          case MotionEvent.ACTION_CANCEL:
-            handler.removeCallbacks(hold);
-            if (holding) {
-              sender.send("mod hold " + bit + " 0");
-            }
-            else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-              final long now = e.getEventTime();
-              if (now - lastTap[bit] < DOUBLE_TAP_MS) {
-                sender.send("mod lock " + bit);
-                lastTap[bit] = 0;
-              }
-              else {
-                sender.send("mod tap " + bit);
-                lastTap[bit] = now;
-              }
-            }
-            holding = false;
-            return true;
-        }
-        return true;
-      }
-    };
+  /* The puck drawn as the iPad's (`SharitPuckView`, `SKPuck.m`). */
+  private SharitPuckView puck;
+  private android.animation.ValueAnimator puckAnim;
+  private int puckDragX, puckDragY;
+
+  /** The window's side: the open disc (170 dp, room for its shadow) or the folded dot's hit area. */
+  private int puckSize() {
+    return puckOpen ? dp(SharitPuckView.DIAMETER_DP + 16) : dp(44);
   }
 
-  /** The Quick Menu key: a tap is Quick Favorites, a hold the mode pie. */
-  private View.OnTouchListener quickTouch() {
-    return new View.OnTouchListener() {
-      boolean held = false;
-      final Runnable hold = () -> {
-        held = true;
-        sender.send("quick hold");
-      };
-      @Override
-      public boolean onTouch(View v, MotionEvent e) {
-        switch (e.getActionMasked()) {
-          case MotionEvent.ACTION_DOWN:
-            held = false;
-            handler.postDelayed(hold, 450);
-            return true;
-          case MotionEvent.ACTION_UP:
-            handler.removeCallbacks(hold);
-            if (!held) {
-              sender.send("quick tap");
-            }
-            return true;
-          case MotionEvent.ACTION_CANCEL:
-            handler.removeCallbacks(hold);
-            return true;
-        }
-        return true;
-      }
-    };
+  /** The middle of the puck on the screen. */
+  private int puckCenterX() {
+    return puckX + puckSize() / 2;
   }
 
-  /** Drags the puck; a tap without travel toggles it open. */
-  private View.OnTouchListener moveTouch() {
-    return new View.OnTouchListener() {
-      float downX, downY;
-      int startX, startY;
-      boolean moved, held;
-      Runnable hold;
-      @Override
-      public boolean onTouch(View v, MotionEvent e) {
-        switch (e.getActionMasked()) {
-          case MotionEvent.ACTION_DOWN:
-            downX = e.getRawX();
-            downY = e.getRawY();
-            startX = puckX;
-            startY = puckY;
-            moved = false;
-            held = false;
-            /* -=S=- 1.04: a long press on the puck opens the brush pie (the iPad's stick tap). */
-            if (brushPie.available()) {
-              final float px = downX, py = downY;
-              hold = () -> {
-                held = true;
-                brushPie.open(px, py - dp(160));
-              };
-              v.postDelayed(hold, 450);
-            }
-            return true;
-          case MotionEvent.ACTION_MOVE: {
-            final float dx = e.getRawX() - downX, dy = e.getRawY() - downY;
-            if (!moved && Math.hypot(dx, dy) < dp(8)) {
-              return true;
-            }
-            moved = true;
-            if (hold != null) {
-              v.removeCallbacks(hold);
-            }
-            puckX = startX + Math.round(dx);
-            puckY = startY + Math.round(dy);
-            puckHomeFollows = false;
-            puckWindow.update(puckX, puckY, -1, -1);
-            return true;
-          }
-          case MotionEvent.ACTION_UP:
-            if (hold != null) {
-              v.removeCallbacks(hold);
-            }
-            if (!moved && !held) {
-              puckToggle();
-            }
-            return true;
-        }
-        return true;
-      }
-    };
+  private int puckCenterY() {
+    return puckY + puckSize() / 2;
   }
 
   private void puckCreate() {
-    puck = new FrameLayout(activity);
-    puckDot = puckKey("⌘");
-    puckDot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-    puckDot.setBackground(rounded(COLOR_BAR, 22));
-    puckDot.setElevation(dp(6));
-    puckDot.setOnTouchListener(moveTouch());
-
-    String[] names = {"Shift", "Ctrl", "Alt"};
-    int[] bits = {MOD_SHIFT, MOD_CTRL, MOD_ALT};
-    int[][] cells = {{1, 0}, {2, 1}, {1, 2}};
-    for (int i = 0; i < 3; i++) {
-      puckKeys[i] = puckKey(names[i]);
-      place(puckKeys[i], cells[i][0], cells[i][1]);
-      puckKeys[i].setOnTouchListener(modTouch(bits[i]));
-    }
-    TextView quick = puckKey("★");
-    quick.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-    place(quick, 0, 1);
-    quick.setOnTouchListener(quickTouch());
-    puck.setTag(quick);
-
-    puckWindow = new PopupWindow(puck, dp(44), dp(44), false);
-    puckWindow.setTouchable(true);
-    puckWindow.setOutsideTouchable(false);
-    puckWindow.setClippingEnabled(true);
+    puck = new SharitPuckView(activity, new SharitPuckView.Listener() {
+      @Override
+      public void centerTap() {
+        puckToggle();
+      }
+      @Override
+      public void centerDrag(float dx, float dy, int phase) {
+        if (phase == 0) {
+          puckDragX = puckX;
+          puckDragY = puckY;
+          return;
+        }
+        if (phase == 2) {
+          puckKeepOnScreen(true);
+          return;
+        }
+        puckX = puckDragX + Math.round(dx);
+        puckY = puckDragY + Math.round(dy);
+        puckHomeFollows = false;
+        puckWindow.update(puckX, puckY, -1, -1);
+      }
+      @Override
+      public void centerHold(float rawX, float rawY) {
+        /* -=S=- 1.04: a hold on the handle opens the brush pie (the iPad's stick tap). */
+        if (brushPie.available()) {
+          brushPie.open(rawX, rawY - dp(160));
+        }
+      }
+      @Override
+      public void modTap(int bit) {
+        sender.send("mod tap " + bit);
+      }
+      @Override
+      public void modLock(int bit) {
+        sender.send("mod lock " + bit);
+      }
+      @Override
+      public void modHold(int bit, boolean on) {
+        sender.send("mod hold " + bit + " " + (on ? 1 : 0));
+      }
+      @Override
+      public void quickTap() {
+        sender.send("quick tap");
+      }
+      @Override
+      public void quickHold() {
+        sender.send("quick hold");
+      }
+    });
+    puck.colorOn = COLOR_ON;
+    puck.colorLocked = COLOR_LOCKED;
+    puckWindow = new SharitOverlayWindow(puck, dp(44), dp(44),
+        dp(SharitPuckView.DIAMETER_DP + 16), dp(44));
   }
 
-  private void puckLayout() {
-    puck.removeAllViews();
-    if (puckOpen) {
-      GradientDrawable bg = rounded(COLOR_BAR, 40);
-      puck.setBackground(bg);
-      for (TextView k : puckKeys) {
-        puck.addView(k);
+  /** The iPad's `SKTheme animate:` (0.35 s, a spring with damping 1: critically damped). */
+  private static float puckSpring(float t) {
+    final double w = 9.0;
+    return (float) Math.min(1.0, 1.0 - (1.0 + w * t) * Math.exp(-w * t));
+  }
+
+  private void puckAnimate(float from, float to, Runnable done) {
+    if (puckAnim != null) {
+      puckAnim.cancel();
+    }
+    puckAnim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+    puckAnim.setDuration(350);
+    puckAnim.setInterpolator(SharitTouchUi::puckSpring);
+    puckAnim.addUpdateListener(a -> {
+      puck.progress = from + (to - from) * (float) a.getAnimatedValue();
+      puck.invalidate();
+    });
+    puckAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+      boolean cancelled = false;
+      @Override
+      public void onAnimationCancel(android.animation.Animator a) {
+        cancelled = true;
       }
-      puck.addView((View) puck.getTag());
-      FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(44), dp(44));
-      lp.leftMargin = dp(4 + 52 + 4);
-      lp.topMargin = dp(4 + 52 + 4);
-      puckDot.setLayoutParams(lp);
-      puck.addView(puckDot);
+      @Override
+      public void onAnimationEnd(android.animation.Animator a) {
+        if (!cancelled && done != null) {
+          done.run();
+        }
+      }
+    });
+    puckAnim.start();
+  }
+
+  /** Back fully on screen (8 dp from the edges), sliding as the iPad's `keepOnScreenAnimated:`. */
+  private void puckKeepOnScreen(boolean animated) {
+    final View d = activity.getWindow().getDecorView();
+    final int r = puckOpen ? dp(SharitPuckView.DIAMETER_DP / 2) : dp(SharitPuckView.DOT_DP / 2);
+    final int cx = puckCenterX(), cy = puckCenterY();
+    final int tx = Math.max(dp(8) + r, Math.min(d.getWidth() - dp(8) - r, cx));
+    final int ty = Math.max(dp(8) + r, Math.min(d.getHeight() - dp(8) - r, cy));
+    if (tx == cx && ty == cy) {
+      return;
+    }
+    if (!animated) {
+      puckX += tx - cx;
+      puckY += ty - cy;
+      puckWindow.update(puckX, puckY, -1, -1);
+      return;
+    }
+    final int x0 = puckX, y0 = puckY, dx = tx - cx, dy = ty - cy;
+    android.animation.ValueAnimator slide = android.animation.ValueAnimator.ofFloat(0f, 1f);
+    slide.setDuration(350);
+    slide.setInterpolator(SharitTouchUi::puckSpring);
+    slide.addUpdateListener(a -> {
+      final float f = (float) a.getAnimatedValue();
+      puckX = x0 + Math.round(dx * f);
+      puckY = y0 + Math.round(dy * f);
+      puckWindow.update(puckX, puckY, -1, -1);
+    });
+    slide.start();
+  }
+
+  /** Opens or folds the puck about its middle: the disc grows from the dot (or shrinks to it),
+   * the keys fade, then it slides back on screen. */
+  private void puckToggle() {
+    final int cx = puckCenterX(), cy = puckCenterY();
+    puckOpen = !puckOpen;
+    if (puckOpen) {
+      final int s = puckSize();
+      puckX = cx - s / 2;
+      puckY = cy - s / 2;
+      puck.progress = 0f;
+      puckWindow.update(puckX, puckY, s, s);
+      puckWindow.setOpen(true);
+      puckAnimate(0f, 1f, () -> puckKeepOnScreen(true));
     }
     else {
-      puck.setBackground(null);
-      puckDot.setLayoutParams(new FrameLayout.LayoutParams(dp(44), dp(44)));
-      puck.addView(puckDot);
-    }
-  }
-
-  private void puckToggle() {
-    /* Keep the dot where the finger is: the open puck grows around it. */
-    final int grow = dp(4 + 52 + 4);
-    puckOpen = !puckOpen;
-    puckX += puckOpen ? -grow : grow;
-    puckY += puckOpen ? -grow : grow;
-    if (!puckOpen) {
       sender.send("mod clear 0");
+      puckAnimate(1f, 0f, () -> {
+        final int s = puckSize();
+        puckX = cx - s / 2;
+        puckY = cy - s / 2;
+        puckWindow.update(puckX, puckY, s, s);
+        puckWindow.setOpen(false);
+      });
     }
-    puckLayout();
-    puckWindow.update(puckX, puckY, puckSize(), puckSize());
   }
 
   /** -=S=- (12-06): the puck hidden in the Gizmos popover ("Puck"). */
@@ -958,7 +925,6 @@ final class SharitTouchUi {
       puckX = dp(84);
       puckY = anchor.getHeight() - dp(44 + 150);
     }
-    puckLayout();
     puckWindow.setWidth(puckSize());
     puckWindow.setHeight(puckSize());
     puckWindow.showAtLocation(anchor, Gravity.NO_GRAVITY, puckX, puckY);
@@ -980,25 +946,13 @@ final class SharitTouchUi {
     if (puck == null) {
       return;
     }
-    int[] bits = {MOD_SHIFT, MOD_CTRL, MOD_ALT};
-    boolean any = false;
-    for (int i = 0; i < 3; i++) {
-      int color = COLOR_BUTTON;
-      if ((locked & bits[i]) != 0) {
-        color = COLOR_LOCKED;
-      }
-      else if (((latched | heldMods) & bits[i]) != 0) {
-        color = COLOR_ON;
-      }
-      any |= color != COLOR_BUTTON;
-      puckKeys[i].setBackground(rounded(color, 24));
-    }
-    /* The folded dot shows that a key is on. */
-    puckDot.setBackground(rounded(any ? COLOR_ON : COLOR_BAR, 22));
+    puck.latched = latched;
+    puck.locked = locked;
+    puck.held = heldMods;
+    puck.invalidate();
   }
 
 
-  /* ------------------------------------------------------------------ */
   /* The axis puck (-=S=- beta 1.04, the iPad's `SKPuckControls` while a transform runs): while a
    * Move, Rotate or Scale runs, a second puck shows beside the puck: up Z, right Y, down X (each
    * its letter in the theme's axis color), left Frame (the selection framed with room round it,
@@ -1164,7 +1118,7 @@ final class SharitTouchUi {
       axisX = px;
       axisY = py - axisSize() - dp(8);
       if (axisY < dp(60)) {
-        axisY = py + (puckOpen ? dp(3 * 52 + 8) : dp(44)) + dp(8);
+        axisY = py + puckSize() + dp(8);
       }
       axisX = Math.max(0, Math.min(axisX, anchor.getWidth() - axisSize()));
       axisY = Math.max(0, Math.min(axisY, anchor.getHeight() - axisSize()));

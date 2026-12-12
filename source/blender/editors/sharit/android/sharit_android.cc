@@ -336,6 +336,9 @@ static void run_command(bContext *C, const std::string &command)
     }
     else {
       const int spacetype = part == "properties" ? SPACE_PROPERTIES : SPACE_OUTLINER;
+      if (spacetype == SPACE_OUTLINER && !frame_dock_part_open(spacetype)) {
+        dock_editor_ensure(C, spacetype);
+      }
       frame_dock_part_set(spacetype, !frame_dock_part_open(spacetype));
     }
     if (bScreen *screen = WM_window_get_active_screen(win)) {

@@ -96,6 +96,8 @@ void axis_tick(bContext *C);
 bool axis_command(bContext *C, const std::string &command);
 /** The brush pie (`sharit_android_brushpie.cc`, -=S=- beta 1.04). */
 void brushpie_tick(bContext *C);
+/** The dock's Outliner or Properties editor made when the screen has none. */
+void dock_editor_ensure(bContext *C, int spacetype);
 bool brushpie_command(bContext *C, const std::string &command);
 /** `sharit_android_files.cc`: the native file sheet's answers. */
 bool files_command(bContext *C, const std::string &command);

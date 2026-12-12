@@ -557,4 +557,52 @@ bool editors_command(bContext *C, const std::string &command)
   return true;
 }
 
+/** The dock's Outliner (or Properties) is one of Blender's own editors the frame lays out in the
+ * dock: a screen without one (a startup file saved with the 3D View alone) gets one, Blender's
+ * split of the main editor along its side, made that type (as the drawer's editor is made).
+ * Its rows come from that editor's drawing, so without it the dock's Outliner stayed empty. */
+void dock_editor_ensure(bContext *C, const int spacetype)
+{
+  const View mv = main_view(C);
+  if (mv.screen == nullptr || mv.win == nullptr) {
+    return;
+  }
+  for (ScrArea &a : mv.screen->areabase) {
+    if (a.spacetype == spacetype) {
+      return;
+    }
+  }
+  ScrArea *main = frame_main_area(mv.screen);
+  ARegion *region = main ? BKE_area_find_region_type(main, RGN_TYPE_WINDOW) : nullptr;
+  wmOperatorType *split = WM_operatortype_find("SCREEN_OT_area_split", false);
+  wmOperatorType *set = WM_operatortype_find("WM_OT_context_set_enum", false);
+  if (main == nullptr || region == nullptr || split == nullptr || set == nullptr) {
+    return;
+  }
+  Vector<ScrArea *> before;
+  for (ScrArea &a : mv.screen->areabase) {
+    before.append(&a);
+  }
+  {
+    door::Scope scope(C, door::Where::region_of(mv.win, main, region));
+    door::operator_call(C, split, false, {{"direction", "'VERTICAL'"}, {"factor", "0.8"}});
+  }
+  ScrArea *made = nullptr;
+  for (ScrArea &a : mv.screen->areabase) {
+    if (!before.contains(&a)) {
+      made = &a;
+    }
+  }
+  if (made == nullptr) {
+    return;
+  }
+  ARegion *made_region = BKE_area_find_region_type(made, RGN_TYPE_WINDOW);
+  door::Scope scope(C, door::Where::region_of(mv.win, made, made_region));
+  door::operator_call(C,
+                      set,
+                      false,
+                      {{"data_path", "'area.ui_type'"},
+                       {"value", spacetype == SPACE_OUTLINER ? "'OUTLINER'" : "'PROPERTIES'"}});
+}
+
 }  // namespace blender::ed::sharit::android
