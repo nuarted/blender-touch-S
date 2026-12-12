@@ -95,10 +95,17 @@ final class SharitTouchUi {
       if (!puckHomeFollows || puckOpen) {
         return;
       }
+      if (puckLifted) {
+        /* Kept above the open drawer: the home moves, the puck goes there once it closes. */
+        puckHomeCX = x + w + dp(8) + dp(22);
+        puckHomeCY = y + h / 2;
+        return;
+      }
       puckX = x + w + dp(8);
       puckY = y + h / 2 - dp(22);
       if (puckWindow != null && puckWindow.isShowing()) {
         puckWindow.update(puckX, puckY, -1, -1);
+        puckDrawerRoom();
       }
     };
     this.popover = new SharitPanels(activity, sender, true);
@@ -164,6 +171,15 @@ final class SharitTouchUi {
     }
     else if (message.startsWith("tools\t")) {
       layout.tools(message);
+    }
+    else if (message.startsWith("drawertop\t")) {
+      try {
+        drawerTopDp = Integer.parseInt(message.substring(10).trim());
+      }
+      catch (NumberFormatException e) {
+        drawerTopDp = 0;
+      }
+      puckDrawerRoom();
     }
     else if (message.startsWith("dock\t")) {
       panels.dock(message);
@@ -776,7 +792,9 @@ final class SharitTouchUi {
           return;
         }
         if (phase == 2) {
+          puckLifted = false; /* (The user's spot now.) */
           puckKeepOnScreen(true);
+          puckDrawerRoom();
           return;
         }
         puckX = puckDragX + Math.round(dx);
@@ -880,6 +898,43 @@ final class SharitTouchUi {
     slide.start();
   }
 
+  /* The puck kept above the open drawer (the iPad's `sk_refreshDrawerRoom`): lifted into the
+   * room it leaves, 10 dp above its top; back to the user's spot when it closes. A drag of the
+   * user's while lifted makes the new spot theirs. */
+  private int drawerTopDp = 0;
+  private boolean puckLifted = false;
+  private int puckHomeCX, puckHomeCY;
+
+  private void puckMoveCenter(int cx, int cy) {
+    puckX += cx - puckCenterX();
+    puckY += cy - puckCenterY();
+    puckWindow.update(puckX, puckY, -1, -1);
+  }
+
+  private void puckDrawerRoom() {
+    if (puckWindow == null || !puckWindow.isShowing()) {
+      return;
+    }
+    final View d = activity.getWindow().getDecorView();
+    final int r = puckOpen ? dp(SharitPuckView.DIAMETER_DP / 2) : dp(SharitPuckView.DOT_DP / 2);
+    final int cx = puckCenterX(), cy = puckCenterY();
+    if (drawerTopDp > 0) {
+      final int lowest = d.getHeight() - dp(drawerTopDp) - dp(10);
+      if (cy + r > lowest) {
+        if (!puckLifted) {
+          puckLifted = true;
+          puckHomeCX = cx;
+          puckHomeCY = cy;
+        }
+        puckMoveCenter(cx, lowest - r);
+      }
+    }
+    else if (puckLifted) {
+      puckLifted = false;
+      puckMoveCenter(puckHomeCX, Math.min(puckHomeCY, d.getHeight() - dp(8) - r));
+    }
+  }
+
   /** Opens or folds the puck about its middle: the disc grows from the dot (or shrinks to it),
    * the keys fade, then it slides back on screen. */
   private void puckToggle() {
@@ -892,7 +947,10 @@ final class SharitTouchUi {
       puck.progress = 0f;
       puckWindow.update(puckX, puckY, s, s);
       puckWindow.setOpen(true);
-      puckAnimate(0f, 1f, () -> puckKeepOnScreen(true));
+      puckAnimate(0f, 1f, () -> {
+        puckKeepOnScreen(true);
+        puckDrawerRoom();
+      });
     }
     else {
       sender.send("mod clear 0");

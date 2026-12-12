@@ -982,7 +982,11 @@ final class SharitPanels {
         if (flags.contains("g") || flags.contains("j")) {
           if (flags.contains("g") || toggleLine == null) {
             toggleLine = line();
-            TextView title = label(flags.contains("k") ? "Show" : f[6], COLOR_TEXT);
+            /* An icon toggles row's own label (Selectability & Visibility's type) before its
+             * icon, else a modifier's "Show". */
+            final int sep = f[6].indexOf('\u001e');
+            TextView title = label(flags.contains("k") ? (sep > 0 ? f[6].substring(0, sep) : "Show")
+                                                       : f[6], COLOR_TEXT);
             toggleLine.addView(title,
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
             lineAdd(toggleLine, 40);
@@ -990,13 +994,17 @@ final class SharitPanels {
           if (flags.contains("k")) {
             /* An icon toggle (a modifier's Edit Mode, Viewport, Render). */
             final ImageView iseg = new ImageView(activity);
-            Bitmap sb = bitmap(f[6]);
+            final int isep = f[6].indexOf('\u001e');
+            Bitmap sb = bitmap(isep >= 0 ? f[6].substring(isep + 1) : f[6]);
             if (sb != null) {
               iseg.setImageBitmap(sb);
               iseg.setColorFilter(COLOR_TEXT, PorterDuff.Mode.SRC_IN);
             }
             iseg.setPadding(dp(8), dp(6), dp(8), dp(6));
             iseg.setBackground(rounded(f[4].equals("1") ? COLOR_ON : COLOR_FIELD, 8));
+            if (flags.contains("d")) {
+              iseg.setAlpha(0.45f); /* (Dimmed, still answering, as Blender's `active`.) */
+            }
             if (editable) {
               iseg.setOnClickListener(v -> send("toggle", sid, ""));
             }

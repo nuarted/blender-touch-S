@@ -1038,6 +1038,42 @@ class Builder {
       case RowKind::List:
         list_rows(rd, data, flags);
         return;
+      case RowKind::IconToggles: {
+        /* -=S=- (editors, 12-09) A label with Blender's icon toggles at its end (Selectability &
+         * Visibility: a type's pointer and eye), as the iPad's `sk_buildIconTogglesRow:`: one
+         * line, the label, then each toggle with its on or off icon; shown on while the value is
+         * off where `invert`, dimmed while its `active` boolean is off. */
+        bool first = true;
+        for (const TrailingDesc &td : rd.trailing) {
+          const Binding b = resolve_property(*roots_, data, td.prop, -1);
+          if (!b.valid()) {
+            continue;
+          }
+          const bool value = get_bool(b, -1);
+          const bool on = value != td.invert;
+          std::string f = flags + (first ? "gk" : "jk");
+          if (!td.active.empty()) {
+            const bool negate = td.active.rfind("not ", 0) == 0;
+            const Binding a = resolve_property(
+                *roots_, data, negate ? td.active.substr(4) : td.active, -1);
+            if (a.valid() && get_bool(a, -1) == negate) {
+              f += 'd';
+            }
+          }
+          Row row;
+          row.type = Type::Bool;
+          row.b = b;
+          row.info = prop_info(C_, b);
+          const std::string &icon = value ? td.icon_on : td.icon_off;
+          add(std::move(row),
+              "",
+              on ? "1" : "0",
+              f,
+              (first ? clean(rd.text) : std::string()) + "\x1e" + icon_png(icon));
+          first = false;
+        }
+        return;
+      }
       case RowKind::Property:
       case RowKind::IDPicker:
       default: {
@@ -3249,6 +3285,19 @@ static void dock_tick(bContext *C)
   }
 }
 
+/** The open drawer's top above the window's bottom (`drawertop\t<dp>`, 0 with none open): the
+ * puck keeps above it, as the iPad's (#k_above_drawer, `sk_refreshDrawerRoom`). */
+static void drawer_top_tick()
+{
+  static int sent = -1;
+  const int now = int(frame_drawer_top_pt() + 0.5f);
+  if (now != sent) {
+    sent = now;
+    const std::string msg = "drawertop\t" + std::to_string(now);
+    GHOST_android_sharit_ui(msg.c_str());
+  }
+}
+
 /** The file's name for the top row (`file\t<name>`): "Untitled" before a save, " •" while it has
  * unsaved changes, as the iPad's label. */
 static void file_tick(bContext *C)
@@ -3300,6 +3349,7 @@ void panels_tick(bContext *C)
   prefs_state_tick();
   tools_tick(C);
   dock_tick(C);
+  drawer_top_tick();
   redo_tick(C);
   status_tick(C);
   file_tick(C);

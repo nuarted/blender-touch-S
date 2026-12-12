@@ -76,6 +76,7 @@
 #include "buttons/interface_textbox.hh"
 #ifdef WITH_GHOST_ANDROID
 #  include "ED_sharit_android.hh"
+#  include "ED_sharit_frame.hh"
 #endif
 #include "interface_intern.hh"
 
@@ -9760,6 +9761,15 @@ static void button_tooltip_timer_reset(bContext *C, Button *but)
 #ifdef WITH_APPLE_CROSSPLATFORM
   /* Classic on iOS: no tooltips under a finger (it can't hover; a held finger is a press). */
   if (WM_ios_touch_ux() && WM_ios_touch_last_is_finger()) {
+    WM_tooltip_timer_clear(C, but->active ? but->active->window : CTX_wm_window(C));
+    return;
+  }
+#endif
+#ifdef WITH_GHOST_ANDROID
+  /* -=S=- Touch on Android: no tooltips of Blender's (fingers can't hover). The native menus
+   * stand for Blender's unseen ones, whose item under the finger showed its tooltip beside the
+   * native menu (the iPad clears it as it activates the unseen button: `sharit_popups.mm`). */
+  if (ed::sharit::frame_active()) {
     WM_tooltip_timer_clear(C, but->active ? but->active->window : CTX_wm_window(C));
     return;
   }
