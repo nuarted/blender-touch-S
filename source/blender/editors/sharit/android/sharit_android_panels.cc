@@ -34,7 +34,11 @@
 
 #include <android/log.h>
 
+#include "DNA_light_types.h"
+#include "DNA_material_types.h"
 #include "DNA_modifier_types.h"
+#include "DNA_node_types.h"
+#include "DNA_world_types.h"
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_screen_types.h"
@@ -61,6 +65,11 @@
 #include "BKE_global.hh"
 #include "BKE_main.hh"
 #include "BKE_modifier.hh"
+#include "BKE_node.hh"
+#include "BKE_node_legacy_types.hh"
+#include "BKE_node_runtime.hh"
+#include "NOD_node_declaration.hh"
+#include "NOD_shader.h"
 #include "BKE_report.hh"
 #include "BKE_screen.hh"
 #include "BKE_wm_runtime.hh"
@@ -564,6 +573,10 @@ struct Row {
   /* A list item: its index and the int property holding the active one. */
   int item = -1;
   Binding active;
+  /* A data-block picker's New, Open and Unlink operators (`template_ID`'s). */
+  std::string id_new, id_open, id_unlink;
+  /* A name picked from a collection (`prop_search`: a vertex group, a UV map, a bone). */
+  Binding search;
 };
 
 struct Built {
@@ -617,6 +630,15 @@ class Builder {
   const Roots *roots_ = nullptr;
   std::ostringstream msg_;
   int groups_ = 0;
+  /** The section the rows being built are in (a node view's panels are its sub-sections). */
+  int row_depth_ = 0;
+  std::string row_key_;
+  /** Toggles for the end of the next value rows (`trailing`: the lock of each of Location's
+   * axes), one taken by each row. */
+  std::vector<std::pair<Binding, const TrailingDesc *>> trail_;
+  size_t trail_next_ = 0;
+  /** The data of the row being built (a `search` path is relative to it). */
+  PointerRNA row_data_ = {};
 
  public:
   std::string message() const
@@ -953,6 +975,8 @@ class Builder {
       if (!rd.when.evaluate(resolver)) {
         continue;
       }
+      row_depth_ = depth;
+      row_key_ = key;
       std::string flags;
       if (!rd.active.empty() && !rd.active.evaluate(resolver)) {
         flags += 'd';
@@ -969,7 +993,28 @@ class Builder {
 
   void row_build(const RowDesc &rd, const PointerRNA &data, const std::string &flags, const Ctx &ctx)
   {
+    row_data_ = data;
     switch (rd.kind) {
+      case RowKind::Curve:
+      case RowKind::Ramp:
+      case RowKind::Palette:
+      case RowKind::Categories:
+      case RowKind::BlenderButton: {
+        /* Not native on Android yet: said, instead of a row that does nothing. */
+        const char *what = rd.kind == RowKind::Curve   ? "Curve" :
+                           rd.kind == RowKind::Ramp    ? "Color Ramp" :
+                           rd.kind == RowKind::Palette ? "Palette" :
+                                                         nullptr;
+        if (what) {
+          Row row;
+          row.type = Type::Info;
+          add(std::move(row),
+              (rd.text.empty() || rd.text == "-" ? std::string(what) : rd.text + " (" + what + ")") +
+                  ": not in Touch on Android yet",
+              "", "d", "");
+        }
+        return;
+      }
       case RowKind::Separator: {
         Row row;
         row.type = Type::Gap;
@@ -985,17 +1030,34 @@ class Builder {
       case RowKind::Operator:
         op_row(rd, rd.op, rd.text, rd.op_props, data, flags, ctx);
         return;
-      case RowKind::Buttons:
+      case RowKind::Buttons: {
+        /* Side by side on one line (Blender's `row.operator(...)` several times), `columns`
+         * to a line. */
+        int n = 0;
+        const int columns = rd.columns > 0 ? rd.columns : 4;
         for (const RowDesc &button : rd.segments) {
           RnaResolver resolver(*roots_, data);
           if (button.when.evaluate(resolver)) {
-            op_row(button, button.op, button.text, button.op_props, data, flags, ctx);
+            std::string f = flags;
+            if (!button.enabled.empty() && !button.enabled.evaluate(resolver)) {
+              f += 'x';
+            }
+            if (op_row(button, button.op, button.text, button.op_props, data,
+                       f + (n % columns == 0 ? "g" : "j"), ctx))
+            {
+              n++;
+            }
           }
         }
         return;
+      }
       case RowKind::Auto: {
         if (rd.prop == "last_operator") {
           last_operator_rows(rd, flags);
+          return;
+        }
+        if (StringRef(rd.prop).startswith("node_view:")) {
+          node_view_rows(rd, data, flags);
           return;
         }
         PointerRNA ptr = data;
@@ -1124,7 +1186,32 @@ class Builder {
           }
           return;
         }
+        /* The toggles at the rows' ends (Location's locks, a vertex group's Invert): a boolean
+         * array gives one to each of the value's rows. */
+        trail_.clear();
+        trail_next_ = 0;
+        for (const TrailingDesc &td : rd.trailing) {
+          if (!td.op.empty() || td.enum_on != -1 || !td.enum_on_id.empty()) {
+            continue;
+          }
+          Binding t = resolve_property(*roots_, data, td.prop, td.index);
+          if (!t.valid() || RNA_property_type(t.prop) != PROP_BOOLEAN) {
+            continue;
+          }
+          const int len = t.index < 0 ? RNA_property_array_length(&t.ptr, t.prop) : 0;
+          if (len > 0) {
+            for (int i = 0; i < len; i++) {
+              Binding ti = t;
+              ti.index = i;
+              trail_.emplace_back(ti, &td);
+            }
+          }
+          else {
+            trail_.emplace_back(t, &td);
+          }
+        }
         prop_rows(b, rd.text, flags, rd);
+        trail_.clear();
         for (const std::string &other : rd.with) {
           Binding w = resolve_property(*roots_, data, other, -1);
           if (w.valid()) {
@@ -1178,7 +1265,7 @@ class Builder {
     }
   }
 
-  void op_row(const RowDesc &rd,
+  bool op_row(const RowDesc &rd,
               const std::string &op,
               const std::string &text,
               const std::vector<std::pair<std::string, std::string>> &props,
@@ -1188,7 +1275,7 @@ class Builder {
   {
     wmOperatorType *ot = op.empty() ? nullptr : WM_operatortype_find(op.c_str(), true);
     if (ot == nullptr) {
-      return;
+      return false;
     }
     Row row;
     row.type = Type::Operator;
@@ -1222,6 +1309,136 @@ class Builder {
       value = rd.depress.evaluate(resolver) ? "1" : "0";
     }
     add(std::move(row), label, value, flags, icon_png(rd.icon));
+    return true;
+  }
+
+  /** The toggle at the end of the row just added, if the description gives one (`trailing`). */
+  void trail_add(const std::string &flags)
+  {
+    if (trail_next_ >= trail_.size()) {
+      return;
+    }
+    const Binding &t = trail_[trail_next_].first;
+    const TrailingDesc &td = *trail_[trail_next_].second;
+    trail_next_++;
+    PropInfo info = prop_info(C_, t);
+    const bool value = get_bool(t, t.index);
+    std::string icon = value ? td.icon_on : td.icon_off;
+    if (icon.empty()) {
+      const bool lock = StringRef(RNA_property_identifier(t.prop)).startswith("lock");
+      icon = lock ? (value ? "LOCKED" : "UNLOCKED") : info.icon;
+    }
+    Row row;
+    row.type = Type::Bool;
+    row.b = t;
+    row.index = t.index;
+    row.info = info;
+    std::string f = flags + "t";
+    if (!info.editable) {
+      f += 'x';
+    }
+    add(std::move(row), "", (value != td.invert) ? "1" : "0", f, icon_png(icon));
+  }
+
+  /** A material's, world's or light's shader as Blender's Surface, Volume and Displacement
+   * panels show it (`template_node_view`; the iPad's `sk_addNodeViewRowsTo:`): the node linked
+   * to the output's input by name, then its inputs in the node's order: the socket's own value
+   * where nothing is linked, "<input>: <node>" where a node is; the node's own panels
+   * (Principled BSDF's Subsurface, Specular...) as foldable sub-sections. */
+  void node_view_rows(const RowDesc &rd, const PointerRNA &data, const std::string &flags)
+  {
+    const std::string input_name = rd.prop.substr(strlen("node_view:"));
+    bNodeTree *ntree = nullptr;
+    if (data.data && RNA_struct_is_a(data.type, RNA_Material)) {
+      ntree = static_cast<Material *>(data.data)->nodetree;
+    }
+    else if (data.data && RNA_struct_is_a(data.type, RNA_World)) {
+      ntree = static_cast<World *>(data.data)->nodetree;
+    }
+    else if (data.data && RNA_struct_is_a(data.type, RNA_Light)) {
+      ntree = static_cast<Light *>(data.data)->nodetree;
+    }
+    const int target = roots_->engine == "CYCLES" ? SHD_OUTPUT_CYCLES : SHD_OUTPUT_EEVEE;
+    bNode *output = ntree ? ntreeShaderOutputNode(ntree, target) : nullptr;
+    if (output == nullptr) {
+      info("No output node");
+      return;
+    }
+    ntree->ensure_topology_cache();
+    const bNodeSocket *input = nullptr;
+    for (const bNodeSocket *s : output->input_sockets()) {
+      if (s->is_available() && input_name == s->name) {
+        input = s;
+        break;
+      }
+    }
+    if (input == nullptr) {
+      info("Incompatible output node");
+      return;
+    }
+    if (!input->is_directly_linked()) {
+      info("None");
+      return;
+    }
+    const bNode &node = input->directly_linked_sockets()[0]->owner_node();
+    {
+      Row row;
+      row.type = Type::Label;
+      add(std::move(row), bke::node_label(*ntree, node), "", flags, "");
+    }
+    const int depth = row_depth_;
+    const std::string base_key = row_key_;
+    const nodes::PanelDeclaration *shown = nullptr;
+    bool shown_open = true;
+    RowDesc auto_rd;
+    for (const bNodeSocket *socket : node.input_sockets()) {
+      if (!socket->is_available() || !socket->is_visible()) {
+        continue;
+      }
+      const nodes::SocketDeclaration *sd = socket->runtime->declaration;
+      PointerRNA sock_ptr = RNA_pointer_create_discrete(
+          &ntree->id, RNA_NodeSocket, const_cast<bNodeSocket *>(socket));
+      const bool linked = socket->is_directly_linked();
+      PropertyRNA *value_prop = RNA_struct_find_property(&sock_ptr, "default_value");
+      if (!linked && ((sd && sd->hide_value) || value_prop == nullptr)) {
+        continue;
+      }
+      /* The node's own panel this input is in (the outermost one: one level of sections). */
+      const nodes::PanelDeclaration *panel = sd ? sd->parent : nullptr;
+      while (panel && panel->parent_panel) {
+        panel = panel->parent_panel;
+      }
+      if (panel != shown) {
+        shown = panel;
+        shown_open = true;
+        if (panel) {
+          const std::string key = base_key + "/nd/" + std::string(panel->name.c_str());
+          shown_open = !panel->default_collapsed;
+          if (auto it = g_open.find(key); it != g_open.end()) {
+            shown_open = it->second;
+          }
+          out_.structure += "S" + key + (shown_open ? "1" : "0") + "|";
+          msg_ << "S\t" << (depth + 1) << '\t' << clean(key) << '\t'
+               << clean(panel->name.c_str()) << '\t' << (shown_open ? 1 : 0)
+               << "\t-1\t\t\t-1\t\n";
+        }
+      }
+      if (!shown_open) {
+        continue;
+      }
+      if (linked) {
+        const bNode &from = socket->directly_linked_sockets()[0]->owner_node();
+        Row row;
+        row.type = Type::Label;
+        add(std::move(row), std::string(socket->name) + ": " + bke::node_label(*ntree, from),
+            "", flags, "");
+        continue;
+      }
+      Binding b;
+      b.ptr = sock_ptr;
+      b.prop = value_prop;
+      prop_rows(b, socket->name, flags, auto_rd);
+    }
   }
 
   void list_rows(const RowDesc &rd, const PointerRNA &data, const std::string &flags)
@@ -1264,10 +1481,14 @@ class Builder {
       row.type = Type::ListItem;
       row.item = i;
       row.active = active;
-      add(std::move(row), name, i == active_index ? "1" : "0", flags, "");
+      /* (An item without a name: a material slot with no material.) */
+      add(std::move(row), name.empty() ? std::string("(empty)") : name,
+          i == active_index ? "1" : "0", flags, icon_png(rd.icon));
     }
     RNA_property_collection_end(&iter);
-    /* Blender's buttons beside the list. */
+    /* Blender's buttons beside the list, on one line: add, remove, move up and down, and the
+     * specials menu. */
+    int n = 0;
     const auto button = [&](const std::string &op,
                             const std::vector<std::pair<std::string, std::string>> &props,
                             const char *label) {
@@ -1275,10 +1496,19 @@ class Builder {
         return;
       }
       RowDesc b;
-      op_row(b, op, label, props, data, flags, Ctx());
+      if (op_row(b, op, label, props, data, flags + (n == 0 ? "g" : "j"), Ctx())) {
+        n++;
+      }
     };
-    button(rd.list.add, rd.list.add_props, "Add");
-    button(rd.list.remove, rd.list.remove_props, "Remove");
+    button(rd.list.add, rd.list.add_props, "+");
+    button(rd.list.remove, rd.list.remove_props, "\xe2\x88\x92");
+    if (!rd.list.move.empty() && i > 1) {
+      button(rd.list.move, {{rd.list.move_prop, "'UP'"}}, "\xe2\x96\xb2");
+      button(rd.list.move, {{rd.list.move_prop, "'DOWN'"}}, "\xe2\x96\xbc");
+    }
+    if (!rd.list.menu.empty()) {
+      button("wm.call_menu", {{"name", "'" + rd.list.menu + "'"}}, "\xe2\x8b\xaf");
+    }
   }
 
   void prop_rows(Binding b, const std::string &text, const std::string &flags0, const RowDesc &rd)
@@ -1346,6 +1576,7 @@ class Builder {
                                    "1" :
                                    "0");
           add(std::move(row), l, format_number(C_, b, info, v), flags, extra);
+          trail_add(flags0);
         };
         if (info.is_color && !is_int && ELEM(info.array_length, 3, 4) && b.index < 0) {
           /* One swatch for the color, its value in display space (a scene-linear color through
@@ -1435,6 +1666,9 @@ class Builder {
           enum_flags.erase(std::remove(enum_flags.begin(), enum_flags.end(), 'x'), enum_flags.end());
         }
         add(std::move(row), label, current, enum_flags + (rd.expand ? "e" : ""), items);
+        if (!rd.expand) {
+          trail_add(flags0);
+        }
         return;
       }
       case ValueKind::EnumFlag: {
@@ -1457,7 +1691,16 @@ class Builder {
         row.type = Type::Text;
         row.b = b;
         row.info = info;
-        add(std::move(row), label, get_string(b), flags, "");
+        std::string extra;
+        if (!rd.search.empty() && row_data_.data) {
+          const Binding found = resolve_property(*roots_, row_data_, rd.search, -1);
+          if (found.valid() && RNA_property_type(found.prop) == PROP_COLLECTION) {
+            row.search = found;
+            extra = "S";
+          }
+        }
+        add(std::move(row), label, get_string(b), flags, extra);
+        trail_add(flags0);
         return;
       }
       case ValueKind::Pointer: {
@@ -1465,8 +1708,25 @@ class Builder {
         row.type = Type::Pointer;
         row.b = b;
         row.info = info;
+        /* The picker's New, Open and Unlink (`template_ID`'s), where their operators exist. */
+        std::string extra;
+        const auto op_known = [](const std::string &op) {
+          return !op.empty() && WM_operatortype_find(op.c_str(), true) != nullptr;
+        };
+        if (op_known(rd.id_new)) {
+          row.id_new = rd.id_new;
+          extra += 'N';
+        }
+        if (op_known(rd.id_open)) {
+          row.id_open = rd.id_open;
+          extra += 'O';
+        }
+        if (op_known(rd.id_unlink)) {
+          row.id_unlink = rd.id_unlink;
+        }
         const PointerRNA p = get_pointer(b);
-        add(std::move(row), label, p.data ? pointer_name(p) : std::string(), flags, "");
+        add(std::move(row), label, p.data ? pointer_name(p) : std::string(), flags, extra);
+        trail_add(flags0);
         return;
       }
       default:
@@ -2809,11 +3069,34 @@ bool panels_command(bContext *C, const std::string &command)
   if (verb == "pick") {
     /* The candidates of a pointer row, for Java's menu. */
     edit(C, gen, id, [id](bContext *C, Row &row) {
+      std::string msg = "pick\t" + std::to_string(id) + "\t";
+      int n = 0;
+      if (row.type == Type::Text && row.search.valid()) {
+        /* The names of the collection a `prop_search` picks from. */
+        PointerRNA owner = row.search.ptr;
+        CollectionPropertyIterator iter{};
+        for (RNA_property_collection_begin(&owner, row.search.prop, &iter); iter.valid;
+             RNA_property_collection_next(&iter))
+        {
+          char buf[256];
+          int len = 0;
+          if (char *name = RNA_struct_name_get_alloc(&iter.ptr, buf, int(sizeof(buf)), &len)) {
+            if (n++) {
+              msg += '\x1e';
+            }
+            msg += clean(name);
+            if (name != buf) {
+              MEM_delete(name);
+            }
+          }
+        }
+        RNA_property_collection_end(&iter);
+        GHOST_android_sharit_ui(msg.c_str());
+        return;
+      }
       if (row.type != Type::Pointer) {
         return;
       }
-      std::string msg = "pick\t" + std::to_string(id) + "\t";
-      int n = 0;
       for (const auto &c : pointer_candidates(C, row.b, PointerRNA(), nullptr)) {
         if (n++) {
           msg += '\x1e';
@@ -2828,7 +3111,77 @@ bool panels_command(bContext *C, const std::string &command)
     /* `p ptr <gen> <id> <candidate index or -1 for none>` */
     const int index = std::atoi(arg.c_str());
     edit(C, gen, id, [index](bContext *C, Row &row) {
+      if (row.type == Type::Text && row.search.valid()) {
+        std::string picked;
+        if (index >= 0) {
+          PointerRNA owner = row.search.ptr;
+          CollectionPropertyIterator iter{};
+          int i = 0;
+          for (RNA_property_collection_begin(&owner, row.search.prop, &iter); iter.valid;
+               RNA_property_collection_next(&iter))
+          {
+            char buf[256];
+            int len = 0;
+            if (char *name = RNA_struct_name_get_alloc(&iter.ptr, buf, int(sizeof(buf)), &len)) {
+              if (i++ == index) {
+                picked = name;
+              }
+              if (name != buf) {
+                MEM_delete(name);
+              }
+            }
+          }
+          RNA_property_collection_end(&iter);
+          if (picked.empty()) {
+            return;
+          }
+        }
+        set_string(C, row.b, picked);
+        finish_edit(C, row.b, -1);
+        return;
+      }
       if (row.type != Type::Pointer) {
+        return;
+      }
+      if (index == -2 && !row.id_new.empty()) {
+        /* New: Blender's operator (`material.new`: a new one, or a copy of the one shown), then
+         * what it made assigned to the picker's property (the iPad's `sk_idNew:`). */
+        wmOperatorType *ot = WM_operatortype_find(row.id_new.c_str(), true);
+        PointerRNA owner = row.b.ptr;
+        StructRNA *type = RNA_property_pointer_type(&owner, row.b.prop);
+        const short code = type ? RNA_type_to_ID_code(type) : 0;
+        ListBaseT<ID> *lb = code ? which_libbase(CTX_data_main(C), code) : nullptr;
+        if (ot == nullptr || lb == nullptr) {
+          return;
+        }
+        std::set<const ID *> before;
+        for (ID &id : *lb) {
+          before.insert(&id);
+        }
+        door::operator_call(C, ot, false);
+        ID *made = nullptr;
+        for (ID &id : *lb) {
+          if (!before.count(&id)) {
+            made = &id;
+          }
+        }
+        if (made && set_pointer(C, row.b, RNA_id_pointer_create(made))) {
+          finish_edit(C, row.b, -1);
+        }
+        return;
+      }
+      if (index == -3 && !row.id_open.empty()) {
+        Row open;
+        open.type = Type::Operator;
+        open.op = row.id_open;
+        run_operator(C, open);
+        return;
+      }
+      if (index == -1 && !row.id_unlink.empty()) {
+        Row unlink;
+        unlink.type = Type::Operator;
+        unlink.op = row.id_unlink;
+        run_operator(C, unlink);
         return;
       }
       PointerRNA value = {};

@@ -17,6 +17,8 @@ set(INC
   ../../../python
   ../../../depsgraph
   ../../../modifiers
+  ../../../nodes
+  ../../../functions
   ../../../gpu
   ../../../blenloader
   ../../../sequencer
@@ -93,6 +95,8 @@ set(LIB
   PRIVATE bf::dna
   PRIVATE bf::intern::clog
   PRIVATE bf::intern::guardedalloc
+  PRIVATE bf::functions
+  PRIVATE bf::nodes
   PRIVATE bf::sequencer
   PRIVATE bf::windowmanager
 )

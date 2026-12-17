@@ -112,6 +112,10 @@ final class SharitPanels {
   private int dragging = -1;
   /** The line the toggles of a line of toggles go on (`g` starts it, `j` adds to it). */
   private LinearLayout toggleLine;
+  /** The line of operator buttons being filled (flags `g` starts one, `j` joins it). */
+  private LinearLayout opLine;
+  /** The value row added last: a trailing toggle (flag `t`) goes at its end. */
+  private LinearLayout lastLine;
 
   SharitPanels(Activity activity, SharitTouchUi.Sender sender) {
     this(activity, sender, false);
@@ -559,6 +563,8 @@ final class SharitPanels {
     values.clear();
     iconToggles.clear();
     rowFields.clear();
+    opLine = null;
+    lastLine = null;
     for (int i = 1; i < lines.length; i++) {
       String[] f = lines[i].split("\t", -1);
       if (f.length >= 7 && f[0].equals("S")) {
@@ -925,6 +931,13 @@ final class SharitPanels {
         }
         v.setText(f[4] + "  ▾");
         break;
+      case 'T':
+        v.setText(f[6].contains("S") ? f[4] + "  ▾" : f[4]);
+        break;
+      case 'P':
+        /* A data-block picker: its name, or what a tap offers while it is empty. */
+        v.setText(f[4].isEmpty() ? (f[6].contains("N") ? "＋ New  ▾" : "—  ▾") : f[4] + "  ▾");
+        break;
       default:
         v.setText(f[4]);
     }
@@ -959,6 +972,19 @@ final class SharitPanels {
         if (editable) {
           b.setOnClickListener(v -> send("op", sid, ""));
         }
+        if (flags.contains("g") || flags.contains("j")) {
+          /* Buttons side by side on one line (a list's add, remove, move; Blender's rows of
+           * operators). */
+          if (flags.contains("g") || opLine == null) {
+            opLine = line();
+            lineAdd(opLine, 42);
+          }
+          LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+          olp.setMargins(opLine.getChildCount() > 0 ? dp(4) : 0, 0, 0, 0);
+          opLine.addView(b, olp);
+          rowView = b;
+          break;
+        }
         LinearLayout l = line();
         l.addView(b, new LinearLayout.LayoutParams(0, dp(38), 1f));
         lineAdd(l, 42);
@@ -979,6 +1005,30 @@ final class SharitPanels {
         break;
       }
       case 'B':
+        if (flags.contains("t")) {
+          /* A toggle at the end of the value row before it (Location's lock, a vertex group's
+           * Invert). */
+          if (lastLine == null) {
+            return;
+          }
+          final ImageView tseg = new ImageView(activity);
+          Bitmap tb = bitmap(f[6]);
+          if (tb != null) {
+            tseg.setImageBitmap(tb);
+            tseg.setColorFilter(COLOR_TEXT, PorterDuff.Mode.SRC_IN);
+          }
+          tseg.setPadding(dp(7), dp(7), dp(7), dp(7));
+          tseg.setBackground(rounded(f[4].equals("1") ? COLOR_ON : COLOR_FIELD, 8));
+          if (editable) {
+            tseg.setOnClickListener(v -> send("toggle", sid, ""));
+          }
+          LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(36), dp(36));
+          tlp.setMargins(dp(4), 0, 0, 0);
+          lastLine.addView(tseg, tlp);
+          iconToggles.put(id, tseg);
+          rowView = tseg;
+          break;
+        }
         if (flags.contains("g") || flags.contains("j")) {
           if (flags.contains("g") || toggleLine == null) {
             toggleLine = line();
@@ -1064,6 +1114,7 @@ final class SharitPanels {
         valueShow(v, f);
         values.put(id, v);
         l.addView(v, new LinearLayout.LayoutParams(0, dp(36), 0.58f));
+        lastLine = l;
         if (editable) {
           v.setOnClickListener(x -> {
             final String[] now = rowFields.get(id);
@@ -1088,20 +1139,33 @@ final class SharitPanels {
       case 'T':
       case 'P': {
         LinearLayout l = line();
-        TextView t = label(text, COLOR_DIM);
-        t.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        t.setPadding(0, 0, dp(10), 0);
-        l.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.42f));
+        /* (A picker without a label, the Material tab's own, takes the whole line.) */
+        final boolean wide = type == 'P' && text.isEmpty();
+        if (!wide) {
+          TextView t = label(text, COLOR_DIM);
+          t.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+          t.setPadding(0, 0, dp(10), 0);
+          l.addView(t,
+              new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.42f));
+        }
         TextView v = field();
         valueShow(v, f);
         values.put(id, v);
-        l.addView(v, new LinearLayout.LayoutParams(0, dp(36), 0.58f));
+        l.addView(v, new LinearLayout.LayoutParams(0, dp(36), wide ? 1f : 0.58f));
+        lastLine = l;
         if (editable) {
           if (type == 'N') {
             v.setOnTouchListener(numberTouch(id));
           }
           else if (type == 'E') {
             v.setOnClickListener(x -> enumMenu(v, id));
+          }
+          else if (type == 'T' && f[6].contains("S")) {
+            /* A name picked from Blender's collection (`prop_search`). */
+            v.setOnClickListener(x -> {
+              pickAnchor = v;
+              send("pick", sid, "");
+            });
           }
           else if (type == 'T') {
             v.setOnClickListener(x -> typeIn(id, rowFields.get(id)[3], rowFields.get(id)[4], false));
@@ -1301,10 +1365,25 @@ final class SharitPanels {
     }
     final String id = f[1];
     PopupMenu menu = new PopupMenu(activity, pickAnchor);
-    menu.getMenu().add(Menu.NONE, -1, 0, "— None —");
+    /* The picker's New and Open (`template_ID`'s), then none, then the data-blocks. */
+    String[] row = null;
+    try {
+      row = rowFields.get(Integer.parseInt(id));
+    }
+    catch (NumberFormatException e) {
+    }
+    final String ops = row != null && row[2].equals("P") ? row[6] : "";
+    int order = 0;
+    if (ops.contains("N")) {
+      menu.getMenu().add(Menu.NONE, -2, order++, "＋ New");
+    }
+    if (ops.contains("O")) {
+      menu.getMenu().add(Menu.NONE, -3, order++, "Open…");
+    }
+    menu.getMenu().add(Menu.NONE, -1, order++, "— None —");
     String[] names = f[2].isEmpty() ? new String[0] : f[2].split("\u001e");
     for (int i = 0; i < names.length; i++) {
-      menu.getMenu().add(Menu.NONE, i, i + 1, names[i]);
+      menu.getMenu().add(Menu.NONE, i, order++, names[i]);
     }
     menu.setOnMenuItemClickListener(item -> {
       send("ptr", id, Integer.toString(item.getItemId()));
